@@ -7,6 +7,13 @@ CFLAGS = -mmcs51 --model-large --opt-code-size --nolospre --noinvariant --noindu
 LDFLAGS = -mmcs51 --model-large --code-loc 0x0000 --code-size 0xFC00 --xram-loc 0x1000 --xram-size 0x1000
 
 SRCS = src/main.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
+# The flash is nearly full: let SDCC optimize these files more, as far as the internal RAM allows. Functions that
+# would need too much of it have a "#pragma nogcse".
+OPT_MORE = $(addprefix build/,hdmirx.rel settings.rel edid.rel)
+$(OPT_MORE): CFLAGS := $(filter-out --nolospre --noinvariant --noinduction --nogcse,$(CFLAGS))
+build/usb_hid.rel build/video.rel: CFLAGS := $(filter-out --noinduction --nogcse,$(CFLAGS))
+build/dwc3.rel: CFLAGS := $(filter-out --noinduction,$(CFLAGS))
+build/spi_flash.rel: CFLAGS := $(filter-out --nogcse,$(CFLAGS))
 RELS = $(patsubst src/%.c,build/%.rel,$(SRCS))
 
 all: build/open_ms2130.bin

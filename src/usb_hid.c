@@ -698,6 +698,8 @@ static void ep0_send_xdata(const __xdata uint8_t *src, uint16_t len, uint16_t wL
     dwc3_ep0_start_trb(1, DWC3_DMA_EP0_DATA, len, DWC3_TRBCTL_CONTROL_DATA);
 }
 
+#pragma save
+#pragma nogcse /* needs too much internal RAM with it, see Makefile */
 static void ep0_handle_setup(void) {
     uint8_t bmReq = setup_pkt[0];
     uint8_t bReq  = setup_pkt[1];
@@ -939,6 +941,7 @@ stall:
     dwc3_ep0_stall();
     ep0_arm_setup();
 }
+#pragma restore
 
 static void handle_dwc3_event(uint32_t ev) {
     if (ev & 1uL) {
