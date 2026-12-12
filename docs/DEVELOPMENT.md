@@ -7,7 +7,7 @@ This guide documents the complete workflow, tools, live-register debugging techn
 ## 1. Prerequisites & Tools
 
 ### Required Toolchain
-- **SDCC** (`sdcc >= 4.2`) — 8051 C compiler (`--model-large`)
+- **SDCC 4.6.0** — 8051 C compiler (`--model-large`). Temporary requirement until code space is freed (ROADMAP: *Code Size Headroom*): the code is within a few hundred bytes of the 64,512-byte limit, and older versions generate larger code: with 4.5.0 (Fedora's package) it doesn't link ([issue #2](https://github.com/columna1/open-ms2130/issues/2)). 4.6.0 rebuilds the release images byte for byte.
 - **Python 3** — used by `tools/pack_fw.py` and test scripts
 - **[`ms213x_flash`](https://github.com/steve-m/ms213x_flash)** — USB HID SPI NOR flasher (`ms213x_flash -r` / `-w`)
 
