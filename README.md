@@ -98,7 +98,7 @@ sudo apt install sdcc python3
 ```bash
 make
 ```
-Compiles the 8051 C firmware (~52 KB of code; the linker allows 64,512 bytes, `--code-size 0xFC00`) with `sdcc` and packs `build/open_ms2130.bin` in the MS2130 `3C C3` flash image format with verified header and code checksums (`make verify` re-checks an existing image).
+Compiles the 8051 C firmware (~50 KB of code; the linker allows 64,512 bytes, `--code-size 0xFC00`) with `sdcc` and packs `build/open_ms2130.bin` in the MS2130 `3C C3` flash image format with verified header and code checksums (`make verify` re-checks an existing image).
 
 Back up your existing firmware and flash over USB 3.0 using [`ms213x_flash`](https://github.com/steve-m/ms213x_flash):
 ```bash

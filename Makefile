@@ -7,7 +7,7 @@ MS213X_FLASH ?= ms213x_flash
 CFLAGS = -mmcs51 --model-large --opt-code-size --std-c99 -Isrc -Ibuild
 LDFLAGS = -mmcs51 --model-large --code-loc 0x0000 --code-size 0xFC00 --xram-loc 0x1000 --xram-size 0x1000
 
-SRCS = src/main.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c src/xmem.c
+SRCS = src/main.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
 # The flash is nearly full, so each file gets the optimizations that make it smallest, as far as the
 # direct-addressed internal RAM allows: SDCC's spill locations (sloc) for gcse / loop invariants go in DSEG
 # (0x08..0x7F, ~110 B left after bits/overlay), which the linker must fit. Picked by trying all 16 combinations
@@ -20,13 +20,16 @@ NOOPT_spi_flash = --noinvariant
 NOOPT_uvc       = --noinvariant --noinduction
 
 # Functions that run on every main-loop pass while streaming (or every frame, or at 10 Hz) and the register
-# accessors they call: tools/xmem_subst.py leaves their code inline, so the passes stay as short as before (the
+# accessors they call: tools/outline.py leaves their code inline, so the passes stay as short as before (the
 # 2560x1440 genlock needs passes under 250 us; see the script).
-XMEM_KEEP = video_genlock_poll gl_time gl_on_output gl_arm video_watchdog_poll video_stats_poll \
+OUTLINE_KEEP = video_genlock_poll gl_time gl_on_output gl_arm video_watchdog_poll video_stats_poll \
             hdmirx_poll hdmirx_poll_framerate hdmirx_get_frame_ticks audio_watchdog_poll audio_poll_rate \
             usb_hid_poll handle_dwc3_event uvc_poll nosig_poll uvc_stream_on_xfer_complete \
             dwc3_reg_read dwc3_reg_write dwc3_mem_read32 dwc3_mem_write32 \
-            dwc_hdmi_read32 dwc_hdmi_write32 dwc_hdmi_mod32 xdata_read xdata_write
+            dwc_hdmi_read32 dwc_hdmi_write32 dwc_hdmi_mod32 xdata_read xdata_write \
+            hdmirx_get_input_size hdmirx_get_pixclk_raw hdmirx_dc_to_px hdmirx_clk_band hdmirx_clk_moved \
+            hdmirx_hpd_poll hdmirx_read_frame_ticks u32_abs_diff read_hdmi32 write_u16le \
+            video_pkt_progress jpeg_read_frame_size
 RELS = $(patsubst src/%.c,build/%.rel,$(SRCS))
 
 all: build/open_ms2130.bin
@@ -40,9 +43,11 @@ build/fw_version.h: FORCE | build
 
 build/usb_hid.rel: build/fw_version.h
 
-build/%.rel: src/%.c Makefile tools/xmem_subst.py src/xmem.c src/ms2130_regs.h src/spi_flash.h src/dwc3.h src/uvc.h src/video.h src/audio.h src/nosig.h src/hdmirx.h src/settings.h src/edid.h src/usb_hid.h | build
+.DELETE_ON_ERROR:
+build/%.rel: src/%.c Makefile tools/outline.py src/ms2130_regs.h src/spi_flash.h src/dwc3.h src/uvc.h src/video.h src/audio.h src/nosig.h src/hdmirx.h src/settings.h src/edid.h src/usb_hid.h | build
 	$(SDCC) $(CFLAGS) $(NOOPT_$*) -S $< -o build/$*.asm
-	$(PYTHON) tools/xmem_subst.py build/$*.asm --keep "$(XMEM_KEEP)"
+	$(SDAS) -plosgffw $@ build/$*.asm
+	$(PYTHON) tools/outline.py build/$*.asm --keep "$(OUTLINE_KEEP)"
 	$(SDAS) -plosgffw $@ build/$*.asm
 
 build/open_ms2130.ihx: $(RELS)
