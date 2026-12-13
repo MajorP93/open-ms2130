@@ -325,6 +325,8 @@ static __xdata uint32_t sc_rhs;
 #define SC_V_PRE  0x02u
 #define SC_V_POST 0x04u
 
+#pragma save
+#pragma nogcse /* needs too much internal RAM with it, see Makefile */
 static void video_write_active_windows(uint16_t out_w, uint16_t out_h,
                                        uint16_t disp_w, uint16_t disp_h, uint8_t comp) {
     uint16_t hde_start = (out_w > 1920u) ? 60u : 96u;  /* > 1080p: short lines, see vid_dbg_big_htot */
@@ -363,6 +365,7 @@ static void video_write_active_windows(uint16_t out_w, uint16_t out_h,
     write_u16le(REG_TG_WIN0 + 20u, vde_start);
     write_u16le(REG_TG_WIN0 + 22u, vde_start + out_h);
 }
+#pragma restore
 
 /* Working XDATA temporaries & cache for 1-division incremental frame-rate search */
 static __xdata uint8_t  match_f006;
@@ -435,6 +438,8 @@ __xdata uint8_t vid_dbg_frc_big = 0u;
 static __xdata uint32_t frc_words;
 static void video_frc_apply_buffers(void);
 
+#pragma save
+#pragma nogcse /* needs too much internal RAM with it, see Makefile */
 static uint8_t video_calc_geometry(uint16_t out_w, uint16_t out_h) {
     uint8_t st = VID_IN_LIVE;
     uint16_t in_htot, budget, pix_mhz;
@@ -520,7 +525,10 @@ done:
     vid_dbg_mem_w = g_mem_w;
     return st;
 }
+#pragma restore
 
+#pragma save
+#pragma nogcse /* needs too much internal RAM with it, see Makefile */
 static void video_configure_scaler(uint16_t out_w, uint16_t out_h) {
     uint16_t in_w, in_h, disp_w, disp_h, mem_w, mem_h;
     uint16_t pre_h = 0x1000u, pre_v = 0x1000u;
@@ -606,6 +614,7 @@ static void video_configure_scaler(uint16_t out_w, uint16_t out_h) {
         video_frc_apply_buffers();
     }
 }
+#pragma restore
 
 void video_update_scaler(void) {
     if (cur_out_w == 0u || cur_out_h == 0u) return;
@@ -643,6 +652,8 @@ void video_set_pillarbox(uint8_t enabled) {
  * rate USB must sustain (720x480@60 needed 46.8 MB/s at vtot 542, 43.7 at 507; that
  * matters at High-Speed, where ~41.5 MB/s modes were already dropping frames).
  */
+#pragma save
+#pragma nogcse /* needs too much internal RAM with it, see Makefile */
 static void video_compute_matched_timing(uint16_t width, uint16_t height, uint8_t is_120hz) {
     uint8_t div;
 
@@ -767,6 +778,7 @@ static void video_compute_matched_timing(uint16_t width, uint16_t height, uint8_
         match_prod += (uint32_t)match_h;
     }
 }
+#pragma restore
 
 static void video_bridge_reset(void);
 static void video_mjpeg_configure(uint16_t width, uint16_t height);
@@ -897,6 +909,8 @@ static void gl_arm(uint16_t vtot) {
     gl_latched = 1u;
 }
 
+#pragma save
+#pragma nogcse /* needs too much internal RAM with it, see Makefile */
 static void gl_on_output(void) {
     int16_t corr = 0;
     /* P: 24 MHz ticks / 3000 = uframes, x 64. Line: htot x (div + 1) / 480 MHz, same units */
@@ -964,6 +978,7 @@ static void gl_on_output(void) {
     gl_dbg_corr = (int8_t)corr;
     gl_arm((uint16_t)((int16_t)cur_vtot - corr));
 }
+#pragma restore
 
 /* Main loop, every pass */
 void video_genlock_poll(void) {
