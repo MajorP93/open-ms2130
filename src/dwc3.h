@@ -103,6 +103,7 @@ void     dwc3_mem_write_bytes(uint16_t addr, const uint8_t *src, uint16_t len);
 
 /* High-level DWC3 device helpers */
 void     dwc3_ep_cmd(uint8_t ep, uint32_t cmd, uint32_t p0, uint32_t p1, uint32_t p2);
+void     dwc3_ep_cmd0(uint8_t ep, uint8_t cmd);   /* parameters all 0 */
 void     dwc3_ep0_cfg(uint8_t ep, uint16_t mps, uint8_t modify);
 void     dwc3_ep_start_cfg(void);
 void     dwc3_ep_bulk_in_cfg(uint8_t usb_ep_num, uint16_t mps, uint8_t max_burst);

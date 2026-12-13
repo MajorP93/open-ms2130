@@ -41,7 +41,8 @@
     9, 0x04, 1, 0, 1, 0x0E, 0x02, 0x00, 0
 
 /*
- * Frame descriptors are generated from (size, rate list). Internal frame index = wire
+ * Frame descriptors are generated at run time from (size, rate list), so the two
+ * configuration descriptors (~3.2 KB as tables) take ~100 B of tables in CODE. Internal frame index = wire
  * bFrameIndex, same at both speeds and in both formats, in stock's order:
  *   1 1920x1080  2 1600x1200  3 1360x768  4 1280x1024  5 1280x960  6 1280x720
  *   7 1024x768   8 800x600    9 720x576  10 720x480   11 640x480
@@ -54,107 +55,70 @@
  * video_compute_matched_timing), so the first (fastest) rate is the default.
  */
 #define B2(v) ((v) & 0xFFu), (((v) >> 8) & 0xFFu)
-#define B4(v) ((v) & 0xFFu), (((v) >> 8) & 0xFFu), (((v) >> 16) & 0xFFu), (((v) >> 24) & 0xFFu)
-#define IVB(fps) B4(10000000uL / (fps))   /* dwFrameInterval, 100 ns units */
 
-/* VS_FRAME_UNCOMPRESSED (sub 0x05) / VS_FRAME_MJPEG (sub 0x07), n discrete rates fhi..flo (26 + 4n B) */
-#define UVC_FRAME(sub, idx, w, h, fhi, flo, n, ...) \
-    (26u + 4u * (n)), 0x24, (sub), (idx), 0x00, B2(w), B2(h), \
-    B4((uint32_t)(w) * (h) * 16uL * (flo)),  /* dwMinBitRate */ \
-    B4((uint32_t)(w) * (h) * 16uL * (fhi)),  /* dwMaxBitRate */ \
-    B4((uint32_t)(w) * (h) * 2uL),           /* dwMaxVideoFrameBufferSize */ \
-    IVB(fhi), (n), __VA_ARGS__
+#define UVC_FRAMES_NUM 14u   /* + 2560x1440 (15) where listed */
 
-/* 60/50/30/20/10 fps: every size in MJPEG, and YUY2 at SuperSpeed (46 B) */
-#define UVC_FRAME_5R(sub, idx, w, h) \
-    UVC_FRAME(sub, idx, w, h, 60uL, 10uL, 5, IVB(60uL), IVB(50uL), IVB(30uL), IVB(20uL), IVB(10uL))
+/* Frame sizes for bFrameIndex 1..15: width / 16, height / 8 */
+static const __code uint8_t frame_size[15][2] = {
+    {1920u / 16u, 1080u / 8u}, {1600u / 16u, 1200u / 8u}, {1360u / 16u, 768u / 8u},
+    {1280u / 16u, 1024u / 8u}, {1280u / 16u,  960u / 8u}, {1280u / 16u, 720u / 8u},
+    {1024u / 16u,  768u / 8u}, { 800u / 16u,  600u / 8u}, { 720u / 16u, 576u / 8u},
+    { 720u / 16u,  480u / 8u}, { 640u / 16u,  480u / 8u}, { 640u / 16u, 360u / 8u},
+    { 384u / 16u,  216u / 8u}, { 320u / 16u,  240u / 8u}, {2560u / 16u, 1440u / 8u}
+};
 
-#define UVC_ALL_SIZES_5R(sub) \
-    UVC_FRAME_5R(sub,  1, 1920u, 1080u), \
-    UVC_FRAME_5R(sub,  2, 1600u, 1200u), \
-    UVC_FRAME_5R(sub,  3, 1360u,  768u), \
-    UVC_FRAME_5R(sub,  4, 1280u, 1024u), \
-    UVC_FRAME_5R(sub,  5, 1280u,  960u), \
-    UVC_FRAME_5R(sub,  6, 1280u,  720u), \
-    UVC_FRAME_5R(sub,  7, 1024u,  768u), \
-    UVC_FRAME_5R(sub,  8,  800u,  600u), \
-    UVC_FRAME_5R(sub,  9,  720u,  576u), \
-    UVC_FRAME_5R(sub, 10,  720u,  480u), \
-    UVC_FRAME_5R(sub, 11,  640u,  480u), \
-    UVC_SMALL_SIZES_5R(sub)
-
-/* 640x360 / 384x216 / 320x240 @ 60/50/30/20/10, every format and speed (3 x 46 B) */
-#define UVC_SMALL_SIZES_5R(sub) \
-    UVC_FRAME_5R(sub, 12,  640u,  360u), \
-    UVC_FRAME_5R(sub, 13,  384u,  216u), \
-    UVC_FRAME_5R(sub, 14,  320u,  240u)
-
-/* 15 2560x1440 @ 30/25/20/15: a 1:1 store needs one 4M-px FRC buffer read at 120 MHz while it
- * is written, so at most half of a 1440p60 input's rate (video_compute_matched_timing) (42 B) */
-#define UVC_FRAME_1440(sub) \
-    UVC_FRAME(sub, 15, 2560u, 1440u, 30uL, 15uL, 4, IVB(30uL), IVB(25uL), IVB(20uL), IVB(15uL))
-
-#define UVC_FRAMES_NUM 14u
+/*
+ * Rate lists: n, then n frame rates (fps), fastest first. dwFrameInterval = 10^7 / fps
+ * (100 ns units, truncated), dwDefaultFrameInterval = the first, dwMin/MaxBitRate =
+ * w x h x 16 x slowest / fastest rate, dwMaxVideoFrameBufferSize = w x h x 2.
+ *   5R: 60/50/30/20/10, every size in MJPEG and YUY2 at SuperSpeed
+ *   1440: 2560x1440 @ 30/25/20/15. A 1:1 store needs one 4M-px FRC buffer read at 120 MHz
+ *     while it is written, so at most half of a 1440p60 input's rate
+ *     (video_compute_matched_timing)
+ *   120: SuperSpeed YUY2 1280x720 also at 120
+ *   HS*: High-Speed YUY2, stock's list: every rate within ~42 MB/s of 480 Mbps bulk; the
+ *     small sizes at up to 60 fps (640x360@60 = 27.6 MB/s)
+ */
+#define RL_5R    0u
+#define RL_1440  6u
+#define RL_120  11u
+#define RL_HS10 18u
+#define RL_HS15 21u
+#define RL_HS20 24u
+#define RL_HS30 27u
+#define RL_HS50 31u
+#define RL_HS60 36u
+static const __code uint8_t rate_lists[] = {
+    5, 60, 50, 30, 20, 10,          /* RL_5R */
+    4, 30, 25, 20, 15,              /* RL_1440 */
+    6, 120, 60, 50, 30, 20, 10,     /* RL_120 */
+    2, 10, 5,                       /* RL_HS10 */
+    2, 15, 8,                       /* RL_HS15 */
+    2, 20, 10,                      /* RL_HS20 */
+    3, 30, 20, 10,                  /* RL_HS30 */
+    4, 50, 25, 20, 10,              /* RL_HS50 */
+    4, 60, 30, 20, 10               /* RL_HS60 */
+};
+/* High-Speed YUY2, bFrameIndex 1..14 (no 2560x1440: 221 MB/s at 30 fps) */
+static const __code uint8_t hs_yuy2_rates[UVC_FRAMES_NUM] = {
+    RL_HS10, RL_HS10, RL_HS15, RL_HS15, RL_HS15, RL_HS20, RL_HS20,
+    RL_HS30, RL_HS50, RL_HS60, RL_HS60, RL_5R, RL_5R, RL_5R
+};
 
 /* VS_COLORFORMAT (6 B; BT.709 primaries/transfer, BT.601 matrix = the CSC's output) */
 #define UVC_VS_COLORFORMAT 6, 0x24, 0x0D, 1, 1, 4
 
-/* VS_INPUT_HEADER (15 B; 2 formats: YUY2 + MJPEG) */
-#define UVC_VS_INPUT_HEADER(total) \
-    15, 0x24, 0x01, 2, B2(total), 0x83, 0, 2, 0, 0, 0, 1, 0, 0
-
-/* VS_FORMAT_UNCOMPRESSED #1 (YUY2, 16bpp) (27 B) */
-#define UVC_VS_FORMAT_YUY2(nframes) \
-    27, 0x24, 0x04, 1, (nframes), \
+/* VS_FORMAT_UNCOMPRESSED #1 (YUY2, 16bpp) (27 B), after bNumFrameDescriptors */
+#define UVC_VS_FORMAT_YUY2_TAIL \
     'Y','U','Y','2', 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71, \
     16, 1, 0, 0, 0, 0
 
-/* SuperSpeed YUY2: 60/50/30/20/10 everywhere, 720p also 120, + 1440p (27 + 690 + 6 B) */
-#define UVC_VS_YUY2_SS \
-    UVC_VS_FORMAT_YUY2(UVC_FRAMES_NUM + 1u), \
-    UVC_FRAME_5R(0x05,  1, 1920u, 1080u), \
-    UVC_FRAME_5R(0x05,  2, 1600u, 1200u), \
-    UVC_FRAME_5R(0x05,  3, 1360u,  768u), \
-    UVC_FRAME_5R(0x05,  4, 1280u, 1024u), \
-    UVC_FRAME_5R(0x05,  5, 1280u,  960u), \
-    UVC_FRAME(0x05,  6, 1280u, 720u, 120uL, 10uL, 6, \
-              IVB(120uL), IVB(60uL), IVB(50uL), IVB(30uL), IVB(20uL), IVB(10uL)), \
-    UVC_FRAME_5R(0x05,  7, 1024u,  768u), \
-    UVC_FRAME_5R(0x05,  8,  800u,  600u), \
-    UVC_FRAME_5R(0x05,  9,  720u,  576u), \
-    UVC_FRAME_5R(0x05, 10,  720u,  480u), \
-    UVC_FRAME_5R(0x05, 11,  640u,  480u), \
-    UVC_SMALL_SIZES_5R(0x05), \
-    UVC_FRAME_1440(0x05), \
-    UVC_VS_COLORFORMAT
+/* MJPEG format #2 (11 B; 15 frames, same at both speeds) */
+#define UVC_VS_FORMAT_MJPEG \
+    11, 0x24, 0x06, 2, UVC_FRAMES_NUM + 1u, 0x01, 1, 0, 0, 0, 0
 
-/* High-Speed YUY2: stock's list, every rate within ~42 MB/s of 480 Mbps bulk, + the small
- * sizes at up to 60 fps (640x360@60 = 27.6 MB/s) (27 + 540 + 6 B) */
-#define UVC_VS_YUY2_HS \
-    UVC_VS_FORMAT_YUY2(UVC_FRAMES_NUM), \
-    UVC_FRAME(0x05,  1, 1920u, 1080u, 10uL,  5uL, 2, IVB(10uL), IVB(5uL)), \
-    UVC_FRAME(0x05,  2, 1600u, 1200u, 10uL,  5uL, 2, IVB(10uL), IVB(5uL)), \
-    UVC_FRAME(0x05,  3, 1360u,  768u, 15uL,  8uL, 2, IVB(15uL), IVB(8uL)), \
-    UVC_FRAME(0x05,  4, 1280u, 1024u, 15uL,  8uL, 2, IVB(15uL), IVB(8uL)), \
-    UVC_FRAME(0x05,  5, 1280u,  960u, 15uL,  8uL, 2, IVB(15uL), IVB(8uL)), \
-    UVC_FRAME(0x05,  6, 1280u,  720u, 20uL, 10uL, 2, IVB(20uL), IVB(10uL)), \
-    UVC_FRAME(0x05,  7, 1024u,  768u, 20uL, 10uL, 2, IVB(20uL), IVB(10uL)), \
-    UVC_FRAME(0x05,  8,  800u,  600u, 30uL, 10uL, 3, IVB(30uL), IVB(20uL), IVB(10uL)), \
-    UVC_FRAME(0x05,  9,  720u,  576u, 50uL, 10uL, 4, IVB(50uL), IVB(25uL), IVB(20uL), IVB(10uL)), \
-    UVC_FRAME(0x05, 10,  720u,  480u, 60uL, 10uL, 4, IVB(60uL), IVB(30uL), IVB(20uL), IVB(10uL)), \
-    UVC_FRAME(0x05, 11,  640u,  480u, 60uL, 10uL, 4, IVB(60uL), IVB(30uL), IVB(20uL), IVB(10uL)), \
-    UVC_SMALL_SIZES_5R(0x05), \
-    UVC_VS_COLORFORMAT
-
-/* MJPEG format #2 + 14 frames @ 60/50/30/20/10 + 1440p + COLORFORMAT (11 + 686 + 6 B), same
- * at both speeds */
-#define UVC_VS_MJPEG \
-    11, 0x24, 0x06, 2, UVC_FRAMES_NUM + 1u, 0x01, 1, 0, 0, 0, 0, \
-    UVC_ALL_SIZES_5R(0x07), \
-    UVC_FRAME_1440(0x07), \
-    UVC_VS_COLORFORMAT
-
-/* VS class-specific totals (wTotalLength of VS_INPUT_HEADER) */
+/* VS class-specific totals (wTotalLength of VS_INPUT_HEADER): header, YUY2 format + frames
+ * + colour, MJPEG format + frames + colour */
 #define UVC_VS_SS_TOTAL (15u + 27u + 690u + 6u + 11u + 686u + 6u)  /* 1441 */
 #define UVC_VS_HS_TOTAL (15u + 27u + 540u + 6u + 11u + 686u + 6u)  /* 1291 */
 
@@ -193,40 +157,121 @@
     9, 0x21, 0x11, 0x01, 0x00, 1, 0x22, HID_REPORT_DESC_LEN, 0, \
     7, 0x05, 0x84, 0x03, 64, 0x00, 16
 
-const __code uint8_t uvc_desc_config_ss[] = {
-    /* Configuration Descriptor (9 B; wTotalLength=UVC_CFG_SS_LEN, 5 IFs, 496mA @ 8mA/unit) */
-    9, 0x02, B2(UVC_CFG_SS_LEN), 5, 1, 0, 0x80, 62,
-    UVC_COMMON_VC_AND_VS_IF,
-    UVC_VS_INPUT_HEADER(UVC_VS_SS_TOTAL),
-    UVC_VS_YUY2_SS,
-    UVC_VS_MJPEG,
-    /* Bulk IN EP 0x83 (1024 B) + SuperSpeed Companion (bMaxBurst=15) (13 B) */
-    7, 0x05, 0x83, 0x02, 0x00, 0x04, 0x00,
-    6, 0x30, 15, 0x00, 0x00, 0x00,
-    UAC_COMMON_AC_AND_AS_HEAD,
-    /* SuperSpeed Endpoint Companion for Isoch IN EP 0x82 (wBytesPerInterval=192) (6 B) */
-    6, 0x30, 0x00, 0x00, 0xC0, 0x00,
-    UAC_CS_EP_AND_HID_IF4,
-    /* SuperSpeed Endpoint Companion for Interrupt IN EP 0x84 (wBytesPerInterval=64) (6 B) */
-    6, 0x30, 0x00, 0x00, 64, 0x00
+/* Fixed pieces of the configuration descriptors, in order; uvc_put_config() puts the
+ * speed-dependent bytes and the frame descriptors between them */
+static const __code uint8_t cfg_head[] = {
+    /* Configuration Descriptor (9 B), after wTotalLength: 5 IFs, then bMaxPower */
+    5, 1, 0, 0x80
 };
-
-const __code uint8_t uvc_desc_config_hs[] = {
-    /* Configuration Descriptor (9 B; wTotalLength=UVC_CFG_HS_LEN, 5 IFs, 500mA @ 2mA/unit) */
-    9, 0x02, B2(UVC_CFG_HS_LEN), 5, 1, 0, 0x80, 250,
+static const __code uint8_t cfg_vc[] = {
     UVC_COMMON_VC_AND_VS_IF,
-    UVC_VS_INPUT_HEADER(UVC_VS_HS_TOTAL),
-    UVC_VS_YUY2_HS,
-    UVC_VS_MJPEG,
-    /* Bulk IN EP 0x83 (512 B) (7 B) */
-    7, 0x05, 0x83, 0x02, 0x00, 0x02, 0x00,
-    UAC_COMMON_AC_AND_AS_HEAD,
-    UAC_CS_EP_AND_HID_IF4
+    /* VS_INPUT_HEADER (15 B; 2 formats: YUY2 + MJPEG), up to wTotalLength */
+    15, 0x24, 0x01, 2
 };
+static const __code uint8_t cfg_vs_head[] = {
+    0x83, 0, 2, 0, 0, 0, 1, 0, 0,   /* rest of VS_INPUT_HEADER */
+    27, 0x24, 0x04, 1               /* VS_FORMAT_UNCOMPRESSED, up to bNumFrameDescriptors */
+};
+static const __code uint8_t cfg_yuy2_tail[] = { UVC_VS_FORMAT_YUY2_TAIL };
+static const __code uint8_t cfg_mjpeg[] = { UVC_VS_COLORFORMAT, UVC_VS_FORMAT_MJPEG };
+static const __code uint8_t cfg_bulk[] = {
+    UVC_VS_COLORFORMAT,
+    /* Bulk IN EP 0x83 (7 B) up to wMaxPacketSize high byte (SS 1024 + companion, HS 512),
+     * bInterval 0 */
+    7, 0x05, 0x83, 0x02, 0x00
+};
+static const __code uint8_t cfg_bulk_ss[] = {
+    0x04, 0x00,
+    /* SuperSpeed Companion (bMaxBurst=15) (6 B) */
+    6, 0x30, 15, 0x00, 0x00, 0x00
+};
+static const __code uint8_t cfg_uac[] = { UAC_COMMON_AC_AND_AS_HEAD };
+/* SuperSpeed Endpoint Companion for Isoch IN EP 0x82 (wBytesPerInterval=192) (6 B) */
+static const __code uint8_t cfg_comp_82[] = { 6, 0x30, 0x00, 0x00, 0xC0, 0x00 };
+static const __code uint8_t cfg_hid[] = { UAC_CS_EP_AND_HID_IF4 };
+/* SuperSpeed Endpoint Companion for Interrupt IN EP 0x84 (wBytesPerInterval=64) (6 B) */
+static const __code uint8_t cfg_comp_84[] = { 6, 0x30, 0x00, 0x00, 64, 0x00 };
 
-/* Compile-time checks: the declared lengths (wTotalLength, EP0 send) match the tables */
-typedef char uvc_cfg_ss_len_check[(sizeof(uvc_desc_config_ss) == UVC_CFG_SS_LEN) ? 1 : -1];
-typedef char uvc_cfg_hs_len_check[(sizeof(uvc_desc_config_hs) == UVC_CFG_HS_LEN) ? 1 : -1];
+/*
+ * Frame lookup for the active link speed: whether (fmt, fidx) is listed, and its size and
+ * rate list (fr_w, fr_h, fr_rl). Sizes, buffer sizes and frame intervals have one source of
+ * truth: the descriptors are generated from the same tables.
+ */
+static __xdata uint16_t fr_w, fr_h;
+static __xdata uint8_t  fr_rl;
+static __xdata uint32_t fr_px;
+
+static uint8_t uvc_frame(uint8_t fmt, uint8_t fidx) {
+    uint8_t i = (uint8_t)(fidx - 1u);
+    if ((uint8_t)(fmt - 1u) >= 2u || i >= UVC_FRAMES_NUM + 1u) return 0u;
+    if (fmt == 1u && !usb_hid_is_superspeed()) {
+        if (i == UVC_FRAMES_NUM) return 0u;
+        fr_rl = hs_yuy2_rates[i];
+    } else if (i == UVC_FRAMES_NUM) {
+        fr_rl = RL_1440;
+    } else {
+        fr_rl = (fmt == 1u && fidx == 6u) ? RL_120 : RL_5R;
+    }
+    fr_w = (uint16_t)frame_size[i][0] << 4;
+    fr_h = (uint16_t)frame_size[i][1] << 3;
+    fr_px = (uint32_t)fr_w * fr_h;
+    return 1u;
+}
+
+/* The k-th rate (1..n) of the current frame as a frame interval */
+static uint32_t fr_ival(uint8_t k) {
+    return 10000000uL / rate_lists[(uint8_t)(fr_rl + k)];
+}
+
+/* VS_FRAME_UNCOMPRESSED (sub 0x05) / VS_FRAME_MJPEG (sub 0x07) for each listed size */
+static void put_frames(uint8_t fmt, uint8_t sub) {
+    for (uint8_t idx = 1u; idx <= UVC_FRAMES_NUM + 1u; idx++) {
+        uint8_t n;
+        if (!uvc_frame(fmt, idx)) continue;
+        n = rate_lists[fr_rl];
+        ep0_put((uint8_t)(26u + 4u * n));
+        ep0_put(0x24u);
+        ep0_put(sub);
+        ep0_put(idx);
+        ep0_put(0x00u);
+        ep0_put16(fr_w);
+        ep0_put16(fr_h);
+        ep0_put32(fr_px * 16uL * rate_lists[(uint8_t)(fr_rl + n)]);  /* dwMinBitRate */
+        ep0_put32(fr_px * 16uL * rate_lists[(uint8_t)(fr_rl + 1u)]); /* dwMaxBitRate */
+        ep0_put32(fr_px << 1);                       /* dwMaxVideoFrameBufferSize */
+        ep0_put32(fr_ival(1u));                      /* dwDefaultFrameInterval */
+        ep0_put(n);
+        for (uint8_t k = 1u; k <= n; k++) ep0_put32(fr_ival(k));
+    }
+}
+
+/* The configuration descriptor for the link speed, into the EP0 data buffer */
+void uvc_put_config(void) {
+    uint8_t ss = usb_hid_is_superspeed();
+    ep0_put(9u);
+    ep0_put(0x02u);
+    ep0_put16(ss ? UVC_CFG_SS_LEN : UVC_CFG_HS_LEN);
+    ep0_put_bytes(cfg_head, sizeof(cfg_head));
+    ep0_put(ss ? 62u : 250u);                        /* 496 mA @ 8 mA, 500 mA @ 2 mA */
+    ep0_put_bytes(cfg_vc, sizeof(cfg_vc));
+    ep0_put16(ss ? UVC_VS_SS_TOTAL : UVC_VS_HS_TOTAL);
+    ep0_put_bytes(cfg_vs_head, sizeof(cfg_vs_head));
+    ep0_put(ss ? UVC_FRAMES_NUM + 1u : UVC_FRAMES_NUM);
+    ep0_put_bytes(cfg_yuy2_tail, sizeof(cfg_yuy2_tail));
+    put_frames(1u, 0x05u);
+    ep0_put_bytes(cfg_mjpeg, sizeof(cfg_mjpeg));
+    put_frames(2u, 0x07u);
+    ep0_put_bytes(cfg_bulk, sizeof(cfg_bulk));
+    if (ss) {
+        ep0_put_bytes(cfg_bulk_ss, sizeof(cfg_bulk_ss));
+    } else {
+        ep0_put16(0x0002u);
+    }
+    ep0_put_bytes(cfg_uac, sizeof(cfg_uac));
+    if (ss) ep0_put_bytes(cfg_comp_82, sizeof(cfg_comp_82));
+    ep0_put_bytes(cfg_hid, sizeof(cfg_hid));
+    if (ss) ep0_put_bytes(cfg_comp_84, sizeof(cfg_comp_84));
+}
 
 __xdata uvc_state_t uvc_state;
 
@@ -234,62 +279,22 @@ uint16_t uvc_max_payload(void) {
     return usb_hid_is_superspeed() ? (uint16_t)UVC_MAX_PAYLOAD_SIZE : (uint16_t)UVC_MAX_PAYLOAD_SIZE_HS;
 }
 
-/*
- * Frame lookup in the active (SS or HS) configuration descriptor, so sizes, buffer sizes
- * and frame intervals have one source of truth. Returns the VS_FRAME_* descriptor
- * (w @5, h @7, dwMaxVideoFrameBufferSize @17, dwDefaultFrameInterval @21, n @25,
- * intervals @26), or 0.
- */
-static const __code uint8_t *uvc_find_frame(uint8_t fmt, uint8_t fidx) {
-    const __code uint8_t *p;
-    const __code uint8_t *end;
-    uint8_t in_vs = 0u, cur_fmt = 0u;
-    if (usb_hid_is_superspeed()) {
-        p = uvc_desc_config_ss; end = p + UVC_CFG_SS_LEN;
-    } else {
-        p = uvc_desc_config_hs; end = p + UVC_CFG_HS_LEN;
-    }
-    while (p < end && p[0] != 0u) {
-        if (p[1] == 0x04u) {                       /* INTERFACE: track the VS interface */
-            in_vs = (p[5] == 0x0Eu && p[6] == 0x02u) ? 1u : 0u;
-        } else if (in_vs && p[1] == 0x24u) {
-            if (p[2] == 0x04u || p[2] == 0x06u) {  /* VS_FORMAT_UNCOMPRESSED / _MJPEG */
-                cur_fmt = p[3];
-            } else if ((p[2] == 0x05u || p[2] == 0x07u) && cur_fmt == fmt && p[3] == fidx) {
-                return p;
-            }
-        }
-        p += p[0];
-    }
-    return 0;
-}
-
-static uint16_t code_u16(const __code uint8_t *p) {
-    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
-}
-
-static uint32_t code_u32(const __code uint8_t *p) {
-    return (uint32_t)code_u16(p) | ((uint32_t)code_u16(p + 2) << 16);
-}
-
 static void uvc_get_frame_dims(uint8_t fmt, uint8_t idx, uint16_t *w, uint16_t *h) {
-    const __code uint8_t *f = uvc_find_frame(fmt, idx);
-    if (!f) f = uvc_find_frame(fmt, 1u);
-    *w = code_u16(f + 5);
-    *h = code_u16(f + 7);
+    if (!uvc_frame(fmt, idx)) uvc_frame(fmt, 1u);
+    *w = fr_w;
+    *h = fr_h;
 }
 
-/* Listed interval closest to ival (the default for 0); *lo / *hi = fastest / slowest listed */
+/* Listed interval of the current frame closest to ival (the default for 0); iv_lo / iv_hi =
+ * fastest / slowest listed */
 static __xdata uint32_t iv_lo, iv_hi;
-static uint32_t uvc_snap_interval(const __code uint8_t *f, uint32_t ival) {
-    uint8_t n = f[25];
-    const __code uint8_t *iv = f + 26;
-    uint32_t best = code_u32(f + 21), best_err = 0xFFFFFFFFuL, v, err;
+static uint32_t uvc_snap_interval(uint32_t ival) {
+    uint8_t n = rate_lists[fr_rl];
+    uint32_t best = fr_ival(1u), best_err = 0xFFFFFFFFuL, v, err;
     iv_lo = 0xFFFFFFFFuL;
     iv_hi = 0uL;
-    while (n--) {
-        v = code_u32(iv);
-        iv += 4;
+    for (uint8_t k = 1u; k <= n; k++) {
+        v = fr_ival(k);
         if (v < iv_lo) iv_lo = v;
         if (v > iv_hi) iv_hi = v;
         if (ival == 0uL) continue;
@@ -341,24 +346,21 @@ void uvc_init(void) {
     nosig_init();
 }
 
-/* Clamp a (format, frame, interval) request to something the active descriptors list */
-static const __code uint8_t *uvc_resolve(uint8_t *fmt, uint8_t *fidx, uint32_t *ival) {
-    const __code uint8_t *f;
+/* Clamp a (format, frame, interval) request to something the active descriptors list; leaves
+ * the frame in fr_* */
+static void uvc_resolve(uint8_t *fmt, uint8_t *fidx, uint32_t *ival) {
     if (*fmt < 1u || *fmt > 2u) *fmt = 1u;
-    f = uvc_find_frame(*fmt, *fidx);
-    if (!f) {
+    if (!uvc_frame(*fmt, *fidx)) {
         *fidx = 1u;
-        f = uvc_find_frame(*fmt, 1u);
+        uvc_frame(*fmt, 1u);
     }
-    *ival = uvc_snap_interval(f, *ival);
-    return f;
+    *ival = uvc_snap_interval(*ival);
 }
 
 void uvc_fill_probe(__xdata uint8_t *buf, uint8_t req_code) {
     uint8_t fmt  = uvc_state.format_index;
     uint8_t fidx = uvc_state.frame_index;
     uint32_t ival = uvc_state.frame_interval;
-    const __code uint8_t *f;
 
     for (uint8_t i = 0; i < UVC_PROBE_LEN; i++) buf[i] = 0u;
 
@@ -367,7 +369,7 @@ void uvc_fill_probe(__xdata uint8_t *buf, uint8_t req_code) {
         fidx = 1u;
         ival = 0uL;
     }
-    f = uvc_resolve(&fmt, &fidx, &ival);
+    uvc_resolve(&fmt, &fidx, &ival);
     if (req_code == UVC_GET_MIN) ival = iv_lo;
     else if (req_code == UVC_GET_MAX) ival = iv_hi;
 
@@ -375,7 +377,7 @@ void uvc_fill_probe(__xdata uint8_t *buf, uint8_t req_code) {
     buf[2] = fmt;  /* bFormatIndex: 1 = YUY2, 2 = MJPEG */
     buf[3] = fidx;
     put_u32le(buf + 4, ival);
-    put_u32le(buf + 18, code_u32(f + 17));
+    put_u32le(buf + 18, fr_px << 1);
     put_u32le(buf + 22, (uint32_t)uvc_max_payload());
 }
 
@@ -383,12 +385,12 @@ void uvc_apply_probe(const __xdata uint8_t *buf, uint8_t is_commit) {
     uint8_t fmt  = buf[2];
     uint8_t fidx = buf[3];
     uint32_t ival = get_u32le(buf + 4);
-    const __code uint8_t *f = uvc_resolve(&fmt, &fidx, &ival);
+    uvc_resolve(&fmt, &fidx, &ival);
 
     uvc_state.format_index   = fmt;
     uvc_state.frame_index    = fidx;
     uvc_state.frame_interval = ival;
-    uvc_state.max_frame_size = code_u32(f + 17);
+    uvc_state.max_frame_size = fr_px << 1;
     if (is_commit) {
         uvc_state.committed = 1u;
     }

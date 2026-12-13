@@ -13,4 +13,10 @@ uint8_t usb_hid_is_superspeed(void); /* 1 = SuperSpeed link, 0 = High-Speed */
 void usb_hid_handle_set_report(const __xdata uint8_t *cmd);
 void usb_hid_handle_get_report(__xdata uint8_t *resp);
 
+/* EP0 IN data stage builder (used by uvc_put_config): bytes past wLength are dropped */
+void ep0_put(uint8_t b);
+void ep0_put16(uint16_t v);   /* little-endian */
+void ep0_put32(uint32_t v);
+void ep0_put_bytes(const uint8_t *src, uint8_t len);
+
 #endif /* USB_HID_H */

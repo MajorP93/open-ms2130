@@ -116,6 +116,8 @@ static uint8_t nosig_scale(uint16_t width) {
  * Pre-render all static rows into DWC3 SRAM once for the active width (up to 1920).
  * Calls usb_hid_poll() between rows so USB EP0/HID/Audio stay completely responsive.
  */
+#pragma save
+#pragma nogcse /* needs too much internal RAM with it, see Makefile */
 static void nosig_render_sram(uint16_t width) {
     uint16_t row_words = width >> 1; /* 2 pixels per 32-bit YUYV word */
     uint8_t  scale     = nosig_scale(width);
@@ -190,6 +192,7 @@ static void nosig_render_sram(uint16_t width) {
     ns_rendered_w = width;
     ns_rendered_msg = ns_msg;
 }
+#pragma restore
 
 static void nosig_send_next_chunk(void) {
     uint16_t buf_addr;

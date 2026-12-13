@@ -128,6 +128,35 @@ void dwc3_ep_cmd(uint8_t ep, uint32_t cmd, uint32_t p0, uint32_t p1, uint32_t p2
 static __xdata uint32_t cfg_p0;
 static __xdata uint32_t cfg_p1;
 
+/* DEPCMD with all parameters 0 (stall, clear stall, start config) */
+void dwc3_ep_cmd0(uint8_t ep, uint8_t cmd) {
+    dwc3_ep_cmd(ep, (uint32_t)cmd, 0uL, 0uL, 0uL);
+}
+
+/* DEPSTARTXFER: bits 31:16 of the command (isoch start microframe), TRB address in par1 */
+static void ep_start_xfer(uint8_t ep, uint16_t cmd_hi, uint16_t trb) {
+    dwc3_ep_cmd(ep, DWC3_DEPCMD_STARTTRANSFER | ((uint32_t)cmd_hi << 16), 0uL, (uint32_t)trb, 0uL);
+}
+
+/* One 16-byte TRB: buffer pointer (low), 0 (high), size, control */
+static void trb_write(uint16_t at, uint16_t buf, uint16_t len, uint32_t ctrl) {
+    dwc3_mem_write32(at, (uint32_t)buf);
+    dwc3_mem_write32(at + 4u, 0uL);
+    dwc3_mem_write32(at + 8u, (uint32_t)len);
+    dwc3_mem_write32(at + 12u, ctrl);
+}
+
+/* DEPCFG + DEPXFERCFG (1 resource) for an IN endpoint, then enable it in DALEPENA */
+static void ep_in_cfg(uint8_t usb_ep_num, uint16_t mps, uint32_t p0_bits, uint32_t p1_bits) {
+    uint8_t phys_ep = (uint8_t)((usb_ep_num << 1) | 1u);
+    cfg_p0 = ((uint32_t)mps << 3) | p0_bits;
+    cfg_p1 = p1_bits | ((uint32_t)phys_ep << 25);
+    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_DEPCFG, cfg_p0, cfg_p1, 0uL);
+    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_DEPXFERCFG, 1uL, 0uL, 0uL);
+    cfg_p0 = dwc3_reg_read(DWC3_DALEPENA);
+    dwc3_reg_write(DWC3_DALEPENA, cfg_p0 | (1uL << phys_ep));
+}
+
 void dwc3_ep0_cfg(uint8_t ep, uint16_t mps, uint8_t modify) {
     /*
      * DEPCFG for Control EP0:
@@ -189,19 +218,8 @@ void dwc3_ep_bulk_in_cfg(uint8_t usb_ep_num, uint16_t mps, uint8_t max_burst) {
      * DEPCFG: EPType=2 (Bulk, bits 2:1), MPS=[13:3], FIFONum=1 ([21:17]), BrstSiz=[25:22]
      * p1: XferCompleteEn (bit 8) | XferNotReadyEn (bit 10) | EPCmdCmpltEn (bit 13) | USB EP num
      */
-    uint8_t phys_ep = (uint8_t)((usb_ep_num << 1) | 1u);
-    cfg_p0 = (uint32_t)mps << 3;
-    cfg_p0 |= (2uL << 1) | (1uL << 17);
-    cfg_p1 = (uint32_t)(max_burst & 0x0Fu) << 22;
-    cfg_p0 |= cfg_p1;
-    cfg_p1 = (uint32_t)phys_ep << 25;
-    cfg_p1 |= (1uL << 8) | (1uL << 10) | (1uL << 13);
-
-    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_DEPCFG, cfg_p0, cfg_p1, 0uL);
-    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_DEPXFERCFG, 1uL, 0uL, 0uL);
-
-    cfg_p0 = dwc3_reg_read(DWC3_DALEPENA);
-    dwc3_reg_write(DWC3_DALEPENA, cfg_p0 | (1uL << phys_ep));
+    ep_in_cfg(usb_ep_num, mps, (2uL << 1) | (1uL << 17) | ((uint32_t)(max_burst & 0x0Fu) << 22),
+              (1uL << 8) | (1uL << 10) | (1uL << 13));
     dwc3_ep_bulk_in_reset_state();
 }
 
@@ -216,19 +234,9 @@ void dwc3_ep_isoch_in_cfg(uint8_t usb_ep_num, uint16_t mps, uint8_t binterval) {
      * enabling bit 9 generates 1000 events/sec and risks overflowing the 64-entry
      * DWC3 Event Buffer during HDMI hot-plug PHY lock delays.
      */
-    uint8_t phys_ep = (uint8_t)((usb_ep_num << 1) | 1u);
     uint8_t binterval_m1 = (binterval > 0u) ? (uint8_t)(binterval - 1u) : 0u;
-    cfg_p0 = (uint32_t)mps << 3;
-    cfg_p0 |= (1uL << 1) | (2uL << 17);
-    cfg_p1 = (uint32_t)binterval_m1 << 16;
-    cfg_p1 |= (1uL << 8) | (1uL << 10) | (1uL << 13);
-    cfg_p1 |= (uint32_t)phys_ep << 25;
-
-    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_DEPCFG, cfg_p0, cfg_p1, 0uL);
-    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_DEPXFERCFG, 1uL, 0uL, 0uL);
-
-    cfg_p0 = dwc3_reg_read(DWC3_DALEPENA);
-    dwc3_reg_write(DWC3_DALEPENA, cfg_p0 | (1uL << phys_ep));
+    ep_in_cfg(usb_ep_num, mps, (1uL << 1) | (2uL << 17),
+              ((uint32_t)binterval_m1 << 16) | (1uL << 8) | (1uL << 10) | (1uL << 13));
     dwc3_ep_isoch_in_reset_state();
 }
 
@@ -241,18 +249,8 @@ void dwc3_ep_intr_in_cfg(uint8_t usb_ep_num, uint16_t mps, uint8_t binterval) {
      * is sized by the boot ROM, GTXFIFOSIZ3 = 0x02C90184).
      * p1: no event enables (no XferNotReady per poll), bInterval_m1 ([23:16]), USB EP num.
      */
-    uint8_t phys_ep = (uint8_t)((usb_ep_num << 1) | 1u);
     uint8_t binterval_m1 = (binterval > 0u) ? (uint8_t)(binterval - 1u) : 0u;
-    cfg_p0 = (uint32_t)mps << 3;
-    cfg_p0 |= (3uL << 1) | (3uL << 17);
-    cfg_p1 = (uint32_t)binterval_m1 << 16;
-    cfg_p1 |= (uint32_t)phys_ep << 25;
-
-    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_DEPCFG, cfg_p0, cfg_p1, 0uL);
-    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_DEPXFERCFG, 1uL, 0uL, 0uL);
-
-    cfg_p0 = dwc3_reg_read(DWC3_DALEPENA);
-    dwc3_reg_write(DWC3_DALEPENA, cfg_p0 | (1uL << phys_ep));
+    ep_in_cfg(usb_ep_num, mps, (3uL << 1) | (3uL << 17), (uint32_t)binterval_m1 << 16);
 }
 
 void dwc3_ep_bulk_in_start(uint8_t usb_ep_num, uint16_t buf_addr, uint16_t len) {
@@ -262,12 +260,9 @@ void dwc3_ep_bulk_in_start(uint8_t usb_ep_num, uint16_t buf_addr, uint16_t len) 
 
     if (bulk_ep_ending || bulk_xfer_active) return;
 
-    dwc3_mem_write32(DWC3_DMA_BULK_TRB + 0u, (uint32_t)buf_addr);
-    dwc3_mem_write32(DWC3_DMA_BULK_TRB + 4u, 0uL);
-    dwc3_mem_write32(DWC3_DMA_BULK_TRB + 8u, (uint32_t)len);
-    dwc3_mem_write32(DWC3_DMA_BULK_TRB + 12u, ctrl);
+    trb_write(DWC3_DMA_BULK_TRB, buf_addr, len, ctrl);
 
-    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_STARTTRANSFER, 0uL, (uint32_t)DWC3_DMA_BULK_TRB, 0uL);
+    ep_start_xfer(phys_ep, 0u, DWC3_DMA_BULK_TRB);
     res = dwc3_reg_read(DWC3_DEPCMD(phys_ep));
     bulk_xfer_rsc = (uint8_t)((res >> 16) & 0x7Fu);
     bulk_xfer_active = 1u;
@@ -295,7 +290,7 @@ void dwc3_ep_bulk_in_clear_halt(uint8_t usb_ep_num) {
         /* Defer CLEARSTALL until DEPENDXFER's EPCMDCMPLT arrives */
         bulk_clearstall_pending = 1u;
     } else {
-        dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_CLEARSTALL, 0uL, 0uL, 0uL);
+        dwc3_ep_cmd0(phys_ep, DWC3_DEPCMD_CLEARSTALL);
     }
 }
 
@@ -305,7 +300,7 @@ void dwc3_ep_bulk_in_on_cmd_complete(uint8_t usb_ep_num) {
         bulk_ep_ending = 0u;
         if (bulk_clearstall_pending) {
             bulk_clearstall_pending = 0u;
-            dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_CLEARSTALL, 0uL, 0uL, 0uL);
+            dwc3_ep_cmd0(phys_ep, DWC3_DEPCMD_CLEARSTALL);
         }
     }
 }
@@ -317,20 +312,11 @@ void dwc3_ep_bulk_in_prepare_hw_ring(void) {
 
     /* Must be called while hardware video packetizer is stopped (0xF120 = 0x80)
      * so 8051 TRB writes never race with 0xF12x hardware TRB length updates. */
-    dwc3_mem_write32(t0 + 0u,  (uint32_t)DWC3_DMA_VID_BUF0);
-    dwc3_mem_write32(t0 + 4u,  0uL);
-    dwc3_mem_write32(t0 + 8u,  0uL);
-    dwc3_mem_write32(t0 + 12u, DWC3_TRBCTL_NORMAL | DWC3_TRB_CTRL_CSP | DWC3_TRB_CTRL_HWO);
+    trb_write(t0, DWC3_DMA_VID_BUF0, 0u, DWC3_TRBCTL_NORMAL | DWC3_TRB_CTRL_CSP | DWC3_TRB_CTRL_HWO);
 
-    dwc3_mem_write32(t1 + 0u,  (uint32_t)DWC3_DMA_VID_BUF1);
-    dwc3_mem_write32(t1 + 4u,  0uL);
-    dwc3_mem_write32(t1 + 8u,  0uL);
-    dwc3_mem_write32(t1 + 12u, DWC3_TRBCTL_NORMAL | DWC3_TRB_CTRL_CSP | DWC3_TRB_CTRL_HWO);
+    trb_write(t1, DWC3_DMA_VID_BUF1, 0u, DWC3_TRBCTL_NORMAL | DWC3_TRB_CTRL_CSP | DWC3_TRB_CTRL_HWO);
 
-    dwc3_mem_write32(t2 + 0u,  (uint32_t)t0);
-    dwc3_mem_write32(t2 + 4u,  0uL);
-    dwc3_mem_write32(t2 + 8u,  0uL);
-    dwc3_mem_write32(t2 + 12u, DWC3_TRBCTL_LINK | DWC3_TRB_CTRL_HWO);
+    trb_write(t2, t0, 0u, DWC3_TRBCTL_LINK | DWC3_TRB_CTRL_HWO);
 }
 
 void dwc3_ep_bulk_in_kick_hw_ring(uint8_t usb_ep_num, uint8_t start_trb) {
@@ -341,8 +327,7 @@ void dwc3_ep_bulk_in_kick_hw_ring(uint8_t usb_ep_num, uint8_t start_trb) {
 
     /* start_trb (0 = BUF0, 1 = BUF1) must match the half the 0xF120 packetizer
      * will fill next; the ring is TRB0 -> TRB1 -> LINK(TRB0) either way. */
-    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_STARTTRANSFER, 0uL,
-                (uint32_t)(DWC3_DMA_BULK_TRB + (start_trb ? 16u : 0u)), 0uL);
+    ep_start_xfer(phys_ep, 0u, (uint16_t)(DWC3_DMA_BULK_TRB + (start_trb ? 16u : 0u)));
     res = dwc3_reg_read(DWC3_DEPCMD(phys_ep));
     bulk_xfer_rsc = (uint8_t)((res >> 16) & 0x7Fu);
     bulk_xfer_active = 1u;
@@ -354,20 +339,13 @@ void dwc3_ep_isoch_in_prepare_hw_ring(void) {
     uint16_t t2 = DWC3_DMA_AUDIO_TRB + 32u;
 
     /* Populate circular 3-TRB Isoch IN ring while 0xF100 = 0x00 */
-    dwc3_mem_write32(t0 + 0u,  (uint32_t)DWC3_DMA_AUDIO_BUF);
-    dwc3_mem_write32(t0 + 4u,  0uL);
-    dwc3_mem_write32(t0 + 8u,  0x00C0uL); /* 192 bytes (1 ms @ 48 kHz 16b 2ch) */
-    dwc3_mem_write32(t0 + 12u, DWC3_TRBCTL_ISOCHRONOUS_FIRST | DWC3_TRB_CTRL_CSP | DWC3_TRB_CTRL_HWO);
+    trb_write(t0, DWC3_DMA_AUDIO_BUF, 0x00C0u, /* 192 bytes (1 ms @ 48 kHz 16b 2ch) */
+              DWC3_TRBCTL_ISOCHRONOUS_FIRST | DWC3_TRB_CTRL_CSP | DWC3_TRB_CTRL_HWO);
 
-    dwc3_mem_write32(t1 + 0u,  (uint32_t)DWC3_DMA_AUDIO_BUF1);
-    dwc3_mem_write32(t1 + 4u,  0uL);
-    dwc3_mem_write32(t1 + 8u,  0x00C0uL);
-    dwc3_mem_write32(t1 + 12u, DWC3_TRBCTL_ISOCHRONOUS_FIRST | DWC3_TRB_CTRL_CSP | DWC3_TRB_CTRL_HWO);
+    trb_write(t1, DWC3_DMA_AUDIO_BUF1, 0x00C0u,
+              DWC3_TRBCTL_ISOCHRONOUS_FIRST | DWC3_TRB_CTRL_CSP | DWC3_TRB_CTRL_HWO);
 
-    dwc3_mem_write32(t2 + 0u,  (uint32_t)t0);
-    dwc3_mem_write32(t2 + 4u,  0uL);
-    dwc3_mem_write32(t2 + 8u,  0uL);
-    dwc3_mem_write32(t2 + 12u, DWC3_TRBCTL_LINK | DWC3_TRB_CTRL_HWO);
+    trb_write(t2, t0, 0u, DWC3_TRBCTL_LINK | DWC3_TRB_CTRL_HWO);
 }
 
 void dwc3_ep_isoch_in_kick_hw_ring(uint8_t usb_ep_num, uint16_t cur_uframe) {
@@ -379,9 +357,7 @@ void dwc3_ep_isoch_in_kick_hw_ring(uint8_t usb_ep_num, uint16_t cur_uframe) {
 
     /* Retry on CMDSTS == 3 (Bus Expiry) by advancing target microframe */
     for (uint8_t tries = 0; tries < 64u; tries++) {
-        dwc3_ep_cmd(phys_ep,
-                    DWC3_DEPCMD_STARTTRANSFER | ((uint32_t)target_uf << 16),
-                    0uL, (uint32_t)DWC3_DMA_AUDIO_TRB, 0uL);
+        ep_start_xfer(phys_ep, target_uf, DWC3_DMA_AUDIO_TRB);
         res = dwc3_reg_read(DWC3_DEPCMD(phys_ep));
         if (((res >> 12) & 0x0FuL) != DWC3_CMDSTS_BUS_EXPIRY) {
             break;
@@ -424,12 +400,9 @@ void dwc3_ep0_start_trb(uint8_t ep, uint16_t buf_addr, uint16_t len, uint32_t tr
     /* Write 16-byte TRB at DWC3_DMA_EP0_TRB (0xF800) */
     uint32_t ctrl = trb_type | DWC3_TRB_CTRL_HWO | DWC3_TRB_CTRL_LST
                   | DWC3_TRB_CTRL_ISP_IMI | DWC3_TRB_CTRL_IOC;
-    dwc3_mem_write32(DWC3_DMA_EP0_TRB + 0u, (uint32_t)buf_addr);
-    dwc3_mem_write32(DWC3_DMA_EP0_TRB + 4u, 0uL);
-    dwc3_mem_write32(DWC3_DMA_EP0_TRB + 8u, (uint32_t)len);
-    dwc3_mem_write32(DWC3_DMA_EP0_TRB + 12u, ctrl);
+    trb_write(DWC3_DMA_EP0_TRB, buf_addr, len, ctrl);
 
-    dwc3_ep_cmd(ep, DWC3_DEPCMD_STARTTRANSFER, 0uL, (uint32_t)DWC3_DMA_EP0_TRB, 0uL);
+    ep_start_xfer(ep, 0u, DWC3_DMA_EP0_TRB);
 }
 
 /*
@@ -438,22 +411,17 @@ void dwc3_ep0_start_trb(uint8_t ep, uint16_t buf_addr, uint16_t len, uint32_t tr
  * DWC3_DMA_EP0_DATA, then the rest from DWC3_DMA_EP0_DATA2. One XferComplete at the end.
  */
 void dwc3_ep0_start_data_in_chained(uint16_t len1) {
-    dwc3_mem_write32(DWC3_DMA_EP0_TRB + 0u, (uint32_t)DWC3_DMA_EP0_DATA);
-    dwc3_mem_write32(DWC3_DMA_EP0_TRB + 4u, 0uL);
-    dwc3_mem_write32(DWC3_DMA_EP0_TRB + 8u, (uint32_t)DWC3_DMA_EP0_MAXLEN);
-    dwc3_mem_write32(DWC3_DMA_EP0_TRB + 12u, DWC3_TRBCTL_CONTROL_DATA | DWC3_TRB_CTRL_HWO
-                     | DWC3_TRB_CTRL_CHN | DWC3_TRB_CTRL_ISP_IMI);
-    dwc3_mem_write32(DWC3_DMA_EP0_TRB + 16u, (uint32_t)DWC3_DMA_EP0_DATA2);
-    dwc3_mem_write32(DWC3_DMA_EP0_TRB + 20u, 0uL);
-    dwc3_mem_write32(DWC3_DMA_EP0_TRB + 24u, (uint32_t)len1);
-    dwc3_mem_write32(DWC3_DMA_EP0_TRB + 28u, DWC3_TRBCTL_CONTROL_DATA | DWC3_TRB_CTRL_HWO
-                     | DWC3_TRB_CTRL_LST | DWC3_TRB_CTRL_ISP_IMI | DWC3_TRB_CTRL_IOC);
+    trb_write(DWC3_DMA_EP0_TRB, DWC3_DMA_EP0_DATA, DWC3_DMA_EP0_MAXLEN,
+              DWC3_TRBCTL_CONTROL_DATA | DWC3_TRB_CTRL_HWO | DWC3_TRB_CTRL_CHN | DWC3_TRB_CTRL_ISP_IMI);
+    trb_write(DWC3_DMA_EP0_TRB + 16u, DWC3_DMA_EP0_DATA2, len1,
+              DWC3_TRBCTL_CONTROL_DATA | DWC3_TRB_CTRL_HWO | DWC3_TRB_CTRL_LST | DWC3_TRB_CTRL_ISP_IMI
+              | DWC3_TRB_CTRL_IOC);
 
-    dwc3_ep_cmd(1, DWC3_DEPCMD_STARTTRANSFER, 0uL, (uint32_t)DWC3_DMA_EP0_TRB, 0uL);
+    ep_start_xfer(1u, 0u, DWC3_DMA_EP0_TRB);
 }
 
 void dwc3_ep0_stall(void) {
-    dwc3_ep_cmd(0, DWC3_DEPCMD_SETSTALL, 0uL, 0uL, 0uL);
+    dwc3_ep_cmd0(0, DWC3_DEPCMD_SETSTALL);
 }
 
 void dwc3_set_address(uint8_t addr) {
@@ -565,7 +533,7 @@ void dwc3_core_init(void) {
     dwc3_reg_write(DWC3_DCFG, r);
 
     /* 6. Initialize EP0-OUT (0) & EP0-IN (1) with 512B initial MPS */
-    dwc3_ep_cmd(0, DWC3_DEPCMD_DEPSTARTCFG, 0uL, 0uL, 0uL);
+    dwc3_ep_cmd0(0, DWC3_DEPCMD_DEPSTARTCFG);
     dwc3_ep0_cfg(0, 512u, 0);
     dwc3_ep0_cfg(1, 512u, 0);
     dwc3_reg_write(DWC3_DALEPENA, 0x00000003uL);

@@ -666,21 +666,51 @@ static void ep0_arm_setup(void) {
     }
 }
 
-static void ep0_send_code(const __code uint8_t *src, uint16_t len, uint16_t wLength) {
-    if (len > wLength) len = wLength;
-    if (len > 2u * DWC3_DMA_EP0_MAXLEN) len = 2u * DWC3_DMA_EP0_MAXLEN;
-    /* Copy from CODE to DWC3 DMA RAM in 4-byte LE words: the first 1 KB to
-     * DWC3_DMA_EP0_DATA, the rest (UVC config descriptors) to DWC3_DMA_EP0_DATA2 */
-    uint16_t i = 0;
-    while (i < len) {
-        uint32_t w = 0;
-        for (uint8_t b = 0; b < 4; b++) {
-            uint8_t v = (i + b < len) ? src[i + b] : 0u;
-            w |= ((uint32_t)v << (b * 8u));
-        }
-        if (i < DWC3_DMA_EP0_MAXLEN) dwc3_mem_write32((uint16_t)(DWC3_DMA_EP0_DATA + i), w);
-        else dwc3_mem_write32((uint16_t)(DWC3_DMA_EP0_DATA2 + (i - DWC3_DMA_EP0_MAXLEN)), w);
-        i += 4;
+/*
+ * EP0 IN data stage: bytes go into DWC3 DMA RAM in 4-byte LE words, the first 1 KB to
+ * DWC3_DMA_EP0_DATA, the rest (UVC config descriptors) to DWC3_DMA_EP0_DATA2 (chained TRB).
+ * ep0_begin(wLength), ep0_put*(), ep0_end() starts the transfer.
+ */
+static __xdata uint16_t ep0_pos, ep0_lim;
+static __xdata uint8_t  ep0_word[4];
+
+static void ep0_begin(uint16_t wLength) {
+    ep0_pos = 0u;
+    ep0_lim = (wLength > 2u * DWC3_DMA_EP0_MAXLEN) ? 2u * DWC3_DMA_EP0_MAXLEN : wLength;
+}
+
+static void ep0_flush(uint16_t i) {
+    dwc3_mem_write32((i < DWC3_DMA_EP0_MAXLEN) ? (uint16_t)(DWC3_DMA_EP0_DATA + i)
+                     : (uint16_t)(DWC3_DMA_EP0_DATA2 - DWC3_DMA_EP0_MAXLEN + i),
+                     *(__xdata uint32_t *)ep0_word);
+}
+
+void ep0_put(uint8_t b) {
+    if (ep0_pos >= ep0_lim) return;
+    ep0_word[(uint8_t)ep0_pos & 3u] = b;
+    ep0_pos++;
+    if (((uint8_t)ep0_pos & 3u) == 0u) ep0_flush(ep0_pos - 4u);
+}
+
+void ep0_put16(uint16_t v) {
+    ep0_put((uint8_t)v);
+    ep0_put((uint8_t)(v >> 8));
+}
+
+void ep0_put32(uint32_t v) {
+    ep0_put16((uint16_t)v);
+    ep0_put16((uint16_t)(v >> 16));
+}
+
+void ep0_put_bytes(const uint8_t *src, uint8_t len) {
+    while (len--) ep0_put(*src++);
+}
+
+static void ep0_end(void) {
+    uint16_t len = ep0_pos;
+    if ((uint8_t)len & 3u) {
+        for (uint8_t b = (uint8_t)len & 3u; b < 4u; b++) ep0_word[b] = 0u;
+        ep0_flush(len & ~3u);
     }
     ep0_state = EP0_DATA_IN;
     if (len > DWC3_DMA_EP0_MAXLEN) {
@@ -690,12 +720,11 @@ static void ep0_send_code(const __code uint8_t *src, uint16_t len, uint16_t wLen
     }
 }
 
-static void ep0_send_xdata(const __xdata uint8_t *src, uint16_t len, uint16_t wLength) {
-    if (len > wLength) len = wLength;
-    if (len > DWC3_DMA_EP0_MAXLEN) len = DWC3_DMA_EP0_MAXLEN;
-    dwc3_mem_write_bytes(DWC3_DMA_EP0_DATA, src, len);
-    ep0_state = EP0_DATA_IN;
-    dwc3_ep0_start_trb(1, DWC3_DMA_EP0_DATA, len, DWC3_TRBCTL_CONTROL_DATA);
+/* Send len bytes from CODE or XDATA (a generic pointer) */
+static void ep0_send(const uint8_t *src, uint8_t len, uint16_t wLength) {
+    ep0_begin(wLength);
+    ep0_put_bytes(src, len);
+    ep0_end();
 }
 
 #pragma save
@@ -715,28 +744,29 @@ static void ep0_handle_setup(void) {
                 uint8_t dtype = (uint8_t)(wVal >> 8);
                 uint8_t didx  = (uint8_t)(wVal & 0xFFu);
                 if (dtype == USB_DT_DEVICE) {
-                    if (usb_is_ss) ep0_send_code(desc_dev_usb3, sizeof(desc_dev_usb3), wLen);
-                    else           ep0_send_code(desc_dev_usb2, sizeof(desc_dev_usb2), wLen);
+                    if (usb_is_ss) ep0_send(desc_dev_usb3, sizeof(desc_dev_usb3), wLen);
+                    else           ep0_send(desc_dev_usb2, sizeof(desc_dev_usb2), wLen);
                     return;
                 } else if (dtype == USB_DT_CONFIG) {
-                    if (usb_is_ss) ep0_send_code(uvc_desc_config_ss, UVC_CFG_SS_LEN, wLen);
-                    else           ep0_send_code(uvc_desc_config_hs, UVC_CFG_HS_LEN, wLen);
+                    ep0_begin(wLen);
+                    uvc_put_config();
+                    ep0_end();
                     return;
                 } else if (dtype == USB_DT_BOS) {
-                    ep0_send_code(desc_bos, sizeof(desc_bos), wLen);
+                    ep0_send(desc_bos, sizeof(desc_bos), wLen);
                     return;
                 } else if (dtype == USB_DT_STRING) {
-                    if (didx == 0)      ep0_send_code(desc_str0, sizeof(desc_str0), wLen);
-                    else if (didx == 1) ep0_send_code(desc_str1, sizeof(desc_str1), wLen);
-                    else if (didx == 2) ep0_send_code(desc_str2, sizeof(desc_str2), wLen);
+                    if (didx == 0)      ep0_send(desc_str0, sizeof(desc_str0), wLen);
+                    else if (didx == 1) ep0_send(desc_str1, sizeof(desc_str1), wLen);
+                    else if (didx == 2) ep0_send(desc_str2, sizeof(desc_str2), wLen);
                     else if (didx == 3) {
-                        if (flash_uid_valid) ep0_send_xdata(desc_str3_uid, DESC_STR3_UID_LEN, wLen);
-                        else                 ep0_send_code(desc_str3, sizeof(desc_str3), wLen);
+                        if (flash_uid_valid) ep0_send(desc_str3_uid, DESC_STR3_UID_LEN, wLen);
+                        else                 ep0_send(desc_str3, sizeof(desc_str3), wLen);
                     }
                     else goto stall;
                     return;
                 } else if (dtype == USB_DT_HID_REPORT) {
-                    ep0_send_code(desc_hid_report, sizeof(desc_hid_report), wLen);
+                    ep0_send(desc_hid_report, sizeof(desc_hid_report), wLen);
                     return;
                 }
                 goto stall;
@@ -758,16 +788,16 @@ static void ep0_handle_setup(void) {
                 return;
             case USB_REQ_GET_CONFIG:
                 hid_cmd_buf[0] = usb_config_val;
-                ep0_send_xdata(hid_cmd_buf, 1, wLen);
+                ep0_send(hid_cmd_buf, 1, wLen);
                 return;
             case USB_REQ_GET_INTERFACE:
                 hid_cmd_buf[0] = (wIdx == USB_IF_UAC_AS) ? audio_alt : 0u;
-                ep0_send_xdata(hid_cmd_buf, 1, wLen);
+                ep0_send(hid_cmd_buf, 1, wLen);
                 return;
             case USB_REQ_GET_STATUS:
                 hid_cmd_buf[0] = 0;
                 hid_cmd_buf[1] = 0;
-                ep0_send_xdata(hid_cmd_buf, 2, wLen);
+                ep0_send(hid_cmd_buf, 2, wLen);
                 return;
             case USB_REQ_CLEAR_FEATURE:
                 if ((bmReq & USB_RT_RECIP_MASK) == USB_RT_RECIP_EP && wIdx == USB_EP_VIDEO_IN) {
@@ -778,11 +808,11 @@ static void ep0_handle_setup(void) {
                     /* Never issue a command while the async End Transfer is pending;
                      * the EPCMDCMPLT handler issues CLEARSTALL / re-arms instead. */
                     if (!dwc3_ep_isoch_in_is_ending()) {
-                        dwc3_ep_cmd(DWC3_EP_ISOCH_IN_PHYS, DWC3_DEPCMD_CLEARSTALL, 0uL, 0uL, 0uL);
+                        dwc3_ep_cmd0(DWC3_EP_ISOCH_IN_PHYS, DWC3_DEPCMD_CLEARSTALL);
                     }
                 } else if ((bmReq & USB_RT_RECIP_MASK) == USB_RT_RECIP_EP && wIdx == USB_EP_HID_IN) {
                     /* usbhid clears a halt after an error; resets the data toggle / seq num */
-                    dwc3_ep_cmd(DWC3_EP_HID_IN_PHYS, DWC3_DEPCMD_CLEARSTALL, 0uL, 0uL, 0uL);
+                    dwc3_ep_cmd0(DWC3_EP_HID_IN_PHYS, DWC3_DEPCMD_CLEARSTALL);
                 }
                 ep0_state = EP0_STATUS2_IN_WAIT;
                 return;
@@ -794,11 +824,11 @@ static void ep0_handle_setup(void) {
                         ep5_start_pending = 0u;
                         audio_stream_stop();
                     } else if (!dwc3_ep_isoch_in_is_active() && !dwc3_ep_isoch_in_is_ending()) {
-                        dwc3_ep_cmd(DWC3_EP_ISOCH_IN_PHYS, DWC3_DEPCMD_CLEARSTALL, 0uL, 0uL, 0uL);
+                        dwc3_ep_cmd0(DWC3_EP_ISOCH_IN_PHYS, DWC3_DEPCMD_CLEARSTALL);
                     }
                 } else if ((bmReq & USB_RT_RECIP_MASK) == USB_RT_RECIP_EP && wIdx == USB_EP_HID_IN) {
                     /* usbhid clears a halt after an error; resets the data toggle / seq num */
-                    dwc3_ep_cmd(DWC3_EP_HID_IN_PHYS, DWC3_DEPCMD_CLEARSTALL, 0uL, 0uL, 0uL);
+                    dwc3_ep_cmd0(DWC3_EP_HID_IN_PHYS, DWC3_DEPCMD_CLEARSTALL);
                 }
                 ep0_state = EP0_STATUS2_IN_WAIT;
                 return;
@@ -824,7 +854,7 @@ static void ep0_handle_setup(void) {
         if (iface == USB_IF_HID) {
             if (bReq == HID_REQ_GET_REPORT && (bmReq & USB_RT_DIR_IN)) {
                 usb_hid_handle_get_report(hid_cmd_buf);
-                ep0_send_xdata(hid_cmd_buf, 8u, wLen);
+                ep0_send(hid_cmd_buf, 8u, wLen);
                 return;
             }
             if (bReq == HID_REQ_SET_REPORT && !(bmReq & USB_RT_DIR_IN)) {
@@ -847,18 +877,18 @@ static void ep0_handle_setup(void) {
                 }
                 if ((bmReq & USB_RT_DIR_IN) && (bReq == UVC_GET_CUR || bReq == UVC_GET_MIN || bReq == UVC_GET_MAX || bReq == UVC_GET_DEF)) {
                     uvc_fill_probe(uvc_ctrl_buf, bReq);
-                    ep0_send_xdata(uvc_ctrl_buf, UVC_PROBE_LEN, wLen);
+                    ep0_send(uvc_ctrl_buf, UVC_PROBE_LEN, wLen);
                     return;
                 }
                 if (bReq == UVC_GET_LEN && (bmReq & USB_RT_DIR_IN)) {
                     uvc_ctrl_buf[0] = UVC_PROBE_LEN;
                     uvc_ctrl_buf[1] = 0;
-                    ep0_send_xdata(uvc_ctrl_buf, 2u, wLen);
+                    ep0_send(uvc_ctrl_buf, 2u, wLen);
                     return;
                 }
                 if (bReq == UVC_GET_INFO && (bmReq & USB_RT_DIR_IN)) {
                     uvc_ctrl_buf[0] = 0x03; /* GET + SET supported */
-                    ep0_send_xdata(uvc_ctrl_buf, 1u, wLen);
+                    ep0_send(uvc_ctrl_buf, 1u, wLen);
                     return;
                 }
             }
@@ -878,7 +908,7 @@ static void ep0_handle_setup(void) {
                     else if (bReq == UVC_GET_RES) v = AUDIO_VOL_RES;
                     else goto stall;
                     put_le16(uvc_ctrl_buf, (uint16_t)v);
-                    ep0_send_xdata(uvc_ctrl_buf, 2u, wLen);
+                    ep0_send(uvc_ctrl_buf, 2u, wLen);
                     return;
                 }
             }
@@ -891,7 +921,7 @@ static void ep0_handle_setup(void) {
                 }
                 if (bReq == UVC_GET_CUR && (bmReq & USB_RT_DIR_IN)) {
                     uvc_ctrl_buf[0] = audio_get_mute();
-                    ep0_send_xdata(uvc_ctrl_buf, 1u, wLen);
+                    ep0_send(uvc_ctrl_buf, 1u, wLen);
                     return;
                 }
             }
@@ -906,7 +936,7 @@ static void ep0_handle_setup(void) {
                 uvc_ctrl_buf[0] = 0x80u;
                 uvc_ctrl_buf[1] = 0xBBu;
                 uvc_ctrl_buf[2] = 0x00u;
-                ep0_send_xdata(uvc_ctrl_buf, 3u, wLen);
+                ep0_send(uvc_ctrl_buf, 3u, wLen);
                 return;
             }
         } else if (iface == USB_IF_UVC_VC) { /* UVC Video Control */
@@ -925,13 +955,13 @@ static void ep0_handle_setup(void) {
                 } else if (bmReq & USB_RT_DIR_IN) {
                     uint8_t n = uvc_pu_get(cs, bReq, uvc_ctrl_buf);
                     if (n > 0u) {
-                        ep0_send_xdata(uvc_ctrl_buf, n, wLen);
+                        ep0_send(uvc_ctrl_buf, n, wLen);
                         return;
                     }
                 }
             } else if (bReq == UVC_GET_CUR && (bmReq & USB_RT_DIR_IN)) { /* GET_CUR (e.g. error code) */
                 uvc_ctrl_buf[0] = 0x00;
-                ep0_send_xdata(uvc_ctrl_buf, 1u, wLen);
+                ep0_send(uvc_ctrl_buf, 1u, wLen);
                 return;
             }
         }
@@ -983,7 +1013,7 @@ static void handle_dwc3_event(uint32_t ev) {
                             audio_stream_start(ep5_pending_uframe);
                         } else {
                             /* Guarantee DWC3 fires a fresh 16-bit uFrame XFERNOTREADY on next 1 ms poll */
-                            dwc3_ep_cmd(DWC3_EP_ISOCH_IN_PHYS, DWC3_DEPCMD_CLEARSTALL, 0uL, 0uL, 0uL);
+                            dwc3_ep_cmd0(DWC3_EP_ISOCH_IN_PHYS, DWC3_DEPCMD_CLEARSTALL);
                         }
                     } else {
                         ep5_start_pending = 0u;

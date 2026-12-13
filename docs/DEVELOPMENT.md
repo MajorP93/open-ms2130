@@ -7,7 +7,7 @@ This guide documents the complete workflow, tools, live-register debugging techn
 ## 1. Prerequisites & Tools
 
 ### Required Toolchain
-- **SDCC 4.6.0** — 8051 C compiler (`--model-large`). Temporary requirement until code space is freed (ROADMAP: *Code Size Headroom*): the code is within a few hundred bytes of the 64,512-byte limit, and older versions generate larger code: with 4.5.0 (Fedora's package) it doesn't link ([issue #2](https://github.com/columna1/open-ms2130/issues/2)). 4.6.0 rebuilds the release images byte for byte.
+- **SDCC 4.2.0 or newer** — 8051 C compiler (`--model-large`); the build also runs its `sdas8051` assembler directly (`SDAS=` to override). Code size with 4.6.0 / 4.5.0 / 4.4.0 / 4.2.0: 52,510 / 52,812 / 53,007 / 53,779 B of the 64,512-byte limit; releases are built with 4.6.0.
 - **Python 3** — used by `tools/pack_fw.py` and test scripts
 - **[`ms213x_flash`](https://github.com/steve-m/ms213x_flash)** — USB HID SPI NOR flasher (`ms213x_flash -r` / `-w`)
 
@@ -26,11 +26,16 @@ This guide documents the complete workflow, tools, live-register debugging techn
 ```bash
 make clean all
 ```
-This compiles all `src/*.c` modules with SDCC, links `build/open_ms2130.ihx`, packs `build/open_ms2130.bin` with the `3C C3` header and checksums, and runs `tools/pack_fw.py --verify`.
+This compiles all `src/*.c` modules with SDCC to `build/*.asm`, shrinks them with `tools/xmem_subst.py`, assembles them with `sdas8051`, links `build/open_ms2130.ihx`, packs `build/open_ms2130.bin` with the `3C C3` header and checksums, and runs `tools/pack_fw.py --verify`.
+
+### Code Size
+- **Per-file optimization flags** (`NOOPT_<file>` in the Makefile): each file gets the combination of `--nolospre --noinvariant --noinduction --nogcse` that makes it smallest, as far as the internal RAM allows (below). Re-check after big changes to a file.
+- **`tools/xmem_subst.py`** replaces each inline copy of a `src/xmem.c` helper body in SDCC's `.asm` (32/16-bit XDATA loads and stores, 32-bit register moves) with an `lcall` to it: ~1,080 calls, ~3.9 KB. It runs after SDCC's own optimizer (an SDCC `--peep-file` rule doing the same was wrong: the peephole liveness assumes a call reads no `r0`–`r7` and dropped the register moves feeding a store helper), and checks each file by expanding the calls again. The helpers' 2-byte return address is the only difference, counted by `tools/stack_depth.py`. Each call adds an `lcall`/`ret`, so the functions in `XMEM_KEEP` (Makefile: the main loop's steady-state path while streaming and the register accessors) keep the inline code: with them shortened too, the 2560×1440 genlock saw 2–4× as many late events (`gl_dbg_late_in`/`_out`, passes over 250 us) and tore 3 frames in a row about once per 2,000 frames (Pi `1440p60` counter, `tools/check_counter.py`); without them it matches HEAD (0 bursts in 7,200 frames). Add a function there when it joins that path.
+- **USB configuration descriptors** are generated at run time from the size and rate tables in `uvc.c` (`uvc_put_config()` through `ep0_put*()`), and frame lookups (`uvc_frame()`) read the same tables.
 
 ### Checking the 8051 Memory Map (`build/open_ms2130.mem`)
 Always inspect `build/open_ms2130.mem` after significant changes:
-- **Internal RAM / Stack:** Keep `Stack starts at:` well below `0x80` (ideally `>= 120 bytes` available; currently `~177 bytes`). Because `--model-large` places variables in XDATA, keep large temporaries and 32-bit intermediates in `static __xdata` rather than function-local stack variables.
+- **Internal RAM / Stack:** Two limits. (1) *Direct RAM* (`0x08`–`0x7F`): bits, the overlay segment and SDCC's spill locations (`*_sloc*`, DSEG) for gcse / loop-invariant temporaries must fit there, and the link fails ("Could not get N consecutive bytes in internal RAM for area DSEG") when they don't. It is nearly full by design (per-file flags above); a new function that needs spill locations may need a `#pragma nogcse` or a flag in `NOOPT_<file>`. (2) *Stack*: from `Stack starts at:` to `0xFF` (~130 B). There are no interrupt handlers or function pointers, so `tools/stack_depth.py` (`--path` prints the deepest call chain) gives the worst case from the `.asm` files: 47 B today (49 B with SDCC 4.2.0); keep it well below the stack space. Because `--model-large` places variables in XDATA, keep large temporaries and 32-bit intermediates in `static __xdata` rather than function-local stack variables.
 - **External RAM (XDATA):** `0x1000..0x1FFF` (`4096 B` max).
 - **ROM / Flash:** `0x0000..0xFBFF` (`64512 B` max; leave headroom below `0xFC00`).
 - **SDCC 8051 Non-Reentrancy:** Functions in SDCC are **not reentrant** by default. Never call `usb_hid_poll()` recursively from inside a DWC3 event callback (guarded by `in_usb_poll`), and mask interrupts (`EA = 0`) around 4-byte DWC3 SFR bridge accesses and `0xF800`–`0xF827` JPEG encoder programming.

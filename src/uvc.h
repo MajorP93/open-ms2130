@@ -47,8 +47,7 @@
 #define UVC_CFG_HS_LEN 1507u
 #define HID_REPORT_DESC_LEN 23u
 
-extern const __code uint8_t uvc_desc_config_ss[];
-extern const __code uint8_t uvc_desc_config_hs[];
+void uvc_put_config(void);    /* configuration descriptor for the link speed, via ep0_put() */
 
 typedef struct {
     uint8_t  format_index;

@@ -251,7 +251,7 @@ void audio_watchdog_poll(void) {
      * transient Bus Expiry), reset EP 5 via CLEARSTALL so DWC3 fires a fresh
      * 16-bit uFrame XFERNOTREADY on the next 1 ms poll. */
     if (usb_hid_audio_alt() == 1u && !dwc3_ep_isoch_in_is_active() && !dwc3_ep_isoch_in_is_ending()) {
-        dwc3_ep_cmd(DWC3_EP_ISOCH_IN_PHYS, DWC3_DEPCMD_CLEARSTALL, 0uL, 0uL, 0uL);
+        dwc3_ep_cmd0(DWC3_EP_ISOCH_IN_PHYS, DWC3_DEPCMD_CLEARSTALL);
     }
 }
 

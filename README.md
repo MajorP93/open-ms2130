@@ -85,7 +85,7 @@ Measured against a stock stick (`UltraSemi` / `USB3 Video`, `bcdDevice 31.00`) o
 - **Current scope:** Uncompressed YUY2 and hardware-encoded MJPEG output (stock's 11 sizes from `640×480` to `1920×1080` plus `640×360`/`384×216`/`320×240`, at 10 to 60 fps plus `720p120`, and `2560×1440` at 15 to 30 fps, scaling HDMI inputs from `640×480` up to `3840×2160@30`) and 48 kHz 16-bit stereo PCM audio (32 and 44.1 kHz HDMI audio is resampled to 48 kHz by the hardware ASRC at the correct pitch, but with audible-quality limits (~−35 dBc images); 88.2–192 kHz is not supported, and the EDIDs only advertise 32/44.1/48 kHz). Idle power gating is in (132 → 100 mA idle); further improvements are planned — see [ROADMAP.md](ROADMAP.md).
 
 ## Toolchain
-Install **SDCC 4.6.0** (Small Device C Compiler) and Python 3. *For now* older SDCC versions don't work: they generate larger code, and the firmware doesn't fit the 64,512-byte limit with 4.5.0 (freeing code space is on the [roadmap](ROADMAP.md)); check with `sdcc --version`, and if your distribution ships an older one, use the [SDCC release](https://sourceforge.net/projects/sdcc/files/) instead:
+Install **SDCC 4.2.0 or newer** (Small Device C Compiler; releases are built with 4.6.0) and Python 3; check with `sdcc --version`, and if your distribution ships an older one, use the [SDCC release](https://sourceforge.net/projects/sdcc/files/) instead:
 ```bash
 # Arch Linux
 sudo pacman -S sdcc python
@@ -98,7 +98,7 @@ sudo apt install sdcc python3
 ```bash
 make
 ```
-Compiles the 8051 C firmware (~62 KB of code; the linker allows 64,512 bytes, `--code-size 0xFC00`) with `sdcc` and packs `build/open_ms2130.bin` in the MS2130 `3C C3` flash image format with verified header and code checksums (`make verify` re-checks an existing image).
+Compiles the 8051 C firmware (~52 KB of code; the linker allows 64,512 bytes, `--code-size 0xFC00`) with `sdcc` and packs `build/open_ms2130.bin` in the MS2130 `3C C3` flash image format with verified header and code checksums (`make verify` re-checks an existing image).
 
 Back up your existing firmware and flash over USB 3.0 using [`ms213x_flash`](https://github.com/steve-m/ms213x_flash):
 ```bash
