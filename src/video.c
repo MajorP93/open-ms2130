@@ -1343,7 +1343,11 @@ static void video_sdram_frc_init(void) {
     /* 1. Set SDRAM clock divider before releasing SDRAM reset */
     XREG(0xF00B) &= (uint8_t)~0x40;
     XREG(0xF014)  = 0x33;
+#ifdef BOARD_MS2131
+    XREG(0xF015)  = (XREG(0xF015) & (uint8_t)~0x11) | 0x06; /* bit 4 = 0: codec audio */
+#else
     XREG(0xF015)  = (XREG(0xF015) & (uint8_t)~0x01) | 0x16;
+#endif
     XREG(0xF003) |= 0x40;
     delay_loops(500);
     XREG(0xF00B) |= 0x40;

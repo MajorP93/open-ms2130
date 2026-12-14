@@ -9,7 +9,7 @@
  *
  * Monitor hot-plug, an EDID for the source made from the monitor's, and the transmitter, which
  * sends on what the HDMI receiver gets. It works without USB and without an open stream.
- * Not done: HDR InfoFrame, the audio codec. YCbCr and deep colour sources are untested.
+ * Not done: HDR InfoFrame. YCbCr and deep colour sources are untested.
  */
 
 /* Enable hot-plug sensing and the DDC master. Never waits for anything. */
@@ -37,5 +37,9 @@ extern __xdata uint8_t hdmitx_dbg_errors; /* failed attempts (NACK, timeout, bad
 
 extern __xdata uint8_t hdmitx_dbg_out;    /* 0 = off, 1 = powering up, 2 = on */
 extern __xdata uint8_t hdmitx_dbg_starts; /* transmitter starts since boot */
+
+/* Register sequence: address, bits to clear, bits to set; ends with address 0 */
+typedef struct { uint16_t reg; uint8_t clr, set; } regop_t;
+void run_table(const __code regop_t *t);
 
 #endif /* HDMITX_H */

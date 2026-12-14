@@ -8,6 +8,7 @@
 #include "dwc3.h"
 #ifdef BOARD_MS2131
 #include "hdmitx.h"
+#include "codec.h"
 #endif
 
 #define XREG(addr) (*((volatile __xdata uint8_t *)(addr)))
@@ -627,6 +628,7 @@ void hdmirx_poll(void) {
     hdmirx_hpd_poll();
 #ifdef BOARD_MS2131
     hdmitx_tick();
+    codec_tick();
 #endif
 
     /* Check video-to-USB bridge & audio Isoch EP watchdogs */

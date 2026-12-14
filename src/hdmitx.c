@@ -74,12 +74,10 @@ static __xdata uint8_t  tx_avi;
 static __xdata uint16_t tx_crc;      /* CRC-16 of the monitor EDID last passed on */
 
 /*
- * Register sequences: address, bits to clear, bits to set. From the order and the values the
+ * Register sequences. From the order and the values the
  * stock firmware uses. Checked over HID on an MS2131: with the transmitter off and these
  * registers wiped, these sequences brought every one of them back to stock's value (1440p60).
  */
-typedef struct { uint16_t reg; uint8_t clr, set; } regop_t;
-
 static const __code regop_t init_table[] = {
     { TX_CLK_EN,         0x00, 0x40 },
     { 0xFD02,            0x14, 0x10 },
@@ -132,7 +130,7 @@ static const __code regop_t run_ops[] = {
     { 0, 0, 0 }
 };
 
-static void run_table(const __code regop_t *t) {
+void run_table(const __code regop_t *t) {
     for (; t->reg != 0u; t++) XREG(t->reg) = (uint8_t)((XREG(t->reg) & (uint8_t)~t->clr) | t->set);
 }
 

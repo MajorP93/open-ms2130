@@ -11,6 +11,7 @@
 #include "edid.h"
 #ifdef BOARD_MS2131
 #include "hdmitx.h"
+#include "codec.h"
 #endif
 
 /*
@@ -100,6 +101,7 @@ void main(void) {
     hdmirx_init(edid_init());
 #ifdef BOARD_MS2131
     hdmitx_init();
+    codec_init();
 #endif
 
     /* 4. Main loop: continuously service USB DWC3, HID flasher & HDMI RX */
