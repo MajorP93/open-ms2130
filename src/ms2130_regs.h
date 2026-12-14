@@ -11,11 +11,13 @@ __sfr  __at(0x83) DPH;
 __sfr  __at(0x87) PCON;
 __sfr  __at(0x88) TCON;
 __sfr  __at(0x89) TMOD;
+__sbit __at(0x8C) TR0;      /* TCON.4 Timer0 run */
 __sfr  __at(0xA0) P2;
 __sbit __at(0xA0) P2_0;
 __sbit __at(0xA2) SPI_CS;   /* P2.2 = external SPI NOR flash CS# (active low) */
 __sfr  __at(0xA8) IE;
 __sbit __at(0xA8) EX0;      /* External Interrupt 0 = DWC3 USB3 IRQ */
+__sbit __at(0xA9) ET0;      /* Timer0 interrupt enable */
 __sbit __at(0xAF) EA;       /* Global Interrupt Enable */
 __sfr  __at(0xB0) P3;
 __sbit __at(0xB0) P3_0;

@@ -33,6 +33,9 @@ uint8_t audio_get_gain(void);      /* live 0xF0A3 hardware gain */
 uint8_t audio_get_health(void);    /* b0 RX FIFO wedged, b1 HDMI rate > 48 kHz (unsupported) */
 uint8_t audio_get_fifo_sts(void);  /* raw 0xE27C */
 extern __xdata uint8_t aud_dbg_recovers;
+
+/* Timer0 overflow ISR (crystal time base for the audio clock servo); must be visible in main.c */
+void aclk_t0_isr(void) __interrupt(1) __naked;
 uint32_t audio_get_rate(void);     /* detected HDMI ACR sample rate (Hz) fed to the ASRC */
 uint8_t audio_is_streaming(void);  /* 1 while the 0xF100 / EP 5 Isoch IN stream is armed */
 

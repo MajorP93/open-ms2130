@@ -107,6 +107,191 @@ static uint32_t audio_detect_hdmi_rate(void) {
     else                       return 192000uL;
 }
 
+/*
+ * Audio clock servo. The device's 48 kHz audio clock (0xF084..0xF086 divider, N/M with
+ * N = 0xF084, M = 0xF086[1:0]:0xF085, 64/625 nominal) is crystal derived and runs a few
+ * ppm off the host's USB frame clock (+36 ppm on the test rig). Nothing in the audio path
+ * absorbs that: a FIFO after the ASRC fills from the stream start (~181 samples of slack)
+ * and then drops one sample every 1 / (48000 x offset). The servo measures crystal time
+ * (the 0xF051 tick) against DSTS.SOFFN, integrates samples produced minus samples consumed
+ * since the stream start, and picks the N/M pair nearest to -gain x (low-passed error), so
+ * the FIFO settles a few dozen samples from its start level. The SOFFN edge is timestamped,
+ * so readings are exact to one tick (~22 samples), which the low-pass averages out; the
+ * error itself is a difference of absolute counts and doesn't accumulate readout error.
+ */
+__xdata uint32_t t0_ticks;  /* Timer0 interrupts; only the ISR writes it */
+
+/* The 0xF051..0xF054 timer raises the Timer0 interrupt; 0xF054 = 0 acknowledges it
+ * (without that it re-fires at once). TL0/TH0 don't count on this core. */
+void aclk_t0_isr(void) __interrupt(1) __naked {
+    __asm
+        push    acc
+        push    psw
+        push    dpl
+        push    dph
+        mov     dptr,#0xF054
+        clr     a
+        movx    @dptr,a
+        mov     dptr,#_t0_ticks
+        movx    a,@dptr
+        add     a,#1
+        movx    @dptr,a
+        inc     dptr
+        movx    a,@dptr
+        addc    a,#0
+        movx    @dptr,a
+        inc     dptr
+        movx    a,@dptr
+        addc    a,#0
+        movx    @dptr,a
+        inc     dptr
+        movx    a,@dptr
+        addc    a,#0
+        movx    @dptr,a
+        pop     dph
+        pop     dpl
+        pop     psw
+        pop     acc
+        reti
+    __endasm;
+}
+
+/* N, M and q = ppm x 2^20 / 10^6 relative to 64/625 (used to choose), ascending */
+static const __code uint8_t  aclk_n[] = { 43, 73, 30, 77, 47, 64, 81, 17, 89, 72 };
+static const __code uint16_t aclk_m[] = { 420, 713, 293, 752, 459, 625, 791, 166, 869, 703 };
+static const __code int16_t  aclk_q[] = { -195, -161, -112, -65, -36, 0, 21, 99, 170, 186 };
+/* exact: N/M / (64/625) - 1 = k / (64 M), k = 625 N - 64 M */
+static const __code int8_t   aclk_k[] = { -5, -7, -2, -3, -1, 0, 1, 1, 9, 8 };
+#define ACLK_NOM 5u
+#define ACLK_CNT 10u
+/* Timer tick: (reload + 1) x 1024 + 1 crystal (24 MHz) clocks, measured against SOF at
+ * reloads 0..23 (the +1 fits to 1.015 clocks). Reload 0 (42.7 us) loses ticks while
+ * interrupts are masked (-12 ppm); 10 = 469 us = 11265 clocks. A uframe is 3000 clocks. */
+#define ACLK_RELOAD 10u
+#define ACLK_PER    ((ACLK_RELOAD + 1u) * 1024u + 1u)
+
+__xdata uint8_t  aclk_dbg_on = 1u;      /* 0 nominal divider, 1 servo, 2 manual (aclk_dbg_idx) */
+__xdata uint8_t  aclk_dbg_idx = ACLK_NOM; /* current / manual table index */
+__xdata uint16_t aclk_dbg_per = ACLK_PER; /* tick period, crystal clocks (0 = no servo math) */
+__xdata uint8_t  aclk_dbg_shift = 12u;  /* gain: target = -(errf >> shift) q (~1.05 ppm); ~2 ppm/sample */
+__xdata uint8_t  aclk_dbg_fshift = 4u;  /* error low-pass: 1 / 2^fshift per poll */
+__xdata int32_t  aclk_dbg_errf = 0;     /* filtered aclk_dbg_err */
+__xdata int32_t  aclk_dbg_err = 0;      /* device - host, crystal clocks x 16 (8000 = 1 sample, + = FIFO filling) */
+__xdata int32_t  aclk_dbg_d = 0;        /* last interval: crystal - host time, clocks */
+__xdata uint32_t aclk_dbg_uf = 0uL;     /* sum of measured intervals: uframes (write 0 to reset) */
+__xdata uint32_t aclk_dbg_tk = 0uL;     /*   ... and timer ticks */
+__xdata uint8_t  aclk_dbg_skips = 0u;   /* intervals rejected (no SOF, wrap) */
+__xdata uint8_t  aclk_dbg_edge = 0u;    /* polls spent waiting for the SOFFN edge (last) */
+static __xdata uint8_t  aclk_valid = 0u;
+static __xdata uint16_t aclk_uf;
+static __xdata uint32_t aclk_t;
+static __xdata int32_t  aclk_rem;
+static __xdata uint8_t  aclk_cur = ACLK_NOM;
+
+static uint32_t aclk_now(void) {
+    uint8_t ea = EA;
+    uint32_t t;
+    EA = 0;
+    t = t0_ticks;
+    EA = ea;
+    return t;
+}
+
+static void aclk_set(uint8_t i) {
+    uint16_t m = aclk_m[i];
+    if (i == aclk_cur) return;
+    aclk_cur = i;
+    XREG(0xF085) = (uint8_t)m;
+    XREG(0xF086) = (uint8_t)(m >> 8);   /* M bits 9:8; bits 7:2 unused */
+    XREG(0xF084) = aclk_n[i];
+}
+
+/* Call at stream start: the FIFO after the ASRC starts out centred */
+static void aclk_restart(void) {
+    aclk_dbg_err = 0;
+    aclk_dbg_errf = 0;
+    aclk_rem = 0;
+}
+
+static __xdata uint16_t aclk_duf;
+static __xdata uint32_t aclk_dt;
+
+/* Integrate one interval (aclk_duf uframes, aclk_dt ticks), exactly, in crystal clocks */
+static uint8_t aclk_integrate(void) __reentrant {
+    uint32_t c, h;
+    if (aclk_dbg_per) {
+        c = aclk_dt * aclk_dbg_per;                       /* crystal clocks */
+        aclk_dbg_d = (int32_t)(c - (uint32_t)aclk_duf * 3000u);
+        /* > 2 ticks (readout) + 0.4 % off: SOFFN wrapped (> 2 s gap) or stopped (U1/U2) */
+        h = 2uL * aclk_dbg_per + (c >> 8);
+        if (aclk_dbg_d > (int32_t)h || aclk_dbg_d < -(int32_t)h) return 0u;
+        /* the device clock runs k / (64 M) faster than the crystal: x 16 = c k / (4 M),
+         * remainder carried so the sum stays exact */
+        {
+            int32_t num = (int32_t)c * aclk_k[aclk_cur] + aclk_rem;
+            int32_t den = (int32_t)aclk_m[aclk_cur] << 2;
+            int32_t q = num / den;
+            aclk_rem = num - q * den;
+            aclk_dbg_err += (aclk_dbg_d << 4) + q;
+        }
+        aclk_dbg_errf += (aclk_dbg_err - aclk_dbg_errf) >> aclk_dbg_fshift;
+    }
+    if (aclk_duf <= 4000u) {             /* calibration sums (no wrap check without per) */
+        aclk_dbg_uf += aclk_duf;
+        aclk_dbg_tk += aclk_dt;
+    }
+    return 1u;
+}
+
+/* Table index nearest to target ppm = -(err >> shift). Leaf. */
+static uint8_t aclk_choose(void) {
+    int32_t target = -(aclk_dbg_errf >> aclk_dbg_shift);  /* q units */
+    int16_t best = 0x7FFF, dd;
+    uint8_t k, i = ACLK_NOM;
+    if (target > 4000) target = 4000;
+    else if (target < -4000) target = -4000;
+    for (k = 0u; k < ACLK_CNT; k++) {
+        dd = (int16_t)target - aclk_q[k];
+        if (dd < 0) dd = -dd;
+        if (dd < best) { best = dd; i = k; }
+    }
+    return i;
+}
+
+static void aclk_poll(void) {
+    uint16_t uf;
+    uint8_t  i;
+
+    /* Timestamp the next SOFFN change (<= 125 us) */
+    uf = (uint16_t)(dwc3_reg_read(DWC3_DSTS) >> 3) & 0x3FFFu;
+    for (i = 0u; i < 200u; i++) {
+        if (((uint16_t)(dwc3_reg_read(DWC3_DSTS) >> 3) & 0x3FFFu) != uf) break;
+    }
+    aclk_dt = aclk_now();
+    aclk_dbg_edge = i;
+    if (i == 200u) { aclk_valid = 0u; aclk_dbg_skips++; return; }   /* no SOFs (suspend) */
+    uf = (uf + 1u) & 0x3FFFu;
+    aclk_duf = (uf - aclk_uf) & 0x3FFFu;
+    aclk_uf = uf;
+    {   /* aclk_dt: now -> interval */
+        uint32_t t = aclk_dt;
+        aclk_dt -= aclk_t;
+        aclk_t = t;
+    }
+    if (!aclk_valid) { aclk_valid = 1u; return; }
+    if (aclk_duf == 0u || !aclk_integrate()) { aclk_dbg_skips++; return; }
+
+    i = ACLK_NOM;
+    if (aclk_dbg_on == 2u) {
+        i = (aclk_dbg_idx < ACLK_CNT) ? aclk_dbg_idx : ACLK_NOM;
+    } else if (aclk_dbg_on == 1u && aclk_dbg_per) {
+        i = aclk_choose();
+    }
+    if (aclk_dbg_on != 2u) aclk_dbg_idx = i;
+    aclk_set(i);
+}
+
+
 void audio_init(void) {
     audio_muted = 0u;
     audio_streaming = 0u;
@@ -144,6 +329,17 @@ void audio_init(void) {
 
     /* 4. Configure default 48 kHz HDMI audio -> 48 kHz UAC ASRC */
     audio_asrc_configure(48000uL);
+
+    /* 5. Timer tick (0xF051..0xF054, raises the Timer0 interrupt) as the audio clock
+     * servo's crystal time base; set up like stock (0xF051 off, reload, ack, on) */
+    XREG(0xF051) = 0x00u;
+    XREG(0xF052) = (uint8_t)ACLK_RELOAD;
+    XREG(0xF053) = (uint8_t)(ACLK_RELOAD >> 8);
+    XREG(0xF054) = 0x00u;
+    XREG(0xF051) = 0x01u;
+    TR0 = 1;
+    ET0 = 1;
+    EA = 1;
 }
 
 void audio_on_hdmi_lock(void) {
@@ -229,10 +425,12 @@ uint8_t audio_poll_rate(void) {
     return 0u;
 }
 
+
 __xdata uint8_t aud_dbg_end_timeouts = 0u; /* EP 5 End Transfers that never completed */
 static __xdata uint8_t aud_ending_ticks = 0u;
 
 void audio_watchdog_poll(void) {
+    aclk_poll();
     /* EP 5 End Transfer is issued async (CmdIOC). If its EPCMDCMPLT never arrives
      * within ~500 ms, drop the pending state so audio can re-arm below. */
     if (dwc3_ep_isoch_in_is_ending()) {
@@ -260,6 +458,7 @@ void audio_stream_start(uint16_t cur_uframe) {
     if (dwc3_ep_isoch_in_is_ending()) return;
 
     audio_streaming = 1u;
+    aclk_restart();
 
     /* 1. Reset & configure Hardware Audio Packetizer (0xF100..0xF109) */
     XREG(REG_PKT_EVT_BASE_L) = (uint8_t)(DWC3_DMA_EVT_BUF & 0xFFu);

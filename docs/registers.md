@@ -91,6 +91,7 @@ Autonomously streams 48 kHz 16-bit stereo PCM (192 B / 1 ms) from HDMI RX to DWC
   * Measured with a Pi 5 tone (captured pitch, 15 s per setting, set between streams), against the predicted ppm of N/M relative to 64/625: 77/752 −62.3 (measured −62.2), 81/791 +19.75 (+19.9), 30/293 −106.7 (−106.6), 47/459 and 94/918 −34.04 (−33.7 / −33.8). All within ~0.3 ppm.
   * `0xF085` ±1 (M ±1) = ∓1575 ppm, measured as a clean ±77.6-sample phase shift over a 1 s excursion. **Changing the ratio mid-stream doesn't glitch** (no slips; the ASRC absorbs the step).
   * N = 98 (98/957) broke it (pitch −27 %), so N has an upper limit somewhere in 95–98: stay at N ≤ 94. `0xF086` bit 0 (M + 256) gives a ~30 % rate change; bits 2–7 and `0xF080`–`0xF083`/`0xF087` have no effect on the rate. `0xF084` = `0x80` with `0xF086` = `0x04` gave −37 ppm, not understood.
+  * `audio.c` servos it against the host (see *UAC clock drift* in the ROADMAP): exact offset of a pair = `k / (64 M)` with `k = 625 N − 64 M`, a small integer for every pair below (−7..+9).
   * Exact N ≤ 94 / M ≤ 1023 ratios within ±200 ppm of nominal (ppm): −186.0 (43/420), −153.4 (73/713), −106.7 (30/293), −62.3 (77/752), −34.0 (47/459), 0 (64/625), +19.75 (81/791), +94.1 (17/166), +161.8 (89/869), +177.8 (72/703). Dithering between neighbours gives any average in that range.
 * `0xE240` bit 0 & `0xFC3B` bit 0: HDMI RX audio FIFO reset pulse (`E240|=1, FC3B&=~1` → 2 ms → `E240&=~1, FC3B|=1`)
 * `0xE260` bits 10:1 (`0x07FE`): called "mute", but **does not silence the UAC path** (audio passes unchanged with `0xE260 = 0x7FF`). Still pulsed around the FIFO reset; UAC Mute is `0xF0A3 = 0`
@@ -136,6 +137,7 @@ Autonomously streams UVC-headered 30 KB Bulk payloads from `0xF6xx` directly int
 * `0xF04D`: bits 6:5 (`0x60`) = bridge output enable
 * `0xF050`: bit 0 = bridge pause/reset (`0` = running, `1` = paused)
 * `0xF056`: bit 0 = FRC/bridge enable
+* `0xF051`–`0xF054`: **tick timer**, the only crystal-clocked time base the CPU has. It raises the 8051 *Timer0* interrupt (vector `0x000B`, `ET0`); the standard `TL0`/`TH0` don't count on this core. Setup (as stock): `F051 = 0`, `F052`/`F053` = 16-bit reload (LE), `F054 = 0`, `F051 = 1`, then `TR0`, `ET0`, `EA`. The ISR must write `F054 = 0` to acknowledge, or the interrupt re-fires at once (a storm that starves the main loop: HID flashing took > 5 min). Period = `(reload + 1) x 1024 + 1` clocks of the 24 MHz crystal (measured against USB SOF at reloads 0..23; the `+ 1` fits to 1.015). Stock uses reload `117` (= 24 x 5000 / 1024, a 5.0 ms tick). There's no readable count, so time resolution is one tick. At reload 0 (42.7 us) ticks are lost while interrupts are masked (−12 ppm, and ~−940 ppm with the extra clock not accounted for); from reload 5 up the counts matched within the measurement noise. open-ms2130 uses reload 10 (469 us) for the audio clock servo (`audio.c`, `t0_ticks`).
 * `0xF060`–`0xF065`: HDMI RX / DDC wrapper — `0xF062` bit 7 = CPU EDID RAM access (`0xF900`–`0xF9FF`), `0xF063` bit 3 (`0x08`) = HPD high
 
 ## Hardware Baseline MJPEG Encoder (`0xF800`–`0xF827`)
