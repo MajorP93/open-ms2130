@@ -844,9 +844,11 @@ void video_update_framerate(void) {
  * frame is whole only if the read of line 0 starts after the write of line 0 and less than
  * ~1.2 ms later (then the next input frame never overtakes the read). The output timing is
  * locked to n input periods (video_compute_matched_timing), and this keeps the phase:
- *   - input event: 0xE160..0xE161 (input period in 24 MHz ticks, rewritten at every input
- *     VSYNC) changes value. It alternates by a tick every 1..3 frames, so the change marks
- *     the VSYNC that just happened (no input VSYNC flag or line counter is readable);
+ *   - input event: an AVI InfoFrame arrives (0xEF80 bit 18), once per input frame at VSYNC
+ *     (checked with an Xbox Series S: 600 in 600 frames). Without one for 100 ms (DVI):
+ *     0xE160..0xE161 (input period in 24 MHz ticks, rewritten at every input VSYNC) changes
+ *     value. That marks a VSYNC too, but only when the period moves by a tick (every 1..3
+ *     frames with a Pi 5, 8..17 times a second with the Xbox);
  *   - output event: 0xF620 bit 0 (timing latch) clears at the output VSYNC; it is re-armed
  *     at every event. (0xF1AC, the MS2131 patches' output event, is USB-side: it moves
  *     once per USB frame, not at the output VSYNC. Timed over HID it
@@ -857,7 +859,8 @@ void video_update_framerate(void) {
  * (a vtot below the current line count would run the counter to 65535: ~1.5 s frozen frame):
  *   - error within gl_dbg_big lines: changed by error / (2 lines), at most gl_dbg_max;
  *   - larger (lock-in, a source hiccup): one frame changed by the whole error, shorter if
- *     the blanking allows (vtot >= height + 24), else longer up to the next input frame;
+ *     the blanking allows (vtot >= height + 24), up to three such frames in a row for an
+ *     output that is a bit late, else longer up to the next input frame;
  *     then gl_dbg_settle frames without corrections while it takes effect. With only the
  *     proportional step the tear swept the picture for ~20 frames after every start.
  * Measured with the Pi 5 (1440p59.95 -> 1440p29.97, tools/check_counter.py): targets
@@ -896,11 +899,26 @@ static __xdata int32_t  gl_e;
 static __xdata uint16_t gl_uf;            /* last DSTS.SOFFN */
 static __xdata uint16_t gl_line;          /* output line time, 1/64 uframe */
 static __xdata uint8_t  gl_e0, gl_e1, gl_settle, gl_big, gl_big_ok;
+static __xdata uint32_t gl_t_avi;         /* time of the last AVI InfoFrame */
+#define GL_AVI_TIMEOUT  (800uL << 6)      /* 100 ms, 1/64 uframe */
+static __xdata uint8_t  gl_first;         /* no big correction yet since the start */
+static __xdata uint8_t  gl_new_in;        /* an input event since the last big error was noted */
 
 static void gl_time(void) {
     uint16_t uf = (uint16_t)(dwc3_reg_read(DWC3_DSTS) >> 3) & 0x3FFFu;
     gl_now += (uint32_t)((uf - gl_uf) & 0x3FFFu) << 6;
     gl_uf = uf;
+}
+
+/* 1 = an AVI InfoFrame arrived since the last call (0xEF80 bit 18, cleared through 0xEF88) */
+static uint8_t gl_avi_event(void) {
+    (void)XREG(0xEF80);                      /* byte 0 latches the word */
+    if (!(XREG(0xEF82) & 0x04u)) return 0u;
+    XREG(0xEF88) = 0u;
+    XREG(0xEF89) = 0u;
+    XREG(0xEF8A) = 0x04u;
+    XREG(0xEF8B) = 0u;                       /* the last byte writes the word */
+    return 1u;
 }
 
 static void gl_arm(uint16_t vtot) {
@@ -947,21 +965,35 @@ static void gl_on_output(void) {
                 gl_settle--;
                 corr = 0;
             } else if (corr > (int16_t)gl_dbg_big || corr < -(int16_t)gl_dbg_big) {
-                if (!gl_big && !gl_big_ok) {
+                if (!gl_big_ok && !(gl_big && gl_new_in)) {
                     /* Only act on a second big error in a row (but on the first reading after
                      * a start): one late reading (a long main loop pass) made a whole-error
-                     * jump and 2 torn frames in 1800 */
+                     * jump and 2 torn frames in 1800. The second one has to come from another
+                     * input event: without AVI InfoFrames one event can serve several outputs. */
+                    if (!gl_big) gl_new_in = 0u;
                     gl_big = 1u;
                     gl_dbg_outliers++;
                     corr = 0;
                 } else {
+                    int16_t room = (int16_t)(cur_vtot - cur_out_h - 24u);  /* most lines a frame can lose */
                     gl_big = 0u;
                     gl_big_ok = 0u;
-                    /* late by more than the blanking can absorb: wait for the next input frame */
-                    if (corr > (int16_t)(cur_vtot - cur_out_h - 24u))
-                        corr = (int16_t)(((int32_t)gl_e - (int32_t)gl_p) / (int32_t)gl_line);
                     gl_settle = gl_dbg_settle;
                     gl_dbg_jumps++;
+                    if (corr > room) {
+                        if (!gl_first && corr <= room * 3) {
+                            /* A bit late: long main loop passes (HID traffic, the 10 Hz polls) can
+                             * delay the output VSYNC itself by 1..3 ms. Catch up over up to three
+                             * short frames; waiting for the next input frame made one ~15 ms longer. */
+                            corr = room;
+                            gl_settle = 0u;
+                            gl_big_ok = 1u;
+                        } else {
+                            /* later than that, or just started: wait for the next input frame */
+                            corr = (int16_t)(((int32_t)gl_e - (int32_t)gl_p) / (int32_t)gl_line);
+                        }
+                    }
+                    gl_first = 0u;
                 }
             } else {
                 gl_big = 0u;
@@ -982,7 +1014,7 @@ static void gl_on_output(void) {
 
 /* Main loop, every pass */
 void video_genlock_poll(void) {
-    uint8_t a, b, late;
+    uint8_t a, b, in, late;
     uint16_t gap;
     if (!video_streaming || !vid_dbg_frc_big || !gl_dbg_on || !match_n) {
         if (gl_dbg_state) {
@@ -996,6 +1028,9 @@ void video_genlock_poll(void) {
         gl_settle = 0u;
         gl_big = 0u;
         gl_big_ok = 1u;
+        gl_first = 1u;
+        (void)gl_avi_event();                /* forget the ones from before the stream */
+        gl_t_avi = gl_now - GL_AVI_TIMEOUT - 1uL;
         gl_e0 = XREG(0xE160); gl_e1 = XREG(0xE161);
         gl_uf = (uint16_t)(dwc3_reg_read(DWC3_DSTS) >> 3) & 0x3FFFu;
         gl_arm(cur_vtot);
@@ -1011,15 +1046,22 @@ void video_genlock_poll(void) {
     gap = (uint16_t)((gl_now - gl_prev) >> 6);              /* uframes */
     if (gap > gl_dbg_gap_max) gl_dbg_gap_max = (gap > 255u) ? 255u : (uint8_t)gap;
     late = (gap > gl_dbg_late);
+    /* 0xE160 only counts when no InfoFrame came for GL_AVI_TIMEOUT */
+    in = gl_avi_event();
+    if (in) gl_t_avi = gl_now;
     a = XREG(0xE160);
     b = XREG(0xE161);
     if (a != gl_e0 || b != gl_e1) {
         gl_e0 = a; gl_e1 = b;
+        if (gl_now - gl_t_avi > GL_AVI_TIMEOUT) in = 1u;
+    }
+    if (in) {
         gl_dbg_in_ev++;
         if (late) {
             gl_dbg_late_in++;                /* keep the older event: the phase is mod P */
         } else {
             gl_t_in = gl_now;
+            gl_new_in = 1u;
             gl_dbg_state = 2u;
         }
     }
