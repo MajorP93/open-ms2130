@@ -9,6 +9,9 @@
 #include "uvc.h"
 #include "settings.h"
 #include "edid.h"
+#ifdef BOARD_MS2131
+#include "hdmitx.h"
+#endif
 
 /*
  * open-ms2130 open-source MS2130 USB 3.0 HDMI capture firmware.
@@ -95,11 +98,17 @@ void main(void) {
     /* 3. Load the EDID (saved custom one from SPI flash, else built-in), initialize
      *    Synopsys DWC HDMI RX & assert HPD */
     hdmirx_init(edid_init());
+#ifdef BOARD_MS2131
+    hdmitx_init();
+#endif
 
     /* 4. Main loop: continuously service USB DWC3, HID flasher & HDMI RX */
     for (;;) {
         usb_hid_poll();
         hdmirx_poll();
+#ifdef BOARD_MS2131
+        hdmitx_poll();
+#endif
         uvc_poll();
         nosig_poll();
         video_genlock_poll();

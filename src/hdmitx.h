@@ -1,0 +1,41 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef HDMITX_H
+#define HDMITX_H
+
+#include <stdint.h>
+
+/*
+ * MS2131 HDMI OUT (loop-through transmitter), built only with BOARD=ms2131.
+ *
+ * Monitor hot-plug, an EDID for the source made from the monitor's, and the transmitter, which
+ * sends on what the HDMI receiver gets. It works without USB and without an open stream.
+ * Not done: HDR InfoFrame, the audio codec. YCbCr and deep colour sources are untested.
+ */
+
+/* Enable hot-plug sensing and the DDC master. Never waits for anything. */
+void hdmitx_init(void);
+
+/* Call from the main loop: moves an EDID read along by at most one 8-byte burst */
+void hdmitx_poll(void);
+
+/* Call at ~10 Hz: hot-plug debounce, EDID read retries, transmitter on / off */
+void hdmitx_tick(void);
+
+/* 1 = monitor connected to HDMI OUT (debounced) */
+uint8_t hdmitx_has_monitor(void);
+
+/*
+ * Turn a monitor's EDID (256 bytes, changed in place) into one for the source: only modes and
+ * features that both the loop-through (300 MHz TMDS) and the capture side can take. Block
+ * checksums are left to hdmirx_set_edid(). Returns 0 if it isn't a usable EDID.
+ */
+uint8_t hdmitx_limit_edid(void);
+
+extern __xdata uint8_t hdmitx_edid[256];
+extern __xdata uint8_t hdmitx_dbg_reads;  /* monitor EDIDs read and passed on since boot */
+extern __xdata uint8_t hdmitx_dbg_errors; /* failed attempts (NACK, timeout, bad checksum) */
+
+extern __xdata uint8_t hdmitx_dbg_out;    /* 0 = off, 1 = powering up, 2 = on */
+extern __xdata uint8_t hdmitx_dbg_starts; /* transmitter starts since boot */
+
+#endif /* HDMITX_H */

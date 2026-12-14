@@ -17,6 +17,9 @@ CFLAGS = -mmcs51 --model-large --opt-code-size --std-c99 -Isrc -I$(B) $(BOARD_FL
 LDFLAGS = -mmcs51 --model-large --code-loc 0x0000 --code-size 0xFC00 --xram-loc 0x1000 --xram-size 0x1000
 
 SRCS = src/main.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
+ifeq ($(BOARD),ms2131)
+SRCS += src/hdmitx.c
+endif
 # The flash is nearly full, so each file gets the optimizations that make it smallest, as far as the
 # direct-addressed internal RAM allows: SDCC's spill locations (sloc) for gcse / loop invariants go in DSEG
 # (0x08..0x7F, ~110 B left after bits/overlay), which the linker must fit. Picked by trying all 16 combinations
@@ -38,7 +41,7 @@ OUTLINE_KEEP = aclk_t0_isr video_genlock_poll gl_time gl_on_output gl_arm video_
             dwc_hdmi_read32 dwc_hdmi_write32 dwc_hdmi_mod32 xdata_read xdata_write \
             hdmirx_get_input_size hdmirx_get_pixclk_raw hdmirx_dc_to_px hdmirx_clk_band hdmirx_clk_moved \
             hdmirx_hpd_poll hdmirx_read_frame_ticks u32_abs_diff read_hdmi32 write_u16le \
-            video_pkt_progress jpeg_read_frame_size
+            video_pkt_progress jpeg_read_frame_size hdmitx_poll hdmitx_has_monitor
 RELS = $(patsubst src/%.c,$(B)/%.rel,$(SRCS))
 
 all: $(B)/open_ms2130.bin
@@ -53,7 +56,7 @@ $(B)/fw_version.h: FORCE | $(B)
 $(B)/usb_hid.rel: $(B)/fw_version.h
 
 .DELETE_ON_ERROR:
-$(B)/%.rel: src/%.c Makefile tools/outline.py src/ms2130_regs.h src/spi_flash.h src/dwc3.h src/uvc.h src/video.h src/audio.h src/nosig.h src/hdmirx.h src/settings.h src/edid.h src/usb_hid.h | $(B)
+$(B)/%.rel: src/%.c Makefile tools/outline.py src/ms2130_regs.h src/spi_flash.h src/dwc3.h src/uvc.h src/video.h src/audio.h src/nosig.h src/hdmirx.h src/settings.h src/edid.h src/usb_hid.h src/hdmitx.h | $(B)
 	$(SDCC) $(CFLAGS) $(NOOPT_$*) -S $< -o $(B)/$*.asm
 	$(SDAS) -plosgffw $@ $(B)/$*.asm
 	$(PYTHON) tools/outline.py $(B)/$*.asm --keep "$(OUTLINE_KEEP)"
@@ -78,8 +81,13 @@ ctl: $(B)/open-ms2130-ctl
 $(B)/open-ms2130-ctl: tools/open_ms2130_ctl.c | $(B)
 	$(CC) -O2 -Wall -Wextra $< -o $@ $$(pkg-config --cflags --libs libusb-1.0)
 
+# Host-side test of the HDMI OUT hot-plug / EDID code with simulated registers
+test: tests/hdmitx_test.c src/hdmitx.c src/hdmitx.h | $(B)
+	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= -DBOARD_MS2131 -Isrc $< -o $(B)/hdmitx_test
+	$(B)/hdmitx_test
+
 clean:
 	rm -rf build build-ms2131
 
-.PHONY: all verify flash ctl clean FORCE
+.PHONY: all verify flash ctl test clean FORCE
 FORCE:
