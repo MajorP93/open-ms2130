@@ -127,6 +127,8 @@ static const __code regop_t run_ops[] = {
     { 0xFB35,            0x30, 0x00 },
     { 0xFB32,            0x0F, 0x01 },
     { 0xFD01,            0x00, 0x03 }, /* release the reset */
+    { 0xFB07,            0x02, 0x00 }, /* picture on: either bit set = black output */
+    { 0xFB07,            0x04, 0x00 },
     { 0, 0, 0 }
 };
 

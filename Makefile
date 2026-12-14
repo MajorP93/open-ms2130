@@ -82,7 +82,7 @@ $(B)/open-ms2130-ctl: tools/open_ms2130_ctl.c | $(B)
 	$(CC) -O2 -Wall -Wextra $< -o $@ $$(pkg-config --cflags --libs libusb-1.0)
 
 # Host-side test of the HDMI OUT hot-plug / EDID code with simulated registers
-TEST_CC = $(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= -DBOARD_MS2131 -Isrc
+TEST_CC = $(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= '-D__interrupt(n)=' -D__naked= -DBOARD_MS2131 -Isrc
 test: tests/hdmitx_test.c tests/codec_test.c src/hdmitx.c src/hdmitx.h src/codec.c src/codec.h | $(B)
 	$(TEST_CC) tests/hdmitx_test.c -o $(B)/hdmitx_test
 	$(TEST_CC) tests/codec_test.c -o $(B)/codec_test
