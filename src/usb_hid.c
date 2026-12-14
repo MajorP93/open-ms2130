@@ -82,13 +82,19 @@
 
 /* --- USB Descriptors (stored in 8051 CODE flash) --- */
 
+#ifdef BOARD_MS2131
+#define USB_PID_LO 0x31
+#else
+#define USB_PID_LO 0x30
+#endif
+
 static const __code uint8_t desc_dev_usb2[18] = {
     18, 0x01,       /* bLength, DEVICE */
     0x00, 0x02,     /* bcdUSB 2.00 */
     0xEF, 0x02, 0x01, /* Miscellaneous / IAD */
     64,             /* bMaxPacketSize0 = 64 */
     0x5F, 0x34,     /* idVendor  = 0x345F */
-    0x30, 0x21,     /* idProduct = 0x2130 */
+    USB_PID_LO, 0x21, /* idProduct = 0x2130 (0x2131 on the MS2131) */
     0x00, 0x21,     /* bcdDevice */
     1, 2, 3,        /* iManufacturer, iProduct, iSerialNumber */
     1               /* bNumConfigurations */
@@ -100,7 +106,7 @@ static const __code uint8_t desc_dev_usb3[18] = {
     0xEF, 0x02, 0x01, /* Miscellaneous / IAD */
     9,              /* bMaxPacketSize0 = 2^9 = 512 */
     0x5F, 0x34,     /* idVendor  = 0x345F */
-    0x30, 0x21,     /* idProduct = 0x2130 */
+    USB_PID_LO, 0x21, /* idProduct = 0x2130 (0x2131 on the MS2131) */
     0x00, 0x31,     /* bcdDevice */
     1, 2, 3,
     1
@@ -135,10 +141,18 @@ static const __code uint8_t desc_str1[24] = {
     24, 0x03,
     'o',0,'p',0,'e',0,'n',0,'-',0,'m',0,'s',0,'2',0,'1',0,'3',0,'0',0
 };
+#ifdef BOARD_MS2131
+/* Product name: many programs show it after the manufacturer's */
+static const __code uint8_t desc_str2[30] = {
+    30, 0x03,
+    'M',0,'S',0,'2',0,'1',0,'3',0,'1',0,' ',0,'C',0,'a',0,'p',0,'t',0,'u',0,'r',0,'e',0
+};
+#else
 static const __code uint8_t desc_str2[24] = {
     24, 0x03,
     'o',0,'p',0,'e',0,'n',0,'-',0,'m',0,'s',0,'2',0,'1',0,'3',0,'0',0
 };
+#endif
 /* Fallback serial when the SPI flash has no readable Unique ID */
 static const __code uint8_t desc_str3[18] = {
     18, 0x03,

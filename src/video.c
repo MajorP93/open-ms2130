@@ -1419,9 +1419,17 @@ void video_init(void) {
 
     XREG(0xF017) = 0x22;
     XREG(0xF018) = 0x22;
+#ifdef BOARD_MS2131 /* as its stock firmware: more pads than the MS2130 */
+    XREG(0xF019) = 0x22;
+    XREG(0xF01A) = 0x22;
+    XREG(0xF01B) = 0x88;
+    XREG(0xF01C) = 0x88;
+    XREG(0xF01D) = 0x82;
+#else
     XREG(0xF019) = 0x88;
     XREG(0xF01A) = 0x88;
     XREG(0xF01B) = 0x82;
+#endif
 
     XREG(0xF031) |= 0x01;
     XREG(0xF030) |= 0x10;
@@ -1432,7 +1440,12 @@ void video_init(void) {
 
     XREG(0xF010) = 0x44;
     XREG(0xF011) = 0x44;
+#ifdef BOARD_MS2131
+    XREG(0xF012) = 0x44;
+    XREG(0xF013) = 0x04;
+#else
     XREG(0xF012) = 0x04;
+#endif
     XREG(0xF056) |= 0x01;
 
     /* 3. Initialize SDRAM & FRC (tear-free double-buffer until a host selects low-latency) */
