@@ -236,6 +236,15 @@ All `0xE000`–`0xEFFF` registers are 32-bit little-endian (writes commit on byt
 * `0xF900`–`0xF9FF`: 256-byte DDC EDID RAM (write while `0xF062` bit 7 = 1, then clear bit 7 to hand to DDC slave). CPU reads return `0xFF` unless bit 7 is set. Changing it live only takes effect once the source re-reads it, which it does after an HPD low pulse (≥ 100 ms; open-ms2130 holds HPD low ~600 ms)
 * `0xFC00`–`0xFC10`: TMDS analog PHY PLL wrapper (`0xFC01` bit 6 = powerdown, must be cleared to 0; `0xFC00` bits 2:0 = PLL reset; VCO post-divider bands in `0xFC05`/`0xFC08`: `< 50 MHz` → `0x04`/`0x40`, `50–100 MHz` → `0x05`/`0x80`, `>= 100 MHz` → `0x06`/`0x00`)
 
+## HDMI Transmitter (MS2131 only, `0xFB00`–`0xFB0F`, `0xFD00`–`0xFDEE`)
+Drives HDMI OUT. The DDC and PHY I2C masters are laid out like the Synopsys DesignWare HDMI TX (Linux `dw-hdmi`: `0x7E00` is `0xFD80` here, `0x3020` is `0xFDE0`). The start sequence is in `src/hdmitx.c`.
+
+* `0xFB02` bit 0: monitor connected; valid without an input signal. Needs `0xFD04` bit 2.
+* `0xFB09`–`0xFB0B`, `0xFB0D`: InfoFrame version, type and length, then checksum and payload, all written to `0xFB0D`. `0xFB0E`: bit 6 = send AVI, bit 5 = send audio.
+* `0xFD80`–`0xFDA7`: DDC master, 8 bytes per read: `0xFD80` = `0x50`, offset to `0xFD81`, `0x04` to `0xFD84`, wait for `0xFD17` bit 1 (bit 0 = error), read `0xFDA0`–`0xFDA7`, clear with `0x0C` to `0xFD20`. Needs `0xF016` bit 6 and `0xFD1F` = `0x0F`.
+* `0xFDE1`, `0xFDE2`, `0xFDE6`: PHY register, data (high byte first), `0x10` = write; done / error in `0xFD1C` bits 1 / 0.
+* HDMI OUT also needs the pixel clock PLL (`0xD140`, `0xF00E` bit 0), so the MS2131 build keeps it on while idle.
+
 ## SPI NOR Flash Unique ID
 * Read with `4B 00 00 00 <dummy>` then 16 bytes. The three bytes after `0x4B` must be `0x00`: the Zbit part on tested sticks (JEDEC `5E 60 14`, `90` → `5E 13`) treats them as an offset into its 128-bit UID area and returns all-`0x00` for `FF FF FF` (the "4 dummy bytes" form), while Winbond/GigaDevice ignore them. Example Zbit UID: `75D1421647616853 50504A3336334131` (the last 12 bytes are ASCII, apparently a lot code, so all 16 bytes are used for the serial).
 
