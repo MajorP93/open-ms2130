@@ -2,7 +2,7 @@
 
 Open-source 8051 C firmware and hardware register reference for MacroSilicon / UltraSemi **MS2130** USB 3.0 HDMI capture sticks, written from scratch with SDCC.
 
-Also check out my related project [llmon!](https://github.com/columna1/llmon) It's a low latency preview/monitor for video devices like this. It even has special functionality to view stats and change settings for devices running open-ms2130. In combination with this project, you can get latency down to around 30ms @60fps (~3 frames). You even get extra latency benefits on stock ms2103 firmware
+Also check out my related project [llmon!](https://github.com/columna1/llmon) It's a low latency preview/monitor for video devices like this. It even has special functionality to view stats and change settings for devices running open-ms2130. In combination with this project, you can get latency down to around 30ms @60fps (~3 frames). You even get extra latency benefits on stock ms2130 firmware
 
 > [!WARNING]
 > **Always back up your existing SPI flash before flashing:** `ms213x_flash -r backup.bin`. On an **MS2131**, make a full 64 KiB backup instead (see [Build & Flash](#build--flash)): the card's own serial number is stored after the code, and `-r` doesn't save it.
