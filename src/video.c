@@ -1173,9 +1173,11 @@ static void gl_on_output(void) {
             if (gl_e > 0 && gl_e < (int32_t)(gl_p >> 2)) gl_dbg_slow = (uint16_t)(gl_e << 1);
             /* Output phase from which the last line shows input frame N + 1: P + (write time -
              * read time). Probing needs it between the target and the probe phase, 4/256 P clear
-             * of both (1440p60: 1.27 ms, with 0.52 and 1.7 ms; not 1440p50: 7.9 ms) */
+             * of both (1440p60: 1.27 ms, with 0.52 and 1.7 ms). Not at 1440p50: 7.9 ms, and every
+             * probe would move a frame by that much (gl_p: 17.6 ms) */
             gl_e += (int32_t)gl_p - (int32_t)((gl_p * gl_dbg_target) >> 8);
             if (par_dbg_on && frc_low_latency && match_n == 2u && !cur_is_mjpeg && usb_hid_is_superspeed()
+                && gl_p < 9000uL
                 && ih == cur_out_h && cur_out_w == 2560u
                 && gl_e > (int32_t)(gl_p >> 6)
                 && gl_e + (int32_t)(gl_p >> 6) < (int32_t)((uint32_t)par_room * gl_line)) par_dbg_ok = 1u;
