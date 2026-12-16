@@ -161,6 +161,9 @@ static const __code uint8_t desc_str3[18] = {
 
 /* --- HID & UVC Protocol State --- */
 
+#define FLASH_SERIAL_ADDR 0xFC40uL /* MS2131 card serial number, see HID_OP_FLASH_ERASE */
+#define FLASH_SERIAL_LEN  8u
+
 static __xdata uint8_t flash_page_buf[SPI_PAGE_SIZE];
 static __xdata uint8_t hid_resp_buf[8];
 static __xdata uint8_t hid_cmd_buf[8];
@@ -660,12 +663,23 @@ void usb_hid_handle_set_report(const __xdata uint8_t *cmd) {
             }
             break;
 
-        case HID_OP_FLASH_ERASE: /* Erase the firmware image area (ms213x_flash -w) */
+        case HID_OP_FLASH_ERASE: { /* Erase the firmware image area (ms213x_flash -w) */
+            /* An MS2131 keeps the card's own serial number in this area, after the code: one
+               digit (0..9) per byte at FLASH_SERIAL_ADDR. Put it back after the erase. Anything
+               else found there (blank flash, code) is left erased. */
+            uint8_t keep = 1u;
+            spi_flash_read(FLASH_SERIAL_ADDR, flash_page_buf, FLASH_SERIAL_LEN);
+            for (uint8_t i = 0; i < FLASH_SERIAL_LEN; i++) {
+                if (flash_page_buf[i] > 9u) keep = 0u;
+            }
             /* With a settings store (flash >= 128 KB) only the 64 KB block holding the image
                (max 0x10000 bytes) is erased, so saved settings at 0x10000 survive a reflash */
             if (settings_state() != SETTINGS_ST_DISABLED) spi_flash_block_erase(0x000000uL);
             else spi_flash_chip_erase();
+            if (keep) spi_flash_write_page(FLASH_SERIAL_ADDR, flash_page_buf, FLASH_SERIAL_LEN);
+            flash_write_len = 0u; /* flash_page_buf was used here */
             break;
+        }
 
         default:
             break;
