@@ -1654,8 +1654,12 @@ void video_watchdog_poll(void) {
         XREG(0xF007) |= 0x03;
         XREG(0xF04D) |= 0x60;
     }
-    gl_latched = 0u;
-    XREG(REG_TG_LATCH_ADDR) = 0x01;
+    /* Clear while the genlock runs: a VSYNC it hasn't seen yet. Arming here would lose that
+     * event, and the frame would repeat the last vtot (e.g. a shortened one) */
+    if (!gl_dbg_state || (XREG(REG_TG_LATCH_ADDR) & 0x01u)) {
+        gl_latched = 0u;
+        XREG(REG_TG_LATCH_ADDR) = 0x01;
+    }
 
 progress:
     sig = video_pkt_progress();
