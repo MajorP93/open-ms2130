@@ -624,6 +624,7 @@ void hdmirx_poll(void) {
     video_watchdog_poll();
     video_stats_poll();
     audio_watchdog_poll();
+    video_genlock_poll();                    /* this poll takes ~1.5 ms: don't keep the genlock waiting */
 
     has_5v   = (uint8_t)((dwc_hdmi_read32(HDMI_SETUP_CTRL) >> 24) & 0x0FuL);
     ckm      = dwc_hdmi_read32(HDMI_CKM_RESULT);
@@ -728,9 +729,12 @@ void hdmirx_poll(void) {
                     delay_ms_approx(2u);
                     dwc_hdmi_write32(HDMI_DMI_DISABLE_IF, HDMI_DMI_RUN);
                 } else {
+                    video_genlock_poll();
                     hdmirx_update_colorspace(0u);
+                    video_genlock_poll();
                     hdmirx_poll_framerate(0u);
                 }
+                video_genlock_poll();
                 /* Audio doesn't depend on the video DMI */
                 if (audio_poll_rate()) {
                     hdmirx_phy_cdr_init();
