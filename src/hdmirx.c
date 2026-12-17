@@ -6,6 +6,10 @@
 #include "uvc.h"
 #include "usb_hid.h"
 #include "dwc3.h"
+#ifdef BOARD_MS2131
+#include "hdmitx.h"
+#include "codec.h"
+#endif
 
 #define XREG(addr) (*((volatile __xdata uint8_t *)(addr)))
 
@@ -173,6 +177,9 @@ void hdmirx_set_edid(const __xdata uint8_t *src) {
 
 /* HPD should be high: always, or (on-stream policy) while a UVC or UAC stream is open */
 static uint8_t hdmirx_hpd_wanted(void) {
+#ifdef BOARD_MS2131
+    if (hdmitx_has_monitor()) return 1u; /* loop-through needs the source without a stream too */
+#endif
     return (hdmi_dbg_hpd_policy != HDMI_HPD_ON_STREAM || uvc_is_streaming() || audio_is_streaming())
            ? 1u : 0u;
 }
@@ -619,6 +626,10 @@ void hdmirx_poll(void) {
     hdmi_poll_uf = (uint16_t)(dwc3_reg_read(DWC3_DSTS) >> 3);
 
     hdmirx_hpd_poll();
+#ifdef BOARD_MS2131
+    hdmitx_tick();
+    codec_tick();
+#endif
 
     /* Check video-to-USB bridge & audio Isoch EP watchdogs */
     video_watchdog_poll();

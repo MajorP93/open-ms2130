@@ -1,0 +1,400 @@
+/* SPDX-License-Identifier: MIT */
+#include "hdmitx.h"
+#include "edid.h"
+#include "hdmirx.h"
+#include "ms2130_regs.h"
+#include "settings.h"
+
+#ifndef XREG /* tests/hdmitx_test.c brings its own */
+#define XREG(addr) (*((volatile __xdata uint8_t *)(addr)))
+#endif
+
+/*
+ * The MS2131's HDMI transmitter. Its DDC master is laid out like the Synopsys DesignWare HDMI
+ * TX "I2CM" block (Linux dw-hdmi: 0x7E00 is 0xFD80 here). Checked on an MS2131 over HID: with
+ * stock running, clearing 0xF016 bit 6 or 0xFD1F stopped DDC reads, and clearing 0xFD04 bit 2
+ * made 0xFB02 bit 0 read 0 with a monitor connected. No other TX enable affected either.
+ */
+#define TX_CLK_EN       0xF016u /* bit 6 = DDC / PHY I2C master clock */
+#define TX_STAT         0xFB02u /* bit 0 = monitor connected (hot-plug), valid without an input signal */
+#define TX_PHY_CONF     0xFD04u /* bit 2 = hot-plug sense enable */
+#define TX_INT_MASK     0xFD06u
+#define TX_DDC_STAT     0xFD17u /* bit 1 = done, bit 0 = error (NACK) */
+#define TX_INT_EN       0xFD1Fu /* 0 = the status bits never set */
+#define TX_STAT_CLR     0xFD20u /* bits 3:2 clear TX_DDC_STAT */
+#define TX_DDC_SLAVE    0xFD80u /* 7-bit address */
+#define TX_DDC_OFFSET   0xFD81u
+#define TX_DDC_OP       0xFD84u /* bit 2 = read 8 bytes */
+#define TX_DDC_DIV      0xFD87u /* bit 3 = fast mode */
+#define TX_DDC_SCL      0xFD8Bu /* SCL high and low time, 16-bit big-endian each */
+#define TX_DDC_BUF      0xFDA0u /* 8 bytes */
+
+/* TX PHY I2C master (dw-hdmi: 0x3020 is 0xFDE0 here) */
+#define TX_PHY_STAT     0xFD1Cu /* bit 1 = done, bit 0 = error */
+#define TX_PHY_REG      0xFDE1u
+#define TX_PHY_DATA     0xFDE2u /* 16-bit, high byte first */
+#define TX_PHY_OP       0xFDE6u /* 0x10 = write */
+
+#define TX_PACKET_EN    0xFB0Eu /* bit 6 = AVI InfoFrame, bit 5 = audio InfoFrame */
+#define TX_PACKET       0xFB09u /* version, type, length */
+#define TX_PACKET_DATA  0xFB0Du /* checksum, then the payload, all written here */
+
+#define HPD_TICKS       3u      /* ~0.3 s stable before a plug or unplug counts */
+#define RETRY_TICKS     5u      /* ~0.5 s: some monitors answer late after a hot-plug */
+#define READ_TRIES      6u
+#define BURST_POLLS     20000u  /* main loop passes; a burst takes ~1 ms */
+
+#define TMDS_MAX_10KHZ  30000u  /* 300 MHz */
+#define TMDS_MAX_5MHZ   60u
+#define CLK_MAX         52000u  /* 304 MHz in raw CKM counts (375 / 64 kHz) */
+
+#define OUT_OFF         0u
+#define OUT_POWERING    1u
+#define OUT_ON          2u
+
+__xdata uint8_t hdmitx_edid[256];
+__xdata uint8_t hdmitx_dbg_reads;
+__xdata uint8_t hdmitx_dbg_errors;
+
+static __xdata uint8_t  tx_monitor;
+static __xdata uint8_t  tx_hpd_cnt;
+static __xdata uint8_t  tx_reading;  /* an EDID read is in progress */
+static __xdata uint8_t  tx_off;      /* offset of the burst in flight */
+static __xdata uint8_t  tx_tries;    /* attempts left, 0 = nothing to do */
+static __xdata uint8_t  tx_retry;    /* ticks until the next attempt */
+static __xdata uint16_t tx_polls;
+__xdata uint8_t hdmitx_dbg_out;
+__xdata uint8_t hdmitx_dbg_starts;
+
+static __xdata uint16_t tx_clk;      /* TMDS rate (raw CKM count), colour space, depth and AVI */
+static __xdata uint8_t  tx_cs;       /* checksum the transmitter was started with */
+static __xdata uint8_t  tx_bpc;
+static __xdata uint8_t  tx_avi;
+
+static __xdata uint16_t tx_crc;      /* CRC-16 of the monitor EDID last passed on */
+
+/*
+ * Register sequences. From the order and the values the
+ * stock firmware uses. Checked over HID on an MS2131: with the transmitter off and these
+ * registers wiped, these sequences brought every one of them back to stock's value (1440p60).
+ */
+static const __code regop_t init_table[] = {
+    { TX_CLK_EN,         0x00, 0x40 },
+    { 0xFD02,            0x14, 0x10 },
+    { 0xFD05,            0x00, 0x0F },
+    { TX_PHY_CONF,       0x03, 0x05 }, /* PHY off, hot-plug sense on */
+    { TX_INT_MASK,       0xFF, 0x55 },
+    { TX_INT_EN,         0xFF, 0x0F },
+    { TX_DDC_SLAVE,      0xFF, 0x50 },
+    { TX_DDC_DIV,        0x08, 0x00 },
+    { TX_DDC_SCL,        0xFF, 0x01 },
+    { TX_DDC_SCL + 1u,   0xFF, 0xE0 },
+    { TX_DDC_SCL + 2u,   0xFF, 0x02 },
+    { TX_DDC_SCL + 3u,   0xFF, 0x34 },
+    { 0xFDE0,            0xFF, 0x55 }, /* PHY I2C address */
+    { 0xFDE9,            0x08, 0x00 },
+    { 0xFDEB,            0xFF, 0x00 }, /* PHY I2C clock */
+    { 0xFDEC,            0xFF, 0x60 },
+    { 0xFDED,            0xFF, 0x00 },
+    { 0xFDEE,            0xFF, 0x70 },
+    { 0, 0, 0 }
+};
+
+static const __code regop_t off_table[] = {
+    { TX_PACKET_EN,      0x60, 0x00 },
+    { 0xFD00,            0x05, 0x00 }, /* output off */
+    { 0xFD01,            0x03, 0x00 }, /* hold in reset */
+    { TX_PHY_CONF,       0x0B, 0x01 }, /* PHY power-down */
+    { 0, 0, 0 }
+};
+
+static const __code regop_t clock_table[] = {
+    { 0xF005,            0x00, 0x24 }, /* transmitter clocks */
+    { 0xF00D,            0x00, 0x20 },
+    { 0xF03D,            0xFF, 0x08 }, /* video from the HDMI receiver */
+    { 0, 0, 0 }
+};
+
+static const __code regop_t run_ops[] = {
+    { TX_PHY_CONF,       0x03, 0x02 }, /* PHY power-up */
+    { 0xFB70,            0x00, 0x01 },
+    { 0xFB05,            0x00, 0x01 },
+    { 0xFD00,            0x00, 0x05 }, /* output on */
+    { 0xFB30,            0x01, 0x00 },
+    { 0xFD01,            0x04, 0x00 },
+    { 0xFD02,            0x03, 0x00 },
+    { 0xFB31,            0xFF, 0x84 },
+    { 0xFB35,            0x30, 0x00 },
+    { 0xFB32,            0x0F, 0x01 },
+    { 0xFD01,            0x00, 0x03 }, /* release the reset */
+    { 0xFB07,            0x02, 0x00 }, /* picture on: either bit set = black output */
+    { 0xFB07,            0x04, 0x00 },
+    { 0, 0, 0 }
+};
+
+void run_table(const __code regop_t *t) {
+    for (; t->reg != 0u; t++) XREG(t->reg) = (uint8_t)((XREG(t->reg) & (uint8_t)~t->clr) | t->set);
+}
+
+/* PHY registers: the first four are the same for every mode, the last three depend on the link
+ * rate. Numbered as in Linux's dw-hdmi: MSM_CTRL, VLEVCTRL, CKSYMTXCTRL, TXTERM, CPCE_CTRL,
+ * CURRCTRL, GMPCTRL. Read back from an MS2131 at ten modes from 31 to 299 MHz. */
+static const __code uint8_t phy_regs[7] = { 0x17, 0x0E, 0x09, 0x19, 0x06, 0x10, 0x15 };
+static const __code uint16_t phy_fixed[4] = { 0x0006, 0x018C, 0x8039, 0x0003 };
+static const __code uint16_t phy_band[4][3] = {
+    { 0x01E0, 0x0210, 0x0000 },     /* below 46.25 MHz */
+    { 0x0140, 0x0410, 0x0005 },     /* below 92.5 MHz */
+    { 0x00A0, 0x0410, 0x000A },     /* below 185 MHz */
+    { 0x0000, 0x0210, 0x000F },
+};
+
+static void phy_setup(uint16_t clk) {
+    uint8_t band, i;
+    uint16_t v, n;
+
+    /* Raw counts, 375 / 64 kHz each */
+    band = (clk < 7893u) ? 0u : (clk < 15787u) ? 1u : (clk < 31573u) ? 2u : 3u;
+    for (i = 0u; i < 7u; i++) {
+        v = (i < 4u) ? phy_fixed[i] : phy_band[band][i - 4u];
+        XREG(TX_STAT_CLR) = 0x03;
+        XREG(TX_PHY_REG) = phy_regs[i];
+        XREG(TX_PHY_DATA) = (uint8_t)(v >> 8);
+        XREG(TX_PHY_DATA + 1u) = (uint8_t)v;
+        XREG(TX_PHY_OP) = 0x10;
+        for (n = 2000u; n != 0u && (XREG(TX_PHY_STAT) & 0x03) == 0u; n--) ; /* ~0.1 ms each */
+    }
+    XREG(TX_STAT_CLR) = 0x03;
+}
+
+/* Start a packet: the checksum and the payload go to TX_PACKET_DATA next */
+static void packet_begin(uint8_t en, uint8_t type, uint8_t ver, uint8_t len) {
+    XREG(TX_PACKET_EN) &= (uint8_t)~en;
+    XREG(TX_PACKET) = ver;
+    XREG(TX_PACKET + 1u) = type;
+    XREG(TX_PACKET + 2u) = len;
+}
+
+/* Pass on the source's AVI InfoFrame as it is (payload bytes in order, for the read latch), and
+ * send one for 2-channel audio. A DVI source sends none, so the monitor gets DVI too. */
+static void send_infoframes(void) {
+    uint8_t i, ver = XREG(HDMI_PDEC_AVI_HB) & 0x7F;
+
+    tx_avi = XREG(HDMI_PDEC_AVI_HB + 2u);
+    if (ver == 0u) {
+        XREG(TX_PACKET_EN) &= (uint8_t)~0x60;
+        XREG(0xFB03) |= 0x01;
+        return;
+    }
+    XREG(0xFB03) &= (uint8_t)~0x01;
+    packet_begin(0x40, 0x82, ver, 13u);
+    XREG(TX_PACKET_DATA) = tx_avi;
+    for (i = 0u; i < 13u; i++) XREG(TX_PACKET_DATA) = XREG(HDMI_PDEC_AVI_PB + i);
+    packet_begin(0x20, 0x84, 1u, 10u);
+    XREG(TX_PACKET_DATA) = 0x70;    /* checksum */
+    XREG(TX_PACKET_DATA) = 0x01;    /* 2 channels, the rest as in the stream */
+    for (i = 0u; i < 9u; i++) XREG(TX_PACKET_DATA) = 0x00;
+    XREG(TX_PACKET_EN) |= 0x60;
+}
+
+/* Run the output: one step per tick, so that the PHY gets its 10 ms between off and on */
+static void out_tick(void) {
+    uint16_t clk = hdmirx_get_clk_raw();
+    uint8_t cs = hdmirx_get_colorspace();
+    uint8_t bpc = hdmirx_get_bpc();
+    uint8_t want = (tx_monitor && hdmirx_is_locked() && clk <= CLK_MAX && cs != HDMI_CS_YCBCR420) ? 1u : 0u;
+
+    if (hdmitx_dbg_out != OUT_OFF) {
+        /* Input lost, monitor gone, or a new mode (3 MHz covers the jitter of the count) */
+        if (!want || cs != tx_cs || bpc != tx_bpc || (uint16_t)(clk - tx_clk + 512u) > 1024u) {
+            run_table(off_table);
+            hdmitx_dbg_out = OUT_OFF;
+        } else if (hdmitx_dbg_out == OUT_POWERING) {
+            run_table(run_ops);
+            send_infoframes();
+            hdmitx_dbg_out = OUT_ON;
+            hdmitx_dbg_starts++;
+        } else if (XREG(HDMI_PDEC_AVI_HB) != 0u
+                   && (XREG(HDMI_PDEC_AVI_HB + 2u) != tx_avi || (XREG(0xFB03) & 0x01))) {
+            send_infoframes(); /* changed, or the first one came after the start */
+        }
+        return;
+    }
+    if (!want) return;
+    tx_clk = clk;
+    tx_cs = cs;
+    tx_bpc = bpc;
+    run_table(off_table);
+    run_table(clock_table);
+    /* Colour format in and out of the video path, 2 bits each: 0 = RGB, 1 = 4:4:4, 2 = 4:2:2 */
+    XREG(0xF03C) = (cs == HDMI_CS_YCBCR422) ? 0x0A : (cs == HDMI_CS_YCBCR444) ? 0x05 : 0x00;
+    XREG(0xFB08) = (uint8_t)((XREG(0xFB08) & 0xF8) | ((bpc == 10u) ? 0x05 : (bpc == 12u) ? 0x06 : 0x00));
+    phy_setup(clk);
+    XREG(TX_PHY_CONF) &= (uint8_t)~0x03;
+    hdmitx_dbg_out = OUT_POWERING;
+}
+
+void hdmitx_init(void) {
+    tx_monitor = 0u;
+    tx_hpd_cnt = 0u;
+    tx_reading = 0u;
+    tx_tries = 0u;
+    hdmitx_dbg_reads = 0u;
+    hdmitx_dbg_errors = 0u;
+
+    hdmitx_dbg_out = OUT_OFF;
+    hdmitx_dbg_starts = 0u;
+    run_table(init_table);
+}
+
+uint8_t hdmitx_has_monitor(void) {
+    return tx_monitor;
+}
+
+static void start_burst(void) {
+    XREG(TX_STAT_CLR) = 0x0C;
+    XREG(TX_DDC_OFFSET) = tx_off;
+    XREG(TX_DDC_OP) = 0x04;
+    tx_polls = 0u;
+}
+
+void hdmitx_tick(void) {
+    uint8_t now = XREG(TX_STAT) & 0x01;
+
+    if (now == tx_monitor) {
+        tx_hpd_cnt = 0u;
+    } else if (++tx_hpd_cnt >= HPD_TICKS) {
+        tx_hpd_cnt = 0u;
+        tx_monitor = now;
+        tx_reading = 0u;
+        /* Unplugged: keep the last EDID (as stock does), so the source and a running capture
+         * don't see a hot-plug when a monitor is switched off */
+        tx_tries = now ? READ_TRIES : 0u;
+        tx_retry = 1u;
+    }
+    if (tx_tries && !tx_reading && --tx_retry == 0u) {
+        tx_tries--;
+        tx_off = 0u;
+        tx_reading = 1u;
+        start_burst();
+    }
+    out_tick();
+}
+
+static uint8_t checksums_ok(void) {
+    uint8_t i = 0u, s0 = 0u, s1 = 0u;
+    do {
+        s0 = (uint8_t)(s0 + hdmitx_edid[i]);
+        s1 = (uint8_t)(s1 + hdmitx_edid[(uint8_t)(i + 128u)]);
+    } while (++i < 128u);
+    return (s0 == 0u && (s1 == 0u || hdmitx_edid[126] == 0u)) ? 1u : 0u;
+}
+
+void hdmitx_poll(void) {
+    uint8_t st, i;
+
+    if (!tx_reading) return;
+    st = XREG(TX_DDC_STAT) & 0x03;
+    if (st == 0u && ++tx_polls < BURST_POLLS) return;
+
+    if (st == 0x02u) {
+        for (i = 0u; i < 8u; i++) hdmitx_edid[(uint8_t)(tx_off + i)] = XREG(TX_DDC_BUF + i);
+        tx_off += 8u;
+        if (tx_off != 0u) {
+            start_burst();
+            return;
+        }
+        if (checksums_ok()) {
+            uint16_t crc = settings_crc16(0xFFFFu, hdmitx_edid, 255u);
+            tx_reading = 0u;
+            tx_tries = 0u;
+            /* Same monitor again (e.g. it woke up): don't make the source reconnect */
+            if ((crc != tx_crc || edid_live_source() != EDID_SRC_MONITOR) && hdmitx_limit_edid()) {
+                tx_crc = crc;
+                hdmitx_dbg_reads++;
+                edid_apply_monitor(hdmitx_edid);
+            }
+            return;
+        }
+    }
+    XREG(TX_STAT_CLR) = 0x0C;
+    hdmitx_dbg_errors++;
+    tx_reading = 0u;
+    tx_retry = RETRY_TICKS;
+}
+
+/* Detailed timing above 300 MHz: lower its pixel clock, which keeps the size and divides the
+ * refresh rate (1440p144 becomes 1440p72, 4K60 becomes 4K30) */
+static void limit_dtd(uint8_t at) {
+    uint16_t clk = hdmitx_edid[at] | ((uint16_t)hdmitx_edid[(uint8_t)(at + 1u)] << 8);
+    while (clk > TMDS_MAX_10KHZ) clk >>= 1;
+    hdmitx_edid[at] = (uint8_t)clk;
+    hdmitx_edid[(uint8_t)(at + 1u)] = (uint8_t)(clk >> 8);
+}
+
+/* CTA-861 modes that need more than 300 MHz */
+static uint8_t vic_too_fast(uint8_t v) {
+    if (v >= 129u && v <= 192u) return 0u;          /* VIC 1..64 with the "native" flag */
+    if (v >= 114u) return 1u;                       /* 4K48, 4K100/120, 5K, 8K */
+    if (v == 91u || v == 92u) return 1u;            /* 2560x1080p100/120 */
+    return (v >= 96u && v <= 107u && (uint8_t)(v - 96u) % 5u < 2u) ? 1u : 0u; /* 4K50/60 */
+}
+
+/*
+ * Data block at r (n payload bytes): edit it, and return the payload bytes to keep or 0xFF to
+ * drop the block.
+ *   - audio / speakers: the capture side takes 2-channel LPCM, which the basic audio flag covers
+ *   - HDMI 2.x, 4:2:0, VRR and Dolby Vision blocks: beyond the 300 MHz link or the capture side
+ *   - HDR: dropped, as stock does, until the transmitter can pass on the HDR InfoFrame. Without
+ *     it the source would send HDR and the monitor would show it as SDR.
+ */
+static uint8_t limit_block(uint8_t r, uint8_t n) {
+    uint8_t tag = hdmitx_edid[r] >> 5;
+    uint8_t p = (uint8_t)(r + 1u), i, k;
+
+    if (tag == 2u) {
+        for (i = 0u, k = 0u; i < n; i++) {
+            uint8_t v = hdmitx_edid[(uint8_t)(p + i)];
+            if (!vic_too_fast(v)) hdmitx_edid[(uint8_t)(p + k++)] = v;
+        }
+        return k;
+    }
+    if (tag == 3u && n >= 5u && hdmitx_edid[p] == 0x03 && hdmitx_edid[(uint8_t)(p + 1u)] == 0x0C) {
+        if (n >= 6u) hdmitx_edid[(uint8_t)(p + 5u)] &= 0x87; /* no deep colour */
+        if (n >= 7u && hdmitx_edid[(uint8_t)(p + 6u)] > TMDS_MAX_5MHZ) hdmitx_edid[(uint8_t)(p + 6u)] = TMDS_MAX_5MHZ;
+        return n;
+    }
+    if (tag == 7u && (hdmitx_edid[p] == 0u || hdmitx_edid[p] == 5u)) return n; /* video capability, colorimetry */
+    return 0xFFu;
+}
+
+uint8_t hdmitx_limit_edid(void) {
+    uint8_t r, w, i, n, k, end;
+
+    if (hdmitx_edid[0] != 0x00 || hdmitx_edid[1] != 0xFF || hdmitx_edid[7] != 0x00) return 0u;
+    for (i = 54u; i < 126u; i += 18u) limit_dtd(i);
+
+    end = (uint8_t)(128u + hdmitx_edid[130]);
+    if (hdmitx_edid[126] == 0u || hdmitx_edid[128] != 0x02 || end < 132u || end == 255u) {
+        hdmitx_edid[126] = 0u; /* DVI monitor, or an extension we don't know: base block only */
+        return 1u;
+    }
+    hdmitx_edid[126] = 1u;
+    hdmitx_edid[131] |= 0x40; /* basic audio, for the capture and the 3.5 mm jack */
+
+    /* Both lists only ever shrink, so they can be packed in place */
+    for (r = 132u, w = 132u; r < end; r = (uint8_t)(r + n + 1u)) {
+        n = hdmitx_edid[r] & 0x1F;
+        if (n >= (uint8_t)(end - r)) break;
+        k = limit_block(r, n);
+        if (k == 0xFFu) continue;
+        hdmitx_edid[w++] = (uint8_t)((hdmitx_edid[r] & 0xE0) | k);
+        for (i = 1u; i <= k; i++) hdmitx_edid[w++] = hdmitx_edid[(uint8_t)(r + i)];
+    }
+    hdmitx_edid[130] = (uint8_t)(w - 128u);
+    for (r = end; r <= 237u && (hdmitx_edid[r] | hdmitx_edid[(uint8_t)(r + 1u)]) != 0u; r += 18u) {
+        limit_dtd(r);
+        for (i = 0u; i < 18u; i++) hdmitx_edid[w++] = hdmitx_edid[(uint8_t)(r + i)];
+    }
+    while (w < 255u) hdmitx_edid[w++] = 0u;
+    return 1u;
+}

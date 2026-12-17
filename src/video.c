@@ -177,12 +177,14 @@ static __xdata uint8_t pkt_flush_ticks = 0u;   /* post-stop packetizer flush, se
 static void video_power_down_now(void) {
     vid_dbg_pwr_gated = 1u;
     vid_dbg_pwr_downs++;
+#ifndef BOARD_MS2131 /* HDMI OUT needs the VPLL: stock leaves it and 0xF006 on while idle there (~8 mA) */
     XREG(0xF006) = 0x00u;                     /* output pixel clock off */
     XREG(0xD141) &= (uint8_t)~0x40;           /* VPLL power-down & gate (as video_vpll_set) */
     XREG(0xD140) |= 0x07u;
     REG_PLL_GATE &= (uint8_t)~0x01;
     XREG(0xD141) &= (uint8_t)~0x02;
     current_vpll_div = 0xFFu;                 /* next video_apply_pixel_clock() relocks it */
+#endif
     XREG(0xF004) &= (uint8_t)~0x01;
     XREG(0xF014)  = 0x32u;                    /* SDRAM clock idle */
     XREG(0xF015) |= 0x01u;
@@ -1385,7 +1387,11 @@ static void video_sdram_frc_init(void) {
     /* 1. Set SDRAM clock divider before releasing SDRAM reset */
     XREG(0xF00B) &= (uint8_t)~0x40;
     XREG(0xF014)  = 0x33;
+#ifdef BOARD_MS2131
+    XREG(0xF015)  = (XREG(0xF015) & (uint8_t)~0x11) | 0x06; /* bit 4 = 0: codec audio */
+#else
     XREG(0xF015)  = (XREG(0xF015) & (uint8_t)~0x01) | 0x16;
+#endif
     XREG(0xF003) |= 0x40;
     delay_loops(500);
     XREG(0xF00B) |= 0x40;
@@ -1461,9 +1467,17 @@ void video_init(void) {
 
     XREG(0xF017) = 0x22;
     XREG(0xF018) = 0x22;
+#ifdef BOARD_MS2131 /* as its stock firmware: more pads than the MS2130 */
+    XREG(0xF019) = 0x22;
+    XREG(0xF01A) = 0x22;
+    XREG(0xF01B) = 0x88;
+    XREG(0xF01C) = 0x88;
+    XREG(0xF01D) = 0x82;
+#else
     XREG(0xF019) = 0x88;
     XREG(0xF01A) = 0x88;
     XREG(0xF01B) = 0x82;
+#endif
 
     XREG(0xF031) |= 0x01;
     XREG(0xF030) |= 0x10;
@@ -1474,7 +1488,12 @@ void video_init(void) {
 
     XREG(0xF010) = 0x44;
     XREG(0xF011) = 0x44;
+#ifdef BOARD_MS2131
+    XREG(0xF012) = 0x44;
+    XREG(0xF013) = 0x04;
+#else
     XREG(0xF012) = 0x04;
+#endif
     XREG(0xF056) |= 0x01;
 
     /* 3. Initialize SDRAM & FRC (tear-free double-buffer until a host selects low-latency) */

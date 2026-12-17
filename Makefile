@@ -4,10 +4,22 @@ SDAS ?= sdas8051
 PYTHON ?= python3
 MS213X_FLASH ?= ms213x_flash
 
-CFLAGS = -mmcs51 --model-large --opt-code-size --std-c99 -Isrc -Ibuild
+# make BOARD=ms2131: build for the MS2131 (own directory, so both can be built side by side)
+BOARD ?= ms2130
+ifeq ($(BOARD),ms2131)
+B = build-ms2131
+BOARD_FLAGS = -DBOARD_MS2131
+else
+B = build
+endif
+
+CFLAGS = -mmcs51 --model-large --opt-code-size --std-c99 -Isrc -I$(B) $(BOARD_FLAGS)
 LDFLAGS = -mmcs51 --model-large --code-loc 0x0000 --code-size 0xFC00 --xram-loc 0x1000 --xram-size 0x1000
 
 SRCS = src/main.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
+ifeq ($(BOARD),ms2131)
+SRCS += src/hdmitx.c src/codec.c
+endif
 # The flash is nearly full, so each file gets the optimizations that make it smallest, as far as the
 # direct-addressed internal RAM allows: SDCC's spill locations (sloc) for gcse / loop invariants go in DSEG
 # (0x08..0x7F, ~110 B left after bits/overlay), which the linker must fit. Picked by trying all 16 combinations
@@ -29,48 +41,56 @@ OUTLINE_KEEP = aclk_t0_isr video_genlock_poll gl_time gl_avi_event gl_on_output 
             dwc_hdmi_read32 dwc_hdmi_write32 dwc_hdmi_mod32 xdata_read xdata_write \
             hdmirx_get_input_size hdmirx_get_pixclk_raw hdmirx_dc_to_px hdmirx_clk_band hdmirx_clk_moved \
             hdmirx_hpd_poll hdmirx_read_frame_ticks u32_abs_diff read_hdmi32 write_u16le \
-            video_pkt_progress jpeg_read_frame_size
-RELS = $(patsubst src/%.c,build/%.rel,$(SRCS))
+            video_pkt_progress jpeg_read_frame_size hdmitx_poll hdmitx_has_monitor
+RELS = $(patsubst src/%.c,$(B)/%.rel,$(SRCS))
 
-all: build/open_ms2130.bin
+all: $(B)/open_ms2130.bin
 
-build:
-	mkdir -p build
+$(B):
+	mkdir -p $(B)
 
 # Git build ID (HID status page 11); only rewritten when it changes
-build/fw_version.h: FORCE | build
+$(B)/fw_version.h: FORCE | $(B)
 	$(PYTHON) tools/gen_version.py $@
 
-build/usb_hid.rel: build/fw_version.h
+$(B)/usb_hid.rel: $(B)/fw_version.h
 
 .DELETE_ON_ERROR:
-build/%.rel: src/%.c Makefile tools/outline.py src/ms2130_regs.h src/spi_flash.h src/dwc3.h src/uvc.h src/video.h src/audio.h src/nosig.h src/hdmirx.h src/settings.h src/edid.h src/usb_hid.h | build
-	$(SDCC) $(CFLAGS) $(NOOPT_$*) -S $< -o build/$*.asm
-	$(SDAS) -plosgffw $@ build/$*.asm
-	$(PYTHON) tools/outline.py build/$*.asm --keep "$(OUTLINE_KEEP)"
-	$(SDAS) -plosgffw $@ build/$*.asm
+$(B)/%.rel: src/%.c Makefile tools/outline.py src/ms2130_regs.h src/spi_flash.h src/dwc3.h src/uvc.h src/video.h src/audio.h src/nosig.h src/hdmirx.h src/settings.h src/edid.h src/usb_hid.h src/hdmitx.h src/codec.h | $(B)
+	$(SDCC) $(CFLAGS) $(NOOPT_$*) -S $< -o $(B)/$*.asm
+	$(SDAS) -plosgffw $@ $(B)/$*.asm
+	$(PYTHON) tools/outline.py $(B)/$*.asm --keep "$(OUTLINE_KEEP)"
+	$(SDAS) -plosgffw $@ $(B)/$*.asm
 
-build/open_ms2130.ihx: $(RELS)
+$(B)/open_ms2130.ihx: $(RELS)
 	$(SDCC) $(LDFLAGS) $(RELS) -o $@
 
-build/open_ms2130.bin: build/open_ms2130.ihx tools/pack_fw.py
+$(B)/open_ms2130.bin: $(B)/open_ms2130.ihx tools/pack_fw.py
 	$(PYTHON) tools/pack_fw.py $< $@
 	$(PYTHON) tools/pack_fw.py --verify $@
 
-verify: build/open_ms2130.bin
+verify: $(B)/open_ms2130.bin
 	$(PYTHON) tools/pack_fw.py --verify $<
 
-flash: build/open_ms2130.bin
+flash: $(B)/open_ms2130.bin
 	$(MS213X_FLASH) -w $<
 
 # Host-side telemetry CLI (needs libusb-1.0 development files)
-ctl: build/open-ms2130-ctl
+ctl: $(B)/open-ms2130-ctl
 
-build/open-ms2130-ctl: tools/open_ms2130_ctl.c | build
+$(B)/open-ms2130-ctl: tools/open_ms2130_ctl.c | $(B)
 	$(CC) -O2 -Wall -Wextra $< -o $@ $$(pkg-config --cflags --libs libusb-1.0)
 
-clean:
-	rm -rf build
+# Host-side test of the HDMI OUT hot-plug / EDID code with simulated registers
+TEST_CC = $(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= '-D__interrupt(n)=' -D__naked= -DBOARD_MS2131 -Isrc
+test: tests/hdmitx_test.c tests/codec_test.c src/hdmitx.c src/hdmitx.h src/codec.c src/codec.h | $(B)
+	$(TEST_CC) tests/hdmitx_test.c -o $(B)/hdmitx_test
+	$(TEST_CC) tests/codec_test.c -o $(B)/codec_test
+	$(B)/hdmitx_test
+	$(B)/codec_test
 
-.PHONY: all verify flash ctl clean FORCE
+clean:
+	rm -rf build build-ms2131
+
+.PHONY: all verify flash ctl test clean FORCE
 FORCE:

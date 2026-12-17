@@ -555,7 +555,7 @@ static void print_json(const status_t *s) {
                (s->build_flags & 1) ? "true" : "false", (s->build_flags & 2) ? "true" : "false");
     if (s->proto >= 6)
         printf("\"edid\":{\"live\":\"%s\",\"saved\":%s,\"hpd_pulse\":%s},",
-               (const char *[]){ "builtin", "uploaded", "saved", "?" }[s->edid_flags & 3],
+               (const char *[]){ "builtin", "uploaded", "saved", "monitor" }[s->edid_flags & 3],
                (s->edid_flags & 4) ? "true" : "false", (s->edid_flags & 8) ? "true" : "false");
     if (s->proto >= 10)
         printf("\"hpd\":{\"policy\":\"%s\",\"high\":%s},",
@@ -583,8 +583,8 @@ static void print_json(const status_t *s) {
 #define EDID_APPLY_SAVE 0x02
 
 static const char *edid_src_name(uint8_t src) {
-    static const char *n[] = { "built-in", "uploaded (until replug)", "saved custom (from flash)" };
-    return src < 3 ? n[src] : "?";
+    static const char *n[] = { "built-in", "uploaded (until replug)", "saved custom (from flash)", "from the monitor on HDMI OUT" };
+    return src < 4 ? n[src] : "?";
 }
 
 typedef struct {
