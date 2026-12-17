@@ -25,7 +25,7 @@ endif
 # (0x08..0x7F, ~110 B left after bits/overlay), which the linker must fit. Picked by trying all 16 combinations
 # of these four flags per file; functions that would need too much RAM have a "#pragma nogcse".
 # Check: the link (DSEG must fit) and tools/stack_depth.py vs. the stack space in build/open_ms2130.mem.
-NOOPT_dwc3      = --noinvariant
+NOOPT_dwc3      = --noinvariant --nogcse
 NOOPT_edid      = --noinvariant
 NOOPT_nosig     = --noinvariant
 NOOPT_spi_flash = --noinvariant
@@ -41,7 +41,7 @@ OUTLINE_KEEP = aclk_t0_isr video_genlock_poll gl_time gl_avi_event gl_on_output 
             dwc3_reg_read dwc3_reg_write dwc3_mem_read32 dwc3_mem_write32 \
             dwc_hdmi_read32 dwc_hdmi_write32 dwc_hdmi_mod32 xdata_read xdata_write \
             hdmirx_get_input_size hdmirx_get_pixclk_raw hdmirx_dc_to_px hdmirx_clk_band hdmirx_clk_moved \
-            hdmirx_hpd_poll hdmirx_read_frame_ticks u32_abs_diff read_hdmi32 write_u16le \
+            hdmirx_hpd_poll hdmirx_read_frame_ticks u32_abs_diff write_u16le \
             video_pkt_progress jpeg_read_frame_size hdmitx_poll hdmitx_has_monitor
 RELS = $(patsubst src/%.c,$(B)/%.rel,$(SRCS))
 

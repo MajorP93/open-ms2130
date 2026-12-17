@@ -9,6 +9,11 @@
  * + TMDS PHY wrapper (0xFC00..0xFC3F) for open-ms2130.
  */
 
+/* Little-endian DWC HDMI RX register access shared with the audio path. */
+uint32_t dwc_hdmi_read32(uint16_t addr);
+void dwc_hdmi_write32(uint16_t addr, uint32_t val);
+void dwc_hdmi_mod32(uint16_t addr, uint32_t mask, uint32_t val);
+
 /* Load the EDID (256 bytes, or the built-in one if NULL), initialize the DWC HDMI RX
  * controller, and assert HPD */
 void hdmirx_init(const __xdata uint8_t *edid);

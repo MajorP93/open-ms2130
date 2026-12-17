@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "audio.h"
+#include "hdmirx.h"
 #include "dwc3.h"
 #include "usb_hid.h"
 #include "ms2130_regs.h"
@@ -22,26 +23,6 @@ static const __code uint8_t audio_vol_gain[41] = {
     26, 23, 20, 18, 16, 14, 13, 11, 10, 9,
     8, 7, 6, 6, 5, 5, 4, 4, 3, 3, 3
 };
-
-static uint32_t read_hdmi32(uint16_t addr) {
-    return ((uint32_t)XREG(addr + 0u))
-         | ((uint32_t)XREG(addr + 1u) << 8)
-         | ((uint32_t)XREG(addr + 2u) << 16)
-         | ((uint32_t)XREG(addr + 3u) << 24);
-}
-
-static void write_hdmi32(uint16_t addr, uint32_t val) {
-    XREG(addr + 0u) = (uint8_t)(val & 0xFFu);
-    XREG(addr + 1u) = (uint8_t)((val >> 8) & 0xFFu);
-    XREG(addr + 2u) = (uint8_t)((val >> 16) & 0xFFu);
-    XREG(addr + 3u) = (uint8_t)((val >> 24) & 0xFFu);
-}
-
-static void mod_hdmi32(uint16_t addr, uint32_t mask, uint32_t val) {
-    uint32_t r = read_hdmi32(addr);
-    r = (r & ~mask) | (val & mask);
-    write_hdmi32(addr, r);
-}
 
 static void delay_ms_approx(uint8_t ms) {
     while (ms--) {
@@ -76,9 +57,9 @@ static void audio_asrc_configure(uint32_t in_rate_hz) {
 }
 
 static uint32_t audio_detect_hdmi_rate(void) {
-    uint32_t cts = read_hdmi32(HDMI_PDEC_ACR_CTS) & 0x000FFFFFuL;
-    uint32_t n   = read_hdmi32(HDMI_PDEC_ACR_N) & 0x000FFFFFuL;
-    uint32_t ckm = read_hdmi32(HDMI_CKM_RESULT);
+    uint32_t cts = dwc_hdmi_read32(HDMI_PDEC_ACR_CTS) & 0x000FFFFFuL;
+    uint32_t n   = dwc_hdmi_read32(HDMI_PDEC_ACR_N) & 0x000FFFFFuL;
+    uint32_t ckm = dwc_hdmi_read32(HDMI_CKM_RESULT);
     uint32_t clk_rate = ckm & 0xFFFFuL;
     uint32_t tmds_khz;
     uint32_t cts_div16;
@@ -348,13 +329,13 @@ void audio_on_hdmi_lock(void) {
     /* Mute HDMI RX audio during FIFO reset pulse to prevent clicks/pops on mode switches.
      * Keep the MS2130 ASRC (0xF841), I2S bridge (0xF0B1), and 0xF100 packetizer running
      * continuously so DWC3 Isoch IN EP 5 never starves or loses TRB ring phase. */
-    mod_hdmi32(HDMI_AUD_MUTE_CTRL, HDMI_AUD_MUTE_MASK, HDMI_AUD_MUTE_MASK);
+    dwc_hdmi_mod32(HDMI_AUD_MUTE_CTRL, HDMI_AUD_MUTE_MASK, HDMI_AUD_MUTE_MASK);
 
     /* Pulse HDMI RX audio FIFO reset & enable audio wrapper clock */
-    mod_hdmi32(HDMI_AUD_FIFO_CTRL, 0x00000001uL, 0x00000001uL);
+    dwc_hdmi_mod32(HDMI_AUD_FIFO_CTRL, 0x00000001uL, 0x00000001uL);
     XREG(0xFC3B) &= (uint8_t)~0x01;
     delay_ms_approx(2u);
-    mod_hdmi32(HDMI_AUD_FIFO_CTRL, 0x00000001uL, 0x00000000uL);
+    dwc_hdmi_mod32(HDMI_AUD_FIFO_CTRL, 0x00000001uL, 0x00000000uL);
     XREG(0xFC3B) |= 0x01;
 
     /* Detect HDMI ACR sample rate & update ASRC only if the rate actually changed */
@@ -372,12 +353,12 @@ void audio_on_hdmi_lock(void) {
     }
 
     /* Release the RX mute bits again (UAC mute is the 0xF0A3 gain, see audio_set_mute) */
-    mod_hdmi32(HDMI_AUD_MUTE_CTRL, HDMI_AUD_MUTE_MASK, 0x00000000uL);
+    dwc_hdmi_mod32(HDMI_AUD_MUTE_CTRL, HDMI_AUD_MUTE_MASK, 0x00000000uL);
 }
 
 void audio_on_hdmi_unlock(void) {
     /* Mute HDMI RX audio output while no signal so there is no static/noise */
-    mod_hdmi32(HDMI_AUD_MUTE_CTRL, HDMI_AUD_MUTE_MASK, HDMI_AUD_MUTE_MASK);
+    dwc_hdmi_mod32(HDMI_AUD_MUTE_CTRL, HDMI_AUD_MUTE_MASK, HDMI_AUD_MUTE_MASK);
 }
 
 uint8_t audio_poll_rate(void) {
@@ -390,7 +371,7 @@ uint8_t audio_poll_rate(void) {
         audio_asrc_configure(rate);
     }
     if (aud_recover_holdoff) aud_recover_holdoff--;
-    fill = (uint16_t)(read_hdmi32(HDMI_AUD_FIFO_FILL) & 0xFFFFuL);
+    fill = (uint16_t)(dwc_hdmi_read32(HDMI_AUD_FIFO_FILL) & 0xFFFFuL);
     sts  = XREG(HDMI_AUD_FIFO_STS);
     aud_health = (rate > 48000uL) ? 0x02u : 0u;
 

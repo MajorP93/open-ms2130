@@ -242,8 +242,8 @@ static __xdata uint16_t cur_htot = 2370u;
 static __xdata uint16_t cur_vtot = 1125u;
 static __xdata uint32_t cur_ival = 166666uL;  /* committed UVC frame interval (100 ns) */
 static __xdata uint8_t  wd_frame_ticks = 1u;  /* watchdog ticks per output frame (>= 1) */
-static __xdata uint8_t  video_streaming = 0u;
-static __xdata uint8_t  video_aborted = 0u;
+static __bit video_streaming = 0u;
+static __bit video_aborted = 0u;
 static __xdata int8_t   bcsh_brightness = 0;
 static __xdata uint8_t  bcsh_contrast = 0x80u;
 static __xdata uint8_t  bcsh_saturation = 0x80u;
@@ -307,7 +307,7 @@ void video_set_input_colorspace(uint8_t cs, uint8_t rgb_full_range) {
     REG_VID_ROUTE9 = (uint8_t)((REG_VID_ROUTE9 & (uint8_t)~0x3Fu) | 0x04u | mode);
 }
 
-static __xdata uint8_t  aspect_pillarbox = 1;
+static __bit aspect_pillarbox = 1;
 static __xdata uint32_t sc_lhs;
 static __xdata uint32_t sc_rhs;
 
@@ -377,7 +377,7 @@ static __xdata uint32_t match_target_px;
 static __xdata uint32_t match_best_err;
 static __xdata uint32_t match_tol;
 static __xdata uint32_t match_prod;
-static __xdata uint32_t match_tmp;
+static __data uint32_t match_tmp;
 static __xdata uint32_t match_num;
 static __xdata uint32_t match_den;
 static __xdata uint16_t match_h_min;
@@ -388,7 +388,7 @@ static __xdata uint32_t match_tin;
 static __xdata uint32_t match_treq;
 static __xdata uint32_t match_tout;      /* chosen output frame period, 24 MHz ticks */
 
-static __xdata uint8_t  match_frc_drop;  /* input faster than output */
+static __bit match_frc_drop;  /* input faster than output */
 static __xdata uint8_t  match_n;         /* output period = n input periods (0 = not locked) */
 /* > 1080p outputs: output pixel clock divider (3 = 120 MHz) and htot (>= width + 76). 2636
  * leaves 1.2 ms per frame for the read to start after the write (MS2131 tests: 2593 gave
@@ -435,7 +435,7 @@ __xdata uint16_t vid_dbg_load = 0u;          /* unfitted SDRAM load, Mpx/s (0 = 
 static __xdata uint32_t g_lr;
 static __xdata uint32_t g_tmp;
 static __xdata uint16_t g_in_w, g_in_h, g_disp_w, g_disp_h, g_mem_w, g_mem_h;
-static __xdata uint8_t  g_fit_wide;
+static __bit g_fit_wide;
 static __xdata uint8_t  applied_state = 0xFFu;   /* what video_configure_scaler() last programmed */
 static __xdata uint16_t applied_mem_w = 0u;
 /* Stored image over one FRC buffer (2^20 words = 2,097,152 px, e.g. 2560x1440): one buffer
@@ -934,19 +934,20 @@ __xdata uint8_t  gl_dbg_late_out = 0u;    /* output events seen late (wrap-aroun
 __xdata uint8_t  gl_dbg_gap_max = 0u;     /* longest pass gap while the genlock ran (uframes, write 0) */
 /* The genlock armed 0xF620 since the watchdog did: a set bit at the next watchdog check is
  * then that arm waiting for VSYNC, not a stall (it reset the bridge: short frame, phase jump) */
-static __xdata uint8_t  gl_latched = 0u;
-static __xdata uint32_t gl_now;           /* time, 1/64 uframe */
+static __bit gl_latched = 0u;
+static __data uint32_t gl_now;           /* time, 1/64 uframe */
 static __xdata uint32_t gl_prev;          /* time of the previous pass */
 static __xdata uint32_t gl_t_in;          /* time of the last input event */
 static __xdata uint32_t gl_p;             /* input period, 1/64 uframe */
-static __xdata int32_t  gl_e;
+static __data int32_t  gl_e;
 static __xdata uint16_t gl_uf;            /* last DSTS.SOFFN */
 static __xdata uint16_t gl_line;          /* output line time, 1/64 uframe */
-static __xdata uint8_t  gl_e0, gl_e1, gl_settle, gl_big, gl_big_ok;
+static __xdata uint8_t  gl_e0, gl_e1, gl_settle, gl_big;
+static __bit gl_big_ok;
 static __xdata uint32_t gl_t_avi;         /* time of the last AVI InfoFrame */
 #define GL_AVI_TIMEOUT  (800uL << 6)      /* 100 ms, 1/64 uframe */
-static __xdata uint8_t  gl_first;         /* no big correction yet since the start */
-static __xdata uint8_t  gl_new_in;        /* an input event since the last big error was noted */
+static __bit gl_first;  /* no big correction yet since the start */
+static __bit gl_new_in;  /* an input event since the last big error was noted */
 
 static void gl_time(void) {
     uint16_t uf = (uint16_t)(dwc3_reg_read(DWC3_DSTS) >> 3) & 0x3FFFu;
@@ -1047,15 +1048,15 @@ static __xdata uint8_t  par_seq;              /* 1 = probe frame scheduled, next
 static __xdata uint8_t  par_gap;              /* output frames since the last probe started */
 __xdata uint8_t  par_dbg_hints = 0u;          /* repeated frames that led to a probe (wrap-around) */
 __xdata uint8_t  par_dbg_ival = 0u;           /* frames between probes now */
-static __xdata uint8_t  par_soon;             /* 1 = probe as soon as possible */
+static __bit par_soon;  /* 1 = probe as soon as possible */
 static __xdata uint8_t  par_cap;              /* see above */
 static __xdata uint8_t  par_cap_ok;           /* results at par_cap */
-static __xdata uint8_t  par_found;            /* the second copy was found without a hint */
+static __bit par_found;  /* the second copy was found without a hint */
 static __xdata uint8_t  par_rep;              /* 1 = a frame was repeated */
 static __xdata uint8_t  par_hold;             /* frames until a hint counts again */
 static __xdata uint8_t  par_hold_len;         /* the last par_hold */
 static __xdata uint8_t  par_need;             /* par_dbg_need or par_dbg_hneed */
-static __xdata uint8_t  par_trip;             /* the comparison is a probe result, not just two frames */
+static __bit par_trip;  /* the comparison is a probe result, not just two frames */
 static __xdata uint16_t par_last;             /* last SAD of two output frames in a row (motion) */
 static __xdata uint16_t par_slide;            /* lines left to slide */
 static __xdata uint16_t par_room;             /* most lines a frame can lose */
@@ -1298,12 +1299,12 @@ static __xdata uint8_t  rd_state = 0u;        /* 1 = N running, 2 = N + 1 will b
 #define RD_THAW_AT   (2uL << 9)               /* 2 ms after the switch: N + 1 has started */
 #define RD_BACK_AT   (2uL << 9)               /* 2 ms before N + 2: the clock has to go back by then */
 static __xdata uint32_t rd_t3;                /* that time */
-static __xdata uint8_t  rd_long;              /* scratch: going back with a long line */
+static __bit rd_long;  /* scratch: going back with a long line */
 static __xdata uint8_t  rd_frm;               /* 0xF1AC at the switch: changes when the USB frame ends */
 #define RD_LATCH     512L                     /* 1 ms: least time from the freeze to N + 1 */
 #define RD_SPARE     700u                     /* lines (see rd_vt_fast) */
 static __xdata uint8_t  rd_near;              /* N has just started at this VSYNC, as in lock */
-static __xdata uint8_t  rd_fast;              /* this frame was read fast */
+static __bit rd_fast;  /* this frame was read fast */
 static __xdata uint32_t rd_t0;                /* output VSYNC, then (state 2) end of the read */
 static __xdata uint32_t rd_t1;                /* states 1, 2: when N is complete, 3: switched at */
 static __xdata uint32_t rd_t2;                /* state 3: when to switch back */
@@ -1964,7 +1965,7 @@ __xdata uint8_t sdram_dbg_pass[4];       /* test result per tap: tap n = bit (n 
 __xdata uint8_t sdram_dbg_tap2 = 0xFFu;
 __xdata uint8_t sdram_dbg_win2 = 0u;
 __xdata uint8_t sdram_dbg_pass2[4];
-static __xdata uint8_t sdram_cal_fast = 0u;   /* calibrating at 210 MHz: no stock fallback */
+static __bit sdram_cal_fast = 0u;  /* calibrating at 210 MHz: no stock fallback */
 
 static void sdram_tap_load(uint8_t tap) {
     XREG(0xF5C1) = (XREG(0xF5C1) & 0xE0u) | (tap & 0x1Fu);
