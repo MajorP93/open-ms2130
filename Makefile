@@ -34,7 +34,8 @@ NOOPT_uvc       = --noinvariant --noinduction
 # Functions that run on every main-loop pass while streaming (or every frame, or at 10 Hz) and the register
 # accessors they call: tools/outline.py leaves their code inline, so the passes stay as short as before (the
 # 2560x1440 genlock needs passes under 250 us; see the script).
-OUTLINE_KEEP = aclk_t0_isr video_genlock_poll gl_time gl_avi_event gl_on_output gl_arm video_watchdog_poll video_stats_poll \
+OUTLINE_KEEP = aclk_t0_isr video_genlock_poll gl_time gl_avi_event gl_on_output gl_arm par_poll par_sample par_eval par_next_frame par_step \
+            video_watchdog_poll video_stats_poll \
             hdmirx_poll hdmirx_poll_framerate hdmirx_get_frame_ticks audio_watchdog_poll audio_poll_rate \
             usb_hid_poll handle_dwc3_event uvc_poll nosig_poll uvc_stream_on_xfer_complete \
             dwc3_reg_read dwc3_reg_write dwc3_mem_read32 dwc3_mem_write32 \

@@ -8,6 +8,7 @@
  *   open-ms2130-ctl [-s SERIAL | -i INDEX] [status|watch [ms]|json|list|flash|version|
  *                   latency [low|tearfree] [--save]|pillarbox [on|off] [--save]|settings [reset]|
  *                   usb2 [on|off]|hpd [always|on-stream] [--save]|fit [on|off] [--save]|
+ *                   first-copy [on|off] [--save]|
  *                   edid [info|get [FILE]|set PRESET|FILE [--save]|default [--save]|presets|
  *                   export PRESET FILE]|flashread ADDR LEN]
  */
@@ -31,6 +32,7 @@
 #define CFG_FORCE_USB2 0x03 /* live = this boot's link mode (read-only); saved = next boot */
 #define CFG_HPD_ON_STREAM 0x04 /* protocol >= 10: 1 = HPD high only while a UVC/UAC stream is open */
 #define CFG_FIT 0x05           /* protocol >= 11: 1 = fit over-budget inputs, 0 = OUT OF RANGE */
+#define CFG_FIRST_COPY 0x06    /* protocol >= 15: 1 = first-copy search at 2560x1440 (low latency) */
 #define CFG_SAVED 0x80       /* key | 0x80 = saved boot default (protocol >= 5) */
 #define CFG_RESET_SAVED 0xFE
 #define SAVED_UNSET 0xFF
@@ -187,6 +189,8 @@ static int usb2_cmd(int argc, char **argv, int argi) {
 
 #define FIT_ON_DESC "on (over-budget inputs are stored narrower: softer, but shown)"
 #define FIT_OFF_DESC "off (over-budget inputs show OUT OF RANGE)"
+#define FC_ON_DESC "on (finds the first copy of 30 fps games at 2560x1440 with latency low)"
+#define FC_OFF_DESC "off (no search, no torn search frames with 60 fps content)"
 #define HPD_ON_DESC "on-stream (HPD only while a UVC/UAC stream is open, lowest idle power)"
 #define HPD_OFF_DESC "always (source always sees a display)"
 
@@ -216,6 +220,8 @@ static int settings_cmd(int argc, char **argv, int argi) {
         printf("hpd        : %s\n", saved_name(v, HPD_ON_DESC, HPD_OFF_DESC));
     if (config_op((uint8_t)(CFG_FIT | CFG_SAVED), 0, 0, &v) == 0)
         printf("fit        : %s\n", saved_name(v, FIT_ON_DESC, FIT_OFF_DESC));
+    if (config_op((uint8_t)(CFG_FIRST_COPY | CFG_SAVED), 0, 0, &v) == 0)
+        printf("first-copy : %s\n", saved_name(v, FC_ON_DESC, FC_OFF_DESC));
     return 0;
 }
 
@@ -990,7 +996,9 @@ static void usage(const char *p) {
         "                Hex-dump SPI flash (both hex) via the 0xF7 op; repeated lines print '*'\n"
         "  latency [low|tearfree] [--save]\n"
         "                Show or set the FRC buffer mode: low = single-buffer (~1 frame less\n"
-        "                latency, can tear), tearfree = double-buffer (built-in default)\n"
+        "                latency, can tear), tearfree = double-buffer (built-in default).\n"
+        "                At 2560x1440: low = newest input frame and the first copy of 30 fps\n"
+        "                games (YUY2), tearfree = one input frame older\n"
         "  pillarbox [on|off] [--save]\n"
         "                Show or set aspect-preserving pillarbox/letterbox (built-in default: on)\n"
         "                --save also stores the (new or current) value in SPI flash as the boot default\n"
@@ -999,6 +1007,10 @@ static void usage(const char *p) {
         "                Inputs too fast for the SDRAM at the chosen output mode (e.g. 1080p75 into\n"
         "                1080p60): on = store them narrower and show them, a bit softer (built-in\n"
         "                default); off = show the OUT OF RANGE screen instead\n"
+        "  first-copy [on|off] [--save]\n"
+        "                At 2560x1440 with latency low: search for the first copy of a 30 fps game\n"
+        "                (built-in default: on). off avoids the search frames, whose bottom lines can\n"
+        "                be one input frame newer with 60 fps content\n"
         "  hpd [always|on-stream] [--save]\n"
         "                Show or set the HPD policy: always = source always sees a display (built-in\n"
         "                default); on-stream = like stock, HPD only while a UVC/UAC stream is open\n"
@@ -1029,7 +1041,8 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "status") && strcmp(cmd, "json") && strcmp(cmd, "watch") && strcmp(cmd, "list")
         && strcmp(cmd, "flash") && strcmp(cmd, "version") && strcmp(cmd, "latency")
         && strcmp(cmd, "flashread") && strcmp(cmd, "pillarbox") && strcmp(cmd, "settings")
-        && strcmp(cmd, "edid") && strcmp(cmd, "usb2") && strcmp(cmd, "hpd") && strcmp(cmd, "fit")) {
+        && strcmp(cmd, "edid") && strcmp(cmd, "usb2") && strcmp(cmd, "hpd") && strcmp(cmd, "fit")
+        && strcmp(cmd, "first-copy")) {
         usage(argv[0]);
         return 1;
     }
@@ -1080,6 +1093,13 @@ int main(int argc, char **argv) {
             r = 3;
         } else if (r == 0) {
             r = setting_cmd(CFG_FIT, "on", "off", FIT_ON_DESC, FIT_OFF_DESC, argc, argv, argi + 1);
+        }
+    } else if (strcmp(cmd, "first-copy") == 0) {
+        if ((r = read_status(&s)) == 0 && s.proto < 15) {
+            fprintf(stderr, "Firmware status protocol %u has no first-copy setting (needs >= 15)\n", s.proto);
+            r = 3;
+        } else if (r == 0) {
+            r = setting_cmd(CFG_FIRST_COPY, "on", "off", FC_ON_DESC, FC_OFF_DESC, argc, argv, argi + 1);
         }
     } else if (strcmp(cmd, "usb2") == 0) {
         r = usb2_cmd(argc, argv, argi + 1);

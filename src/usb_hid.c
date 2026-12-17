@@ -217,8 +217,9 @@ static __xdata uint8_t setup_pkt[8];
  * 10: HPD policy (HID_CFG_HPD_ON_STREAM; page 4 d5 b4/b5)
  * 11: input fit / OUT OF RANGE (HID_CFG_FIT, pages 15/16, page 0 b4 also = OUT OF RANGE screen)
  * 12: page 3 bFrameIndex 12..14 = 640x360, 384x216, 320x240 (small sizes after stock's 11)
- * 14: page 3 bFrameIndex 15 = 2560x1440 */
-#define HID_STATUS_PROTO_VER    14u
+ * 14: page 3 bFrameIndex 15 = 2560x1440
+ * 15: first-copy search (HID_CFG_FIRST_COPY) */
+#define HID_STATUS_PROTO_VER    15u
 #define HID_STATUS_NUM_PAGES    17u
 
 /*
@@ -232,6 +233,7 @@ static __xdata uint8_t setup_pkt[8];
                                         * key 0x83 takes effect at the next replug. */
 #define HID_CFG_HPD_ON_STREAM   0x04u  /* 1 = HPD high only while a UVC/UAC stream is open (stock), 0 = always */
 #define HID_CFG_FIT             0x05u  /* 1 = fit over-budget inputs (narrower SDRAM copy), 0 = OUT OF RANGE */
+#define HID_CFG_FIRST_COPY      0x06u  /* 1 = search for the first copy of a 30 fps game (2560x1440, low latency), 0 = don't */
 #define HID_CFG_SAVED           0x80u
 #define HID_CFG_RESET_SAVED     0xFEu  /* set: clear every saved default; value = settings store state */
 
@@ -475,6 +477,10 @@ static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
             if (set) video_set_fit(val);
             hid_resp_buf[2] = video_get_fit();
             return;
+        case HID_CFG_FIRST_COPY:
+            if (set) video_set_first_copy(val);
+            hid_resp_buf[2] = video_get_first_copy();
+            return;
         case HID_CFG_SAVED | HID_CFG_LOW_LATENCY: field = SETTING_LOW_LATENCY; break;
         case HID_CFG_FORCE_USB2:
             hid_resp_buf[2] = dwc3_forced_hs;
@@ -483,6 +489,7 @@ static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
         case HID_CFG_SAVED | HID_CFG_FORCE_USB2:  field = SETTING_FORCE_USB2;  break;
         case HID_CFG_SAVED | HID_CFG_HPD_ON_STREAM: field = SETTING_HPD_ON_STREAM; break;
         case HID_CFG_SAVED | HID_CFG_FIT:           field = SETTING_FIT;           break;
+        case HID_CFG_SAVED | HID_CFG_FIRST_COPY:    field = SETTING_FIRST_COPY;    break;
         case HID_CFG_RESET_SAVED:
             /* Also drops the saved EDID; the live one stays until replug or "edid default" */
             if (set) {
