@@ -157,7 +157,7 @@ static void test_forward(void) {
     memcpy(want, monitor, 128);
     dtd(&want[72], 29700);
     put(&want[128], "02 03 00 f1");
-    p = put(&want[132], "45 90 04 1f 5d 5f 67 03 0c 00 10 00 80 3c e2 00 ea e3 05 c0 00");
+    p = put(&want[132], "45 90 04 1f 5d 5f 23 09 07 01 67 03 0c 00 10 00 80 3c e2 00 ea e3 05 c0 00");
     want[130] = (uint8_t)(p - &want[128]);
     dtd(p, 29565); dtd(p + 18, 17325);
     want[127] = applied[127]; want[255] = applied[255]; /* hdmirx_set_edid() redoes the checksums */
@@ -182,6 +182,46 @@ static void test_replug(void) {
     CHECK(applies == 2);                                            /* another monitor */
 }
 
+/* A monitor with these CTA data blocks (hex) and n DTDs (clocks 7425, 7426...), filtered */
+static void filter_cta(const char *blocks, int n) {
+    uint8_t *p;
+    reset(); make_monitor();
+    memset(&monitor[128], 0, 128);
+    put(&monitor[128], "02 03 00 f1");
+    p = put(&monitor[132], blocks);
+    monitor[130] = (uint8_t)(p - &monitor[128]);
+    for (int i = 0; i < n; i++) dtd(p + 18 * i, 7425u + (unsigned)i);
+    fix_sums(monitor);
+    memcpy(hdmitx_edid, monitor, 256);
+    CHECK(hdmitx_limit_edid());
+}
+
+/* Audio blocks in hdmitx_edid; checks the blocks end where the n DTDs (7425, 7426...) start */
+static int audio_blocks(int n, const char *want_blocks) {
+    uint8_t want[128];
+    int count = 0, d = 128 + hdmitx_edid[130], r;
+    for (r = 132; r < d; r += (hdmitx_edid[r] & 31) + 1) count += (hdmitx_edid[r] >> 5) == 1;
+    CHECK(r == d && (hdmitx_edid[r] | hdmitx_edid[r + 1]) != 0);
+    for (int i = 0; i < n; i++) CHECK((hdmitx_edid[d + 18 * i] | hdmitx_edid[d + 18 * i + 1] << 8) == 7425 + i);
+    for (int i = d + 18 * n; i < 255; i++) CHECK(hdmitx_edid[i] == 0);
+    CHECK(!memcmp(&hdmitx_edid[132], want, (size_t)(put(want, want_blocks) - want)));
+    return count;
+}
+
+/* One 2-channel LPCM format, as the built-in EDID: Linux on Intel graphics sends no sound with
+ * only the basic audio flag. Replaced in place, added when there was none, unless it can't fit. */
+static void test_audio_block(void) {
+    filter_cta("43 10 04 1f 23 09 7f 07 23 11 07 07 67 03 0c 00 10 00 80 3c", 2);   /* LPCM 8 ch + AC-3 */
+    CHECK(audio_blocks(2, "43 10 04 1f 23 09 07 01 67 03 0c 00 10 00 80 3c") == 1);
+    filter_cta("43 10 04 1f 67 03 0c 00 10 00 80 3c", 2);                           /* no speakers */
+    CHECK(audio_blocks(2, "43 10 04 1f 67 03 0c 00 10 00 80 3c 23 09 07 01") == 1);
+    filter_cta("42 10 04 67 03 0c 00 10 00 80 3c", 6);                              /* just fits: 255 */
+    CHECK(audio_blocks(6, "42 10 04 67 03 0c 00 10 00 80 3c 23 09 07 01") == 1 && hdmitx_edid[130] == 19);
+    filter_cta("43 10 04 1f 67 03 0c 00 10 00 80 3c", 6);                           /* one byte short */
+    CHECK(audio_blocks(6, "43 10 04 1f 67 03 0c 00 10 00 80 3c") == 0 && hdmitx_edid[130] == 16);
+    CHECK(hdmitx_edid[131] & 0x40);                                                 /* basic audio */
+}
+
 static void test_simple_monitors(void) {
     reset(); make_monitor(); monitor[126] = 0; memset(&monitor[128], 0xFF, 128); fix_sums(monitor); monitor[255] = 0; plug(1); run(6);
     CHECK(applies == 1 && applied[126] == 0);                       /* DVI: base block only */
@@ -203,16 +243,18 @@ static void test_random(void) {
         CHECK(hdmitx_limit_edid());
         for (int i = 54; i < 126; i += 18) CHECK((hdmitx_edid[i] | hdmitx_edid[i + 1] << 8) <= 30000);
         if (!hdmitx_edid[126]) continue;
-        int end = 128 + hdmitx_edid[130], r = 132;
+        int end = 128 + hdmitx_edid[130], r = 132, audio = 0;
         CHECK(hdmitx_edid[126] == 1 && end >= 132 && end <= 255);
         while (r < end) {
             int tag = hdmitx_edid[r] >> 5, len = hdmitx_edid[r] & 31;
-            CHECK(tag == 2 || tag == 3 || tag == 7);
+            if (tag == 1) CHECK(len == 3 && !memcmp(&hdmitx_edid[r + 1], "\x09\x07\x01", 3) && !audio++);
+            else CHECK(tag == 2 || tag == 3 || tag == 7);
             if (tag == 2) for (int i = 1; i <= len; i++) CHECK(!vic_too_fast(hdmitx_edid[r + i]));
             r += len + 1;
         }
         CHECK(r == end);
         for (r = end; r <= 237 && (hdmitx_edid[r] | hdmitx_edid[r + 1]); r += 18) CHECK((hdmitx_edid[r] | hdmitx_edid[r + 1] << 8) <= 30000);
+        CHECK(audio || r + 4 > 255);                                  /* missing only if it can't fit */
     }
 }
 
@@ -309,7 +351,8 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
-    test_forward(); test_bad_links(); test_replug(); test_simple_monitors(); test_random(); test_output(); test_output_changes();
+    test_forward(); test_bad_links(); test_replug(); test_simple_monitors(); test_audio_block(); test_random(); test_output();
+    test_output_changes();
     printf("hdmitx: all tests passed\n");
     return 0;
 }
