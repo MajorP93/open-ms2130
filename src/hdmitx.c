@@ -420,9 +420,10 @@ static uint8_t vic_too_fast(uint8_t v) {
  *     for every source (Linux on Intel graphics sends no sound without a format listed).
  *   - speakers: dropped, 2 channels need no speaker list
  *   - HDMI 2.x, 4:2:0, VRR and Dolby Vision blocks: beyond the 300 MHz link or the capture side
- *   - HDR static metadata: only with hdmitx_set_hdr(1). The transmitter then passes on the
- *     source's DRM InfoFrame, but the capture gets the HDR video as it is (washed out), so it's
- *     off by default and dropped as stock does. HDR10+ / Dolby Vision blocks are always dropped.
+ *   - HDR static metadata and 10-bit deep colour: only with hdmitx_set_hdr(1). The transmitter
+ *     then passes on the source's DRM InfoFrame, but the capture gets the HDR video as it is
+ *     (washed out), so it's off by default and dropped as stock does. HDR10+ / Dolby Vision
+ *     blocks are always dropped.
  */
 static uint8_t limit_block(uint8_t r, uint8_t n) {
     uint8_t tag = hdmitx_edid[r] >> 5;
@@ -443,7 +444,9 @@ static uint8_t limit_block(uint8_t r, uint8_t n) {
         return k;
     }
     if (tag == 3u && n >= 5u && hdmitx_edid[p] == 0x03 && hdmitx_edid[(uint8_t)(p + 1u)] == 0x0C) {
-        if (n >= 6u) hdmitx_edid[(uint8_t)(p + 5u)] &= 0x87; /* no deep colour */
+        /* Deep colour: none, or with HDR on 10-bit (DC_30, DC_Y444 for 4:4:4), as HDR10 wants.
+         * The 300 MHz cap below keeps a source at 8 bits where 10 needs more (1440p60). */
+        if (n >= 6u) hdmitx_edid[(uint8_t)(p + 5u)] &= tx_hdr ? 0x9F : 0x87;
         if (n >= 7u && hdmitx_edid[(uint8_t)(p + 6u)] > TMDS_MAX_5MHZ) hdmitx_edid[(uint8_t)(p + 6u)] = TMDS_MAX_5MHZ;
         return n;
     }

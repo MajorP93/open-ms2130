@@ -338,16 +338,26 @@ static int has_block(const uint8_t *e, const uint8_t *b, size_t n) {
     return 0;
 }
 
-/* HDR on: the monitor's HDR static metadata block goes to the source too. A switch re-reads the
- * EDID and passes it on although the monitor is the same; without a monitor it waits for one. */
+/* Byte off of the HDMI 1.4 VSDB in an EDID (6 = deep colour flags, 7 = max TMDS in 5 MHz), or -1 */
+static int vsdb_byte(const uint8_t *e, int off) {
+    for (int r = 132; r < 128 + e[130]; r += (e[r] & 0x1F) + 1)
+        if ((e[r] >> 5) == 3 && e[r + 1] == 0x03 && e[r + 2] == 0x0C && e[r + 3] == 0x00) return e[r + off];
+    return -1;
+}
+
+/* HDR on: the monitor's HDR static metadata block and 10-bit deep colour go to the source too. A
+ * switch re-reads the EDID and passes it on although the monitor is the same; without a monitor it
+ * waits for one. */
 static void test_hdr_edid(void) {
     static const uint8_t blk[] = { 0xe6, 0x06, 0x05, 0x01, 0x63, 0x63, 0x39 };
     reset(); make_monitor(); plug(1); run(6);
     CHECK(applies == 1 && !has_block(applied, blk, sizeof blk) && !hdmitx_get_hdr());
+    CHECK(vsdb_byte(applied, 6) == 0x80 && vsdb_byte(applied, 7) == 60);  /* no deep colour, 300 MHz */
     hdmitx_set_hdr(1); run(3);
     CHECK(applies == 2 && has_block(applied, blk, sizeof blk) && hdmitx_get_hdr());
+    CHECK(vsdb_byte(applied, 6) == 0x98 && vsdb_byte(applied, 7) == 60);  /* 10-bit (and 4:4:4), no 12-bit */
     hdmitx_set_hdr(5); run(3); CHECK(applies == 2);                        /* still on: nothing to do */
-    hdmitx_set_hdr(0); run(3); CHECK(applies == 3 && !has_block(applied, blk, sizeof blk));
+    hdmitx_set_hdr(0); run(3); CHECK(applies == 3 && !has_block(applied, blk, sizeof blk) && vsdb_byte(applied, 6) == 0x80);
     plug(0); run(5); hdmitx_set_hdr(1); run(3); CHECK(applies == 3 && bursts == 96);
     plug(1); run(6); CHECK(applies == 4 && has_block(applied, blk, sizeof blk));
     memcpy(hdmitx_edid, monitor, 256); CHECK(hdmitx_limit_edid() && has_block(hdmitx_edid, blk, sizeof blk));

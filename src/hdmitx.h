@@ -9,7 +9,8 @@
  *
  * Monitor hot-plug, an EDID for the source made from the monitor's, and the transmitter, which
  * sends on what the HDMI receiver gets. It works without USB and without an open stream.
- * The source's DRM (HDR) InfoFrame goes out too. YCbCr and deep colour sources are untested.
+ * The source's DRM (HDR) InfoFrame goes out too, and with HDR on the monitor's 10-bit deep colour
+ * reaches the source. YCbCr and 12-bit sources are untested on the output.
  */
 
 /* Enable hot-plug sensing and the DDC master. Never waits for anything. */
