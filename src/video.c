@@ -1254,6 +1254,8 @@ __xdata uint8_t  rd_dbg_frames = 0u;          /* frames read in two speeds (wrap
 __xdata uint8_t  rd_dbg_late = 0u;            /* ... still fast at their end (wrap-around) */
 static __xdata uint8_t  rd_state = 0u;        /* 1 = N running, 2 = N + 1 will be kept out, 3 = fast */
 #define RD_FREEZE_AT (4uL << 9)               /* 4 ms after the output VSYNC: well inside N */
+#define RD_LATCH     512L                     /* 1 ms: least time from the freeze to N + 1 */
+#define RD_SPARE     700u                     /* lines (see rd_vt_fast) */
 static __xdata uint8_t  rd_near;              /* N has just started at this VSYNC, as in lock */
 static __xdata uint32_t rd_t0;                /* output VSYNC */
 static __xdata uint32_t rd_t1;                /* states 1, 2: when N is complete, 3: switched at */
@@ -1278,12 +1280,27 @@ static void rd_restore(void) {
 
 #pragma save
 #pragma nogcse /* needs too much internal RAM with it, see Makefile */
+/* vtot for the fast part: the lines it gains, and RD_SPARE more. If a long main loop pass delays the
+ * switch back, the output VSYNC then waits (~10 ms) instead of starting the next frame at the
+ * fast clock, next to the write of N + 2 */
+static void rd_vt_fast(uint16_t gain) {
+    gain += rd_vt + RD_SPARE;
+    gl_arm((gain > 4095u) ? 4095u : gain);
+}
+
 /* Every pass while rd_state is set */
 static void rd_poll(void) {
     rd_t = gl_now;
     if (rd_state == 1u) {
         rd_t -= rd_t0;
         if (rd_t < RD_FREEZE_AT) return;
+        /* After a long main loop pass it can be too late for N + 1, and then the fast read would run
+         * next to its write. Read this frame at the base clock instead (1 ms: the bit takes effect
+         * at an input VSYNC, and rd_t1 is only known to ~0.25 ms) */
+        if ((int32_t)(rd_t1 - gl_now) <= RD_LATCH) {
+            rd_restore();
+            return;
+        }
         REG_FRC_MODE |= 0x08u;
         rd_state = 2u;
         return;
@@ -1305,7 +1322,7 @@ static void rd_poll(void) {
         rd_state = 3u;
         rd_dbg_frames++;
         if (rd_dbg_mode & 0x02u) {
-            gl_arm(rd_vt + 300u);            /* more than it can gain until the switch back */
+            rd_vt_fast(300u);                /* more than it can gain until the switch back */
             rd_t -= rd_t >> 2;
             gl_time();                       /* the time the above took would count as gained */
             XREG(0xF006) = 2u;
@@ -1733,6 +1750,7 @@ static void video_frc_apply_buffers(void) {
 static void video_low_apply(uint8_t enabled) {
     low_next = 0u;
     if (!enabled && frc_low_latency) par_reset();   /* no more steps of a running slide or probe */
+    if (!enabled) rd_dbg_ok = 0u;            /* no fast read after a late VSYNC (rd_start_late) */
     frc_low_latency = enabled;
     video_frc_apply_buffers();
     video_apply_frc_drop();
