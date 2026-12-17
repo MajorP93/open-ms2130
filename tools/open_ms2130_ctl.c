@@ -593,7 +593,8 @@ typedef struct {
     uint8_t hpos, vpos;
 } timing_t;
 
-/* CEA-861 / VESA DMT timings */
+/* CEA-861 / VESA timings */
+static const timing_t T_1440P30 = { 120750, 2560, 160, 48, 32, 1440, 41, 3, 5, 1, 0 }; /* CVT-RB, built-in DTD #5 */
 static const timing_t T_1080P60 = { 148500, 1920, 280, 88, 44, 1080, 45, 4, 5, 1, 1 };
 static const timing_t T_720P60  = {  74250, 1280, 370, 110, 40, 720, 30, 5, 5, 1, 1 };
 static const timing_t T_720P120 = { 148500, 1280, 370, 110, 40, 720, 30, 5, 5, 1, 1 };
@@ -626,6 +627,10 @@ static const preset_t presets[] = {
       "OMS 1080p60", 3, 600, 340, 0x20, 0x00, { STD_UNUSED },
       { &T_1080P60, NULL }, 48, 62, 30, 70, 15,
       { 16, 1 }, 2, 1, 33, 0 },
+    { "1440p30", "2560x1440 at 30 Hz with only the mandatory 640x480 fallback",
+      "OMS 1440p30", 7, 600, 340, 0x20, 0x00, { STD_UNUSED },
+      { &T_1440P30, NULL }, 24, 60, 30, 45, 13,
+      { 1 }, 1, 0, 33, 0 },
     { "720p120", "720p120 preferred (high-frame-rate capture), 720p60 fallback, nothing larger",
       "OMS 720p120", 4, 600, 340, 0x20, 0x00, { STD_UNUSED },
       { &T_720P120, &T_720P60 }, 48, 121, 30, 95, 15,
