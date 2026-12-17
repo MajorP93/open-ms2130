@@ -46,6 +46,9 @@
 
 #define TMDS_MAX_10KHZ  30000u  /* 300 MHz */
 #define TMDS_MAX_5MHZ   60u
+#define SAD_0           0x09u   /* short audio descriptor: LPCM, 2 channels */
+#define SAD_1           0x07u   /* 32 / 44.1 / 48 kHz */
+#define SAD_2           0x01u   /* 16-bit */
 #define CLK_MAX         52000u  /* 304 MHz in raw CKM counts (375 / 64 kHz) */
 
 #define OUT_OFF         0u
@@ -72,6 +75,7 @@ static __xdata uint8_t  tx_bpc;
 static __xdata uint8_t  tx_avi;
 
 static __xdata uint16_t tx_crc;      /* CRC-16 of the monitor EDID last passed on */
+static __xdata uint8_t  tx_sad;      /* hdmitx_limit_edid(): the audio block is written */
 
 /*
  * Register sequences. From the order and the values the
@@ -342,7 +346,10 @@ static uint8_t vic_too_fast(uint8_t v) {
 /*
  * Data block at r (n payload bytes): edit it, and return the payload bytes to keep or 0xFF to
  * drop the block.
- *   - audio / speakers: the capture side takes 2-channel LPCM, which the basic audio flag covers
+ *   - audio: one block with one format, 2-channel LPCM at 32 / 44.1 / 48 kHz, 16-bit, as the
+ *     built-in EDID has: what the capture side takes. The basic audio flag alone isn't enough
+ *     for every source (Linux on Intel graphics sends no sound without a format listed).
+ *   - speakers: dropped, 2 channels need no speaker list
  *   - HDMI 2.x, 4:2:0, VRR and Dolby Vision blocks: beyond the 300 MHz link or the capture side
  *   - HDR: dropped, as stock does, until the transmitter can pass on the HDR InfoFrame. Without
  *     it the source would send HDR and the monitor would show it as SDR.
@@ -351,6 +358,13 @@ static uint8_t limit_block(uint8_t r, uint8_t n) {
     uint8_t tag = hdmitx_edid[r] >> 5;
     uint8_t p = (uint8_t)(r + 1u), i, k;
 
+    if (tag == 1u && n >= 3u && !tx_sad) {
+        hdmitx_edid[p] = SAD_0;
+        hdmitx_edid[(uint8_t)(p + 1u)] = SAD_1;
+        hdmitx_edid[(uint8_t)(p + 2u)] = SAD_2;
+        tx_sad = 1u;
+        return 3u;
+    }
     if (tag == 2u) {
         for (i = 0u, k = 0u; i < n; i++) {
             uint8_t v = hdmitx_edid[(uint8_t)(p + i)];
@@ -368,7 +382,7 @@ static uint8_t limit_block(uint8_t r, uint8_t n) {
 }
 
 uint8_t hdmitx_limit_edid(void) {
-    uint8_t r, w, i, n, k, end;
+    uint8_t r, w, i, n, k, end, d;
 
     if (hdmitx_edid[0] != 0x00 || hdmitx_edid[1] != 0xFF || hdmitx_edid[7] != 0x00) return 0u;
     for (i = 54u; i < 126u; i += 18u) limit_dtd(i);
@@ -382,6 +396,7 @@ uint8_t hdmitx_limit_edid(void) {
     hdmitx_edid[131] |= 0x40; /* basic audio, for the capture and the 3.5 mm jack */
 
     /* Both lists only ever shrink, so they can be packed in place */
+    tx_sad = 0u;
     for (r = 132u, w = 132u; r < end; r = (uint8_t)(r + n + 1u)) {
         n = hdmitx_edid[r] & 0x1F;
         if (n >= (uint8_t)(end - r)) break;
@@ -390,11 +405,23 @@ uint8_t hdmitx_limit_edid(void) {
         hdmitx_edid[w++] = (uint8_t)((hdmitx_edid[r] & 0xE0) | k);
         for (i = 1u; i <= k; i++) hdmitx_edid[w++] = hdmitx_edid[(uint8_t)(r + i)];
     }
-    hdmitx_edid[130] = (uint8_t)(w - 128u);
+    d = w;
     for (r = end; r <= 237u && (hdmitx_edid[r] | hdmitx_edid[(uint8_t)(r + 1u)]) != 0u; r += 18u) {
         limit_dtd(r);
         for (i = 0u; i < 18u; i++) hdmitx_edid[w++] = hdmitx_edid[(uint8_t)(r + i)];
     }
+    if (!tx_sad && w <= 251u) {
+        /* A monitor without an audio block (no speakers): add the one above after the others,
+         * moving the timings up. If they fill the block, the basic audio flag has to do. */
+        for (r = w; r > d; r--) hdmitx_edid[(uint8_t)(r + 3u)] = hdmitx_edid[(uint8_t)(r - 1u)];
+        hdmitx_edid[d] = 0x23;
+        hdmitx_edid[(uint8_t)(d + 1u)] = SAD_0;
+        hdmitx_edid[(uint8_t)(d + 2u)] = SAD_1;
+        hdmitx_edid[(uint8_t)(d + 3u)] = SAD_2;
+        d += 4u;
+        w += 4u;
+    }
+    hdmitx_edid[130] = (uint8_t)(d - 128u);
     while (w < 255u) hdmitx_edid[w++] = 0u;
     return 1u;
 }
