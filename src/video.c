@@ -1237,7 +1237,9 @@ static int16_t par_step(uint8_t start) {
         }
         return (int16_t)n;
     }
-    if (par_gap < 255u) par_gap++;
+    /* Up to 254, not 255: it stays there while the picture is still or black, and a multiple of 5
+     * (below) would keep every later probe from starting */
+    if (par_gap < 254u) par_gap++;
     if (par_seq) {
         par_seq = 0u;
         gl_settle = gl_dbg_settle;
