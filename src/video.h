@@ -40,6 +40,9 @@ void video_set_pillarbox(uint8_t enabled);
 /* FRC buffer mode: 1 = single-buffer low-latency (can tear), 0 = double-buffer tear-free (default) */
 void    video_set_low_latency(uint8_t enabled);
 uint8_t video_get_low_latency(void);
+/* First-copy search at > 1080p with the low-latency setting (default on) */
+void    video_set_first_copy(uint8_t enabled);
+uint8_t video_get_first_copy(void);
 
 /* Configure MS2130 input color-space converter (HDMI_CS_RGB / YCBCR422 / YCBCR444 / YCBCR420);
  * rgb_full_range = RGB input uses 0..255 (scaled to limited-range YCbCr output) */

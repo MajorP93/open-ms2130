@@ -439,6 +439,8 @@ static __xdata uint32_t frc_words;
 static void video_frc_apply_buffers(void);
 static void video_apply_frc_drop(void);
 static __xdata uint8_t frc_low_latency = 0u;   /* see video_frc_apply_buffers */
+static __xdata uint8_t low_next = 0u;          /* 0x80 | setting that waits for the next output VSYNC */
+static void video_low_apply(uint8_t enabled);
 
 #pragma save
 #pragma nogcse /* needs too much internal RAM with it, see Makefile */
@@ -968,7 +970,7 @@ static void gl_arm(uint16_t vtot) {
 #define PAR_NONE   0u                         /* phase unknown or not sampled */
 #define PAR_BASE   1u
 #define PAR_PROBE  2u
-__xdata uint8_t  par_dbg_on = 1u;             /* 0 = keep whichever copy the lock-in found */
+__xdata uint8_t  par_dbg_on = 1u;             /* 0 = keep whichever copy the lock-in found (HID_CFG_FIRST_COPY) */
 __xdata uint8_t  par_dbg_need = 5u;           /* second-copy results in a row before a slide */
 __xdata uint8_t  par_dbg_hneed = 4u;          /* the same after a first hint (below). With 3, film slid in 6
                                                * of 40 stream starts, with 4 in 2 */
@@ -1342,6 +1344,7 @@ void video_genlock_poll(void) {
     uint8_t a, b, in, late;
     uint16_t gap;
     if (!video_streaming || !vid_dbg_frc_big || !gl_dbg_on || !match_n) {
+        if (low_next) video_low_apply(low_next & 1u);
         if (gl_dbg_state) {
             gl_dbg_state = 0u;
             if (video_streaming) gl_arm(cur_vtot);   /* back to the nominal frame length */
@@ -1394,6 +1397,7 @@ void video_genlock_poll(void) {
     if (par_dbg_ok) par_poll();
     if (!(XREG(REG_TG_LATCH_ADDR) & 0x01u)) {
         gl_dbg_out_ev++;
+        if (low_next) video_low_apply(low_next & 1u);
         par_next_frame(late);
         if (late) {
             gl_dbg_late_out++;
@@ -1592,14 +1596,35 @@ static void video_frc_apply_buffers(void) {
     }
 }
 
-void video_set_low_latency(uint8_t enabled) {
-    frc_low_latency = enabled ? 1u : 0u;
+static void video_low_apply(uint8_t enabled) {
+    low_next = 0u;
+    if (!enabled && frc_low_latency) par_reset();   /* no more steps of a running slide or probe */
+    frc_low_latency = enabled;
     video_frc_apply_buffers();
     video_apply_frc_drop();
 }
 
+/* With the genlock running (> 1080p) the setting changes at the next output VSYNC, between two
+ * frames: in the middle of one, the FRC would start or stop dropping input frames under the read */
+void video_set_low_latency(uint8_t enabled) {
+    enabled = enabled ? 1u : 0u;
+    if (video_streaming && vid_dbg_frc_big && gl_dbg_state) low_next = 0x80u | enabled;
+    else video_low_apply(enabled);
+}
+
 uint8_t video_get_low_latency(void) {
-    return frc_low_latency;
+    return low_next ? (low_next & 1u) : frc_low_latency;
+}
+
+/* First-copy search (par_*): off = keep the copy of a 30 fps game the stream started with */
+void video_set_first_copy(uint8_t enabled) {
+    enabled = enabled ? 1u : 0u;
+    if (enabled != par_dbg_on) par_reset();
+    par_dbg_on = enabled;
+}
+
+uint8_t video_get_first_copy(void) {
+    return par_dbg_on;
 }
 
 /*
