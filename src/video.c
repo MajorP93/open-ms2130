@@ -444,6 +444,8 @@ static __xdata uint32_t frc_words;
 static void video_frc_apply_buffers(void);
 static void video_apply_frc_drop(void);
 static __xdata uint8_t frc_low_latency = 0u;   /* see video_frc_apply_buffers */
+static __xdata uint8_t low_next = 0u;          /* 0x80 | setting that waits for the next output VSYNC */
+static void video_low_apply(uint8_t enabled);
 
 #pragma save
 #pragma nogcse /* needs too much internal RAM with it, see Makefile */
@@ -994,7 +996,7 @@ static void gl_arm(uint16_t vtot) {
 #define PAR_NONE   0u                         /* phase unknown or not sampled */
 #define PAR_BASE   1u
 #define PAR_PROBE  2u
-__xdata uint8_t  par_dbg_on = 1u;             /* 0 = keep whichever copy the lock-in found */
+__xdata uint8_t  par_dbg_on = 1u;             /* 0 = keep whichever copy the lock-in found (HID_CFG_FIRST_COPY) */
 __xdata uint8_t  par_dbg_need = 5u;           /* second-copy results in a row before a slide */
 __xdata uint8_t  par_dbg_hneed = 4u;          /* the same after a first hint (below). With 3, film slid in 6
                                                * of 40 stream starts, with 4 in 2 */
@@ -1291,6 +1293,8 @@ static __xdata uint8_t  rd_state = 0u;        /* 1 = N running, 2 = N + 1 will b
 static __xdata uint32_t rd_t3;                /* that time */
 static __xdata uint8_t  rd_long;              /* scratch: going back with a long line */
 static __xdata uint8_t  rd_frm;               /* 0xF1AC at the switch: changes when the USB frame ends */
+#define RD_LATCH     512L                     /* 1 ms: least time from the freeze to N + 1 */
+#define RD_SPARE     700u                     /* lines (see rd_vt_fast) */
 static __xdata uint8_t  rd_near;              /* N has just started at this VSYNC, as in lock */
 static __xdata uint8_t  rd_fast;              /* this frame was read fast */
 static __xdata uint32_t rd_t0;                /* output VSYNC, then (state 2) end of the read */
@@ -1369,12 +1373,27 @@ static void rd_setup(void) {
     rd_f /= rd_l;
 }
 
+/* vtot for the fast part: the lines it gains, and RD_SPARE more. If a long main loop pass delays the
+ * switch back, the output VSYNC then waits (~10 ms) instead of starting the next frame at the
+ * fast clock, next to the write of N + 2 */
+static void rd_vt_fast(uint16_t gain) {
+    gain += rd_vt + RD_SPARE;
+    gl_arm((gain > 4095u) ? 4095u : gain);
+}
+
 /* Every pass while rd_state is set */
 static void rd_poll(void) {
     rd_t = gl_now;
     if (rd_state == 1u) {
         rd_t -= rd_t0;
         if (rd_t < RD_FREEZE_AT) return;
+        /* After a long main loop pass it can be too late for N + 1, and then the fast read would run
+         * next to its write. Read this frame at the base clock instead (1 ms: the bit takes effect
+         * at an input VSYNC, and rd_t1 is only known to ~0.25 ms) */
+        if ((int32_t)(rd_t1 - gl_now) <= RD_LATCH) {
+            rd_restore();
+            return;
+        }
         REG_FRC_MODE |= 0x08u;
         rd_state = 2u;
         rd_setup();
@@ -1398,7 +1417,7 @@ static void rd_poll(void) {
         rd_dbg_frames++;
         if ((rd_dbg_mode & 0x02u) && rd_dbg_now < cur_f006) {
             rd_fast = 1u;
-            gl_arm(rd_vt + (rd_k >> 3) + 100u);   /* more than it can gain in 8192/65536 x rd_k */
+            rd_vt_fast(rd_k >> 3);           /* more than it can gain in 8192/65536 x rd_k */
             if (rd_dbg_now == 1u) write_u16le(REG_TG_HTOT, rd_dbg_htot);
             XREG(0xF006) = rd_dbg_now;
             rd_t *= rd_f;
@@ -1599,6 +1618,7 @@ void video_genlock_poll(void) {
     uint16_t gap;
     if (!video_streaming || !vid_dbg_frc_big || !gl_dbg_on || !match_n) {
         rd_restore();
+        if (low_next) video_low_apply(low_next & 1u);
         if (gl_dbg_state) {
             gl_dbg_state = 0u;
             if (video_streaming) gl_arm(cur_vtot);   /* back to the nominal frame length */
@@ -1658,6 +1678,7 @@ void video_genlock_poll(void) {
         gl_dbg_out_ev++;
         if (rd_state == 3u) rd_dbg_late++;
         rd_restore();
+        if (low_next) video_low_apply(low_next & 1u);
         par_next_frame(late);
         if (late) {
             gl_dbg_late_out++;
@@ -1857,15 +1878,37 @@ static void video_frc_apply_buffers(void) {
     }
 }
 
-void video_set_low_latency(uint8_t enabled) {
-    frc_low_latency = enabled ? 1u : 0u;
+static void video_low_apply(uint8_t enabled) {
+    low_next = 0u;
+    if (!enabled && frc_low_latency) par_reset();   /* no more steps of a running slide or probe */
+    if (!enabled) rd_dbg_ok = 0u;            /* no fast read after a late VSYNC (rd_start_late) */
+    frc_low_latency = enabled;
     video_frc_apply_buffers();
     video_apply_frc_drop();
     if (vid_dbg_frc_big) video_update_framerate();   /* the 1440p50 read clock depends on it */
 }
 
+/* With the genlock running (> 1080p) the setting changes at the next output VSYNC, between two
+ * frames: in the middle of one, the FRC would start or stop dropping input frames under the read */
+void video_set_low_latency(uint8_t enabled) {
+    enabled = enabled ? 1u : 0u;
+    if (video_streaming && vid_dbg_frc_big && gl_dbg_state) low_next = 0x80u | enabled;
+    else video_low_apply(enabled);
+}
+
 uint8_t video_get_low_latency(void) {
-    return frc_low_latency;
+    return low_next ? (low_next & 1u) : frc_low_latency;
+}
+
+/* First-copy search (par_*): off = keep the copy of a 30 fps game the stream started with */
+void video_set_first_copy(uint8_t enabled) {
+    enabled = enabled ? 1u : 0u;
+    if (enabled != par_dbg_on) par_reset();
+    par_dbg_on = enabled;
+}
+
+uint8_t video_get_first_copy(void) {
+    return par_dbg_on;
 }
 
 /*
