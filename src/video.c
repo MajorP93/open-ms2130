@@ -970,12 +970,29 @@ static void gl_arm(uint16_t vtot) {
 #define PAR_PROBE  2u
 __xdata uint8_t  par_dbg_on = 1u;             /* 0 = keep whichever copy the lock-in found */
 __xdata uint8_t  par_dbg_need = 5u;           /* second-copy results in a row before a slide */
-/* Output frames from one probe to the next. Not a multiple of 5: film repeats every 5 output
- * frames, so every probe would see the same place of the A A A B B cycle */
-__xdata uint8_t  par_dbg_fast = 4u;           /* while deciding; at least 4 (probe, return, settle) */
-__xdata uint8_t  par_dbg_slow = 16u;          /* after PAR_QUIET results without a second copy */
-#define PAR_QUIET       16u
-#define PAR_QUIET_30    64u                   /* the same once pairs were seen (a 30 fps game) */
+__xdata uint8_t  par_dbg_hneed = 4u;          /* the same after a first hint (below). With 3, film slid in 6
+                                               * of 40 stream starts, with 4 in 2 */
+/*
+ * When to probe. A probe frame is late, and unless we are on the first copy its bottom lines are
+ * newer than the rest, so it only pays if the copy can have changed:
+ *   - soon (par_dbg_fast frames after the last one): after a start, a slide, a second-copy result or
+ *     a genlock jump, and if an output frame repeats the one before although the picture was moving.
+ *     On the first copies that means a picture was held for 3 refreshes instead of 2, and from then
+ *     on we take second copies. It costs nothing to see: every frame's last line is sampled anyway.
+ *     Film repeats all the time, so after a hint that led to nothing the next has to wait, up to 8 s;
+ *   - else after par_dbg_ival frames, doubled with every result that is no second copy, up to par_cap. A
+ *     picture held for one refresh gives no hint. If that is how a second copy was found, par_cap
+ *     is halved, and doubled again after PAR_CAP_OK results;
+ *   - never while the picture stands still: that can't give a result.
+ * Not a multiple of 5 frames apart: film repeats every 5 output frames, so every probe would see the
+ * same place of the A A A B B cycle.
+ */
+__xdata uint8_t  par_dbg_fast = 4u;           /* at least 4 (probe, return, settle) */
+__xdata uint8_t  par_dbg_max = 128u;          /* most frames between probes: 16, 32, 64 or 128 */
+#define PAR_IVAL_MIN    16u
+#define PAR_CAP_OK      16u
+#define PAR_HOLD_MIN    16u                   /* frames until the next hint counts, doubled up to ... */
+#define PAR_HOLD_MAX    240u
 __xdata uint16_t par_dbg_min = 96u;           /* least SAD that counts as motion */
 __xdata uint16_t par_dbg_adj = 0u;            /* last SAD, N + 1 against N + 2 */
 __xdata uint16_t par_dbg_mot = 0u;            /* last SAD, N - 2 against N + 2 */
@@ -993,7 +1010,18 @@ static __xdata uint8_t  par_i;                /* slot of the frame being output 
 static __xdata uint8_t  par_cmp = PAR_N;      /* next sample to compare; PAR_N = idle */
 static __xdata uint8_t  par_seq;              /* 1 = probe frame scheduled, next one goes back */
 static __xdata uint8_t  par_gap;              /* output frames since the last probe started */
-static __xdata uint8_t  par_quiet;            /* results left before probing slows down */
+__xdata uint8_t  par_dbg_hints = 0u;          /* repeated frames that led to a probe (wrap-around) */
+__xdata uint8_t  par_dbg_ival = 0u;           /* frames between probes now */
+static __xdata uint8_t  par_soon;             /* 1 = probe as soon as possible */
+static __xdata uint8_t  par_cap;              /* see above */
+static __xdata uint8_t  par_cap_ok;           /* results at par_cap */
+static __xdata uint8_t  par_found;            /* the second copy was found without a hint */
+static __xdata uint8_t  par_rep;              /* 1 = a frame was repeated */
+static __xdata uint8_t  par_hold;             /* frames until a hint counts again */
+static __xdata uint8_t  par_hold_len;         /* the last par_hold */
+static __xdata uint8_t  par_need;             /* par_dbg_need or par_dbg_hneed */
+static __xdata uint8_t  par_trip;             /* the comparison is a probe result, not just two frames */
+static __xdata uint16_t par_last;             /* last SAD of two output frames in a row (motion) */
 static __xdata uint16_t par_slide;            /* lines left to slide */
 static __xdata uint16_t par_room;             /* most lines a frame can lose */
 static __xdata uint16_t par_src, par_dst;
@@ -1007,7 +1035,16 @@ static void par_reset(void) {
     par_cmp = PAR_N;
     par_seq = 0u;
     par_gap = 0u;
-    par_quiet = PAR_QUIET;
+    par_soon = 1u;
+    par_dbg_ival = PAR_IVAL_MIN >> 1;
+    par_cap = par_dbg_max;
+    par_cap_ok = 0u;
+    par_found = 0u;
+    par_need = par_dbg_need;
+    par_rep = 0u;
+    par_hold = 0u;
+    par_hold_len = PAR_HOLD_MIN;
+    par_last = 0u;
     par_slide = 0u;
     par_dbg_wrong = 0u;
     par_dbg_ok = 0u;
@@ -1057,25 +1094,49 @@ static void par_sample(void) __naked {
     __endasm;
 }
 
-/* A probe result is complete */
+/* A comparison is complete */
 static void par_eval(void) {
+    if (!par_trip) {
+        /* Two output frames in a row: the same picture again, after motion? */
+        if (par_last >= par_dbg_min && par_dbg_mot <= (par_last >> 4)) par_rep = 1u;
+        par_last = par_dbg_mot;
+        return;
+    }
+    par_last = par_dbg_mot >> 1;                 /* over two output frames */
     if (par_dbg_mot < par_dbg_min) {
         par_dbg_still++;
+        if (!par_dbg_wrong) par_soon = 0u;
     } else if (par_dbg_adj <= (par_dbg_mot >> 4)) {
         /* 60 fps motion gives at least about a quarter: one frame step against four */
         par_dbg_second++;
-        par_quiet = PAR_QUIET_30;
-        if (++par_dbg_wrong >= par_dbg_need) {
+        if (!par_soon) par_found = 1u;
+        par_soon = 1u;
+        if (++par_dbg_wrong >= par_need) {
             par_dbg_wrong = 0u;
+            par_need = par_dbg_need;
             par_dbg_slides++;
             par_slide = (cur_vtot + 1u) >> 1;        /* one input period (n = 2) */
+            if (par_found && par_cap > PAR_IVAL_MIN) par_cap >>= 1;
+            par_found = 0u;
+            par_cap_ok = 0u;
+            par_dbg_ival = PAR_IVAL_MIN >> 1;
         }
-        return;
     } else {
         par_dbg_other++;
         par_dbg_wrong = 0u;
+        par_need = par_dbg_need;
+        par_soon = 0u;
+        par_found = 0u;
+        if (par_dbg_ival < par_cap) {
+            par_dbg_ival <<= 1;
+        } else {
+            par_dbg_ival = par_cap;
+            if (par_cap < par_dbg_max && ++par_cap_ok >= PAR_CAP_OK) {
+                par_cap_ok = 0u;
+                par_cap <<= 1;
+            }
+        }
     }
-    if (par_quiet) par_quiet--;
 }
 
 /* Every pass: compare a few samples */
@@ -1108,10 +1169,11 @@ static void par_next_frame(uint8_t late) {
             par_sample();
             a = (par_i == 0u) ? 2u : par_i - 1u;         /* the frame before */
             b = (a == 0u) ? 2u : a - 1u;                 /* and the one before that */
-            if (par_cls[par_i] == PAR_BASE && par_cls[a] == PAR_PROBE && par_cls[b] == PAR_BASE) {
+            par_trip = (par_cls[a] == PAR_PROBE && par_cls[b] == PAR_BASE) ? 1u : 0u;
+            if (par_cls[par_i] == PAR_BASE && (par_trip || par_cls[a] == PAR_BASE)) {
                 par_p0 = par_buf[par_i];
                 par_p1 = par_buf[a];
-                par_p2 = par_buf[b];
+                par_p2 = par_buf[par_trip ? b : a];
                 par_dbg_adj = 0u;
                 par_dbg_mot = 0u;
                 par_cmp = 0u;
@@ -1120,6 +1182,19 @@ static void par_next_frame(uint8_t late) {
     }
     par_i = (par_i >= 2u) ? 0u : par_i + 1u;
     par_cls[par_i] = PAR_NONE;
+
+    if (par_hold) {
+        par_hold--;
+    } else if (par_rep) {
+        par_rep = 0u;
+        par_soon = 1u;
+        par_dbg_hints++;
+        if (par_hold_len == PAR_HOLD_MIN) par_need = par_dbg_hneed;
+        par_hold = par_hold_len;
+        par_hold_len = (par_hold_len >= PAR_HOLD_MAX >> 1) ? PAR_HOLD_MAX : par_hold_len << 1;
+    } else {
+        par_hold_len = PAR_HOLD_MIN;
+    }
 }
 
 /* Lines to take off the next frame for a probe or slide (negative: add). start: a new probe
@@ -1132,6 +1207,7 @@ static int16_t par_step(uint8_t start) {
         if (!par_slide) {
             gl_settle = gl_dbg_settle;
             par_gap = 0u;
+            par_last = 0u;
         }
         return (int16_t)n;
     }
@@ -1141,7 +1217,8 @@ static int16_t par_step(uint8_t start) {
         gl_settle = gl_dbg_settle;
         return (int16_t)par_room;
     }
-    if (!start || par_gap < (par_quiet ? par_dbg_fast : par_dbg_slow)) return 0;
+    if (!start || par_last < (par_dbg_min >> 1)) return 0;   /* no motion */
+    if (par_gap < (par_soon ? par_dbg_fast : par_dbg_ival) || par_gap % 5u == 0u) return 0;
     par_gap = 0u;
     par_seq = 1u;
     par_dbg_probes++;
@@ -1232,6 +1309,7 @@ static void gl_on_output(void) {
                         } else {
                             /* later than that, or just started: wait for the next input frame */
                             corr = (int16_t)(((int32_t)gl_e - (int32_t)gl_p) / (int32_t)gl_line);
+                            par_soon = 1u;                  /* may be the other copy now */
                         }
                     }
                     gl_first = 0u;
