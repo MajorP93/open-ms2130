@@ -20,6 +20,7 @@
 
 #define VID 0x345f
 #define PID 0x2130
+#define PID_MS2131 0x2131  /* make BOARD=ms2131; the stock MS2131 firmware uses this ID too */
 #define HID_IF 4
 #define HID_GET_REPORT 0x01
 #define HID_SET_REPORT 0x09
@@ -940,12 +941,22 @@ static int open_device(const char *serial, int index, int list_only) {
         struct libusb_device_descriptor dd;
         libusb_device_handle *h;
         char sn[64] = "";
-        if (libusb_get_device_descriptor(list[i], &dd) != 0 || dd.idVendor != VID || dd.idProduct != PID)
+        if (libusb_get_device_descriptor(list[i], &dd) != 0 || dd.idVendor != VID
+            || (dd.idProduct != PID && dd.idProduct != PID_MS2131))
             continue;
         if (libusb_open(list[i], &h) != 0) {
             fprintf(stderr, "bus %u addr %u: cannot open (permissions?)\n",
                     libusb_get_bus_number(list[i]), libusb_get_device_address(list[i]));
             continue;
+        }
+        if (dd.idProduct == PID_MS2131) {   /* skip MS2131 cards still on the stock firmware */
+            char mf[32] = "";
+            if (dd.iManufacturer)
+                libusb_get_string_descriptor_ascii(h, dd.iManufacturer, (unsigned char *)mf, sizeof(mf));
+            if (strcmp(mf, "open-ms2130") != 0) {
+                libusb_close(h);
+                continue;
+            }
         }
         if (dd.iSerialNumber)
             libusb_get_string_descriptor_ascii(h, dd.iSerialNumber, (unsigned char *)sn, sizeof(sn));
@@ -964,7 +975,8 @@ static int open_device(const char *serial, int index, int list_only) {
     libusb_free_device_list(list, 1);
     if (list_only) return seen ? 0 : -1;
     if (ret != 0) {
-        fprintf(stderr, "No matching %04x:%04x device (found %d)\n", VID, PID, seen);
+        fprintf(stderr, "No matching %04x:%04x or %04x:%04x (open-ms2130) device (found %d)\n", VID, PID, VID, PID_MS2131,
+                seen);
         return -1;
     }
     libusb_set_auto_detach_kernel_driver(devh, 1);
