@@ -19,7 +19,7 @@
  *   - Second DTD:    2560x1440 @ 60 Hz CVT-RB (241.50 MHz)
  *   - Extension DTDs: 1280x720 @ 120 Hz (148.50 MHz), 3840x2160 @ 30 Hz (297.00 MHz),
  *                     2560x1440 @ 30 Hz CVT-RB (120.75 MHz)
- *   - Standard/Est:  640x480, 800x600, 1024x768, 1280x720, 1280x800, 1280x1024, 1440x900, 1600x900
+ *   - Standard/Est:  720x400 @ 70 Hz (VGA text), 640x480, 800x600, 1024x768, 1280x720, 1280x800, 1280x1024, 1440x900, 1600x900
  *   - CEA-861 VICs:  16* (1080p60), 4 (720p60), 47 (720p120), 31 (1080p50), 19 (720p50),
  *                    34 (1080p30), 32 (1080p24), 2/3 (480p60), 17 (576p50), 1 (640x480p60),
  *                    95/94/93 (4K30/25/24, the CTA equivalents of the HDMI VICs)
@@ -37,7 +37,7 @@ static const __code uint8_t open_ms2130_edid[256] = {
     0x01, 0x03,                                     /* EDID 1.3 */
     0x80, 0x3C, 0x22, 0x78, 0x0E,                   /* Digital, 60x34 cm, gamma 2.2, sRGB default */
     0xEE, 0x91, 0xA3, 0x54, 0x4C, 0x99, 0x26, 0x0F, 0x50, 0x54, /* sRGB chromaticity */
-    0x21, 0x08, 0x00,                               /* Established timings: 640x480, 800x600, 1024x768 @ 60 */
+    0xA1, 0x08, 0x00,                               /* 720x400 @ 70 Hz, 640x480/800x600/1024x768 @ 60 Hz */
     0xD1, 0xC0, 0x81, 0xC0, 0x81, 0x00, 0xA9, 0xC0, /* Standard: 1920x1080, 1280x720, 1280x800, 1600x900 @ 60 */
     0x95, 0x00, 0x81, 0x80, 0x01, 0x01, 0x01, 0x01, /* Standard: 1440x900, 1280x1024 @ 60 */
     /* DTD #1: 1920x1080 @ 60 Hz (148.50 MHz, 2200x1125) */
