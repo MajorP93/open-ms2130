@@ -1893,7 +1893,7 @@ static void video_frc_apply_buffers(void) {
  * buffer (64 events, ~12 per ms), which stopped USB until the next replug */
 static void video_big_clock(void) {
     match_cache_w = 0u;  /* Invalidate cached timing after a live clock change */
-    if (!video_streaming) return;t
+    if (!video_streaming) return;
     match_f006 = video_big_fast_base() ? 2u : vid_dbg_big_div;
     if (match_f006 == cur_f006) return;
     /* 16 bits: 4095 lines x 4 */
