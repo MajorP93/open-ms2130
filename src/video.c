@@ -680,7 +680,11 @@ static void video_compute_matched_timing(uint16_t width, uint16_t height, uint8_
 
     match_tin  = hdmirx_get_frame_ticks();
     match_treq = (cur_ival * 12uL) / 5uL;            /* 100 ns -> 24 MHz ticks */
-    if (width == match_cache_w && height == match_cache_h && is_120hz == match_cache_120
+    /* Not for 2560 wide with low latency: video_big_fast_base() also depends on the input's pixel clock
+     * and size and on the USB speed (a 225 MHz input after a 200 MHz one with the same frame period
+     * was read at 160 MHz, 97 % wrong pixels; found by columna1). No search there, so it is short */
+    if (!(width == 2560u && frc_low_latency)
+        && width == match_cache_w && height == match_cache_h && is_120hz == match_cache_120
         && frc_low_latency == match_cache_low
         && match_tin == match_cache_tin && match_treq == match_cache_treq) {
         return;
@@ -836,6 +840,7 @@ void video_update_framerate(void) {
     uint8_t f006_changed;
     if (!video_streaming) return;
     video_compute_matched_timing(cur_out_w, cur_out_h, cur_is_120hz);
+    usb_hid_poll();                          /* the DWC3 event buffer lasts ~5 ms at 2560x1440 */
     if (!video_streaming) return;
     if (match_f006 != cur_f006 || match_htot != cur_htot || match_vtot != cur_vtot) {
         f006_changed = (match_f006 != cur_f006) ? 1u : 0u;
@@ -1878,6 +1883,31 @@ static void video_frc_apply_buffers(void) {
     }
 }
 
+#pragma save
+#pragma nogcse /* needs too much internal RAM with it, see Makefile */
+/* The read clock of a > 1080p stream after a change of the latency setting (1440p50: 160 or 120 MHz).
+ * Same htot and frame period, so only vtot has to follow, and the genlock takes the rounding. Not
+ * video_update_framerate(): it takes 5 ms, and during a fast read that overflowed the DWC3 event
+ * buffer (64 events, ~12 per ms), which stopped USB until the next replug */
+static void video_big_clock(void) {
+    if (!video_streaming) return;
+    match_f006 = video_big_fast_base() ? 2u : vid_dbg_big_div;
+    if (match_f006 == cur_f006) return;
+    /* 16 bits: 4095 lines x 4 */
+    match_v = cur_vtot * (uint8_t)(cur_f006 + 1u);
+    match_v += (uint8_t)(match_f006 + 1u) >> 1;
+    match_v /= (uint8_t)(match_f006 + 1u);
+    if (match_v > 4095u) {                           /* as in video_compute_matched_timing() */
+        match_f006 = cur_f006;
+        return;
+    }
+    match_vtot = match_v;
+    cur_vtot = match_v;
+    cur_f006 = match_f006;
+    video_apply_pixel_clock(cur_f006);
+}
+#pragma restore
+
 static void video_low_apply(uint8_t enabled) {
     low_next = 0u;
     if (!enabled && frc_low_latency) par_reset();   /* no more steps of a running slide or probe */
@@ -1885,7 +1915,7 @@ static void video_low_apply(uint8_t enabled) {
     frc_low_latency = enabled;
     video_frc_apply_buffers();
     video_apply_frc_drop();
-    if (vid_dbg_frc_big) video_update_framerate();   /* the 1440p50 read clock depends on it */
+    if (vid_dbg_frc_big) video_big_clock();
 }
 
 /* With the genlock running (> 1080p) the setting changes at the next output VSYNC, between two
