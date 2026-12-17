@@ -9,7 +9,7 @@
  *
  * Monitor hot-plug, an EDID for the source made from the monitor's, and the transmitter, which
  * sends on what the HDMI receiver gets. It works without USB and without an open stream.
- * Not done: HDR InfoFrame. YCbCr and deep colour sources are untested.
+ * The source's DRM (HDR) InfoFrame goes out too. YCbCr and deep colour sources are untested.
  */
 
 /* Enable hot-plug sensing and the DDC master. Never waits for anything. */
@@ -23,6 +23,11 @@ void hdmitx_tick(void);
 
 /* 1 = monitor connected to HDMI OUT (debounced) */
 uint8_t hdmitx_has_monitor(void);
+
+/* 1 = keep the monitor's HDR static metadata block in the EDID for the source (default 0, as
+ * stock: the capture can't show HDR). A change re-reads the monitor's EDID and passes it on. */
+void    hdmitx_set_hdr(uint8_t on);
+uint8_t hdmitx_get_hdr(void);
 
 /*
  * Turn a monitor's EDID (256 bytes, changed in place) into one for the source: only modes and

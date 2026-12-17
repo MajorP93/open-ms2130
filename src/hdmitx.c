@@ -35,9 +35,20 @@
 #define TX_PHY_DATA     0xFDE2u /* 16-bit, high byte first */
 #define TX_PHY_OP       0xFDE6u /* 0x10 = write */
 
-#define TX_PACKET_EN    0xFB0Eu /* bit 6 = AVI InfoFrame, bit 5 = audio InfoFrame */
+#define TX_PACKET_EN    0xFB0Eu /* bit 6 = AVI InfoFrame, bit 5 = audio InfoFrame, bit 2 = DRM */
 #define TX_PACKET       0xFB09u /* version, type, length */
 #define TX_PACKET_DATA  0xFB0Du /* checksum, then the payload, all written here */
+#define TX_PACKET_DRM   0x04u   /* TX_PACKET_EN bit for the DRM (HDR) InfoFrame, as libre213x's
+                                   notes give it for the MS2131 / MS2131S */
+
+/* The DRM InfoFrame (CTA-861 type 0x87) the receiver got last. Seen on an MS2131: a KDE HDR
+ * desktop filled it in and set RX_PKT_STS bit 30; both stay after HDR is switched off. */
+#define RX_DRM_HB       0xE4C0u /* version, length */
+#define RX_DRM_PB       0xE4C4u /* PB0 (checksum), PB1 (EOTF), PB2 .. PB26 */
+#define RX_PKT_STS      0xEF80u /* packet decoder interrupt status, bit 30 = DRM InfoFrame */
+#define RX_PKT_CLR      0xEF88u /* write 1 to clear */
+#define DRM_LEN         26u
+#define DRM_TICKS       6u      /* ~0.6 s without one = the source stopped sending HDR */
 
 #define HPD_TICKS       3u      /* ~0.3 s stable before a plug or unplug counts */
 #define RETRY_TICKS     5u      /* ~0.5 s: some monitors answer late after a hot-plug */
@@ -76,6 +87,9 @@ static __xdata uint8_t  tx_avi;
 
 static __xdata uint16_t tx_crc;      /* CRC-16 of the monitor EDID last passed on */
 static __xdata uint8_t  tx_sad;      /* hdmitx_limit_edid(): the audio block is written */
+static __xdata uint8_t  tx_hdr;      /* 1 = pass the monitor's HDR support on to the source */
+static __xdata uint8_t  tx_drm[DRM_LEN + 1u]; /* PB0..PB26 of the last DRM InfoFrame read */
+static __xdata uint8_t  rx_drm_left; /* ticks the last DRM InfoFrame still counts */
 
 /*
  * Register sequences. From the order and the values the
@@ -105,7 +119,7 @@ static const __code regop_t init_table[] = {
 };
 
 static const __code regop_t off_table[] = {
-    { TX_PACKET_EN,      0x60, 0x00 },
+    { TX_PACKET_EN,      0x64, 0x00 },
     { 0xFD00,            0x05, 0x00 }, /* output off */
     { 0xFD01,            0x03, 0x00 }, /* hold in reset */
     { TX_PHY_CONF,       0x0B, 0x01 }, /* PHY power-down */
@@ -237,6 +251,44 @@ static void out_tick(void) {
     hdmitx_dbg_out = OUT_POWERING;
 }
 
+/*
+ * HDR: send on the source's DRM InfoFrame (EOTF, mastering display, light levels), without
+ * which the monitor shows HDR video washed out. The receiver keeps the last one until unplug,
+ * so it only counts while bit 30 keeps coming back (sources send one every frame or two). A
+ * read whose checksum fails is skipped, and the last good one stays on.
+ */
+static void drm_tick(void) {
+    uint8_t i, v, sum, changed;
+
+    (void)XREG(RX_PKT_STS);                       /* byte 0 latches the word */
+    if (XREG(RX_PKT_STS + 3u) & 0x40u) {
+        XREG(RX_PKT_CLR) = 0u;
+        XREG(RX_PKT_CLR + 1u) = 0u;
+        XREG(RX_PKT_CLR + 2u) = 0u;
+        XREG(RX_PKT_CLR + 3u) = 0x40u;            /* the last byte writes the word */
+        rx_drm_left = DRM_TICKS;
+    } else if (rx_drm_left != 0u) {
+        rx_drm_left--;
+    }
+    if (rx_drm_left == 0u || hdmitx_dbg_out != OUT_ON || (XREG(0xFB03) & 0x01)) {
+        XREG(TX_PACKET_EN) &= (uint8_t)~TX_PACKET_DRM; /* none, or a DVI output */
+        return;
+    }
+    if (XREG(RX_DRM_HB) != 1u || XREG(RX_DRM_HB + 1u) != DRM_LEN) return;
+    sum = (uint8_t)(0x87u + 1u + DRM_LEN);
+    changed = (XREG(TX_PACKET_EN) & TX_PACKET_DRM) ? 0u : 1u;
+    for (i = 0u; i <= DRM_LEN; i++) {
+        v = XREG(RX_DRM_PB + i);
+        sum = (uint8_t)(sum + v);
+        if (v != tx_drm[i]) changed = 1u;
+        tx_drm[i] = v;
+    }
+    if (sum != 0u || !changed) return;
+    packet_begin(TX_PACKET_DRM, 0x87, 1u, DRM_LEN);
+    for (i = 0u; i <= DRM_LEN; i++) XREG(TX_PACKET_DATA) = tx_drm[i];
+    XREG(TX_PACKET_EN) |= TX_PACKET_DRM;
+}
+
 void hdmitx_init(void) {
     tx_monitor = 0u;
     tx_hpd_cnt = 0u;
@@ -252,6 +304,22 @@ void hdmitx_init(void) {
 
 uint8_t hdmitx_has_monitor(void) {
     return tx_monitor;
+}
+
+void hdmitx_set_hdr(uint8_t on) {
+    on = on ? 1u : 0u;
+    if (on == tx_hdr) return;
+    tx_hdr = on;
+    /* Read the monitor's EDID again and pass it on, though it's the same monitor */
+    tx_crc = (uint16_t)~tx_crc;
+    if (tx_monitor && !tx_reading) {
+        tx_tries = READ_TRIES;
+        tx_retry = 1u;
+    }
+}
+
+uint8_t hdmitx_get_hdr(void) {
+    return tx_hdr;
 }
 
 static void start_burst(void) {
@@ -282,6 +350,7 @@ void hdmitx_tick(void) {
         start_burst();
     }
     out_tick();
+    drm_tick();
 }
 
 static uint8_t checksums_ok(void) {
@@ -351,8 +420,9 @@ static uint8_t vic_too_fast(uint8_t v) {
  *     for every source (Linux on Intel graphics sends no sound without a format listed).
  *   - speakers: dropped, 2 channels need no speaker list
  *   - HDMI 2.x, 4:2:0, VRR and Dolby Vision blocks: beyond the 300 MHz link or the capture side
- *   - HDR: dropped, as stock does, until the transmitter can pass on the HDR InfoFrame. Without
- *     it the source would send HDR and the monitor would show it as SDR.
+ *   - HDR static metadata: only with hdmitx_set_hdr(1). The transmitter then passes on the
+ *     source's DRM InfoFrame, but the capture gets the HDR video as it is (washed out), so it's
+ *     off by default and dropped as stock does. HDR10+ / Dolby Vision blocks are always dropped.
  */
 static uint8_t limit_block(uint8_t r, uint8_t n) {
     uint8_t tag = hdmitx_edid[r] >> 5;
@@ -378,6 +448,7 @@ static uint8_t limit_block(uint8_t r, uint8_t n) {
         return n;
     }
     if (tag == 7u && (hdmitx_edid[p] == 0u || hdmitx_edid[p] == 5u)) return n; /* video capability, colorimetry */
+    if (tag == 7u && hdmitx_edid[p] == 6u && tx_hdr) return n;                  /* HDR static metadata */
     return 0xFFu;
 }
 

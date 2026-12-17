@@ -44,18 +44,21 @@ uint16_t hdmirx_get_clk_raw(void) { return clk_now; }
 
 /* --- the simulated monitor, PHY and packet memory --- */
 static uint16_t phy[256];
-static uint8_t packet[2][32], fifo[64];
-static int fifo_n, phy_dead, phy_on_writes;
+static uint8_t packet[3][32], fifo[64];   /* AVI, audio, DRM */
+static int fifo_n, phy_dead, phy_on_writes, drm_sends;
 static unsigned last_addr;
 
 static uint8_t monitor[256];
 static int nack, dead, flip, bursts;   /* bursts left to fail with NACK / no answer / a wrong bit */
 
 static void hardware(void) {
+    if (last_addr == RX_PKT_CLR + 3)          /* write 1 to clear, the last byte writes the word */
+        for (int k = 0; k < 4; k++) regs[RX_PKT_STS + k] &= (uint8_t)~regs[RX_PKT_CLR + k];
     if (last_addr == TX_PACKET_DATA && fifo_n < 64) fifo[fifo_n++] = regs[TX_PACKET_DATA];
     if (last_addr == TX_PACKET) fifo_n = 0;
     if (last_addr == TX_PACKET_DATA && fifo_n == regs[TX_PACKET + 2] + 1) {
-        uint8_t *p = packet[regs[TX_PACKET + 1] == 0x84];
+        uint8_t type = regs[TX_PACKET + 1], *p = packet[type == 0x84 ? 1 : type == 0x87 ? 2 : 0];
+        drm_sends += type == 0x87;
         memcpy(p, &regs[TX_PACKET], 3); memcpy(p + 3, fifo, (size_t)fifo_n);
     }
     last_addr = 0;
@@ -96,7 +99,8 @@ static void reset(void) {
     nack = dead = flip = bursts = applies = 0;
     live_src = EDID_SRC_BUILTIN;
     tx_crc = 0;
-    locked = cs_now = 0; bpc_now = 8; clk_now = 0; phy_dead = phy_on_writes = fifo_n = 0; last_addr = 0;
+    locked = cs_now = 0; bpc_now = 8; clk_now = 0; phy_dead = phy_on_writes = fifo_n = drm_sends = 0; last_addr = 0;
+    tx_hdr = 0; rx_drm_left = 0; memset(tx_drm, 0, sizeof tx_drm);
     memset(phy, 0, sizeof phy); memset(packet, 0, sizeof packet);
     hdmitx_init();
     plug(0);
@@ -328,6 +332,73 @@ static void test_output_changes(void) {
     phy_dead = 1; plug(1); run(8);                                          /* PHY never answers: no hang */
 }
 
+/* 1 = the CTA data blocks of e contain the bytes b */
+static int has_block(const uint8_t *e, const uint8_t *b, size_t n) {
+    for (int r = 132, end = 128 + e[130]; r + (int)n <= end; r++) if (!memcmp(&e[r], b, n)) return 1;
+    return 0;
+}
+
+/* HDR on: the monitor's HDR static metadata block goes to the source too. A switch re-reads the
+ * EDID and passes it on although the monitor is the same; without a monitor it waits for one. */
+static void test_hdr_edid(void) {
+    static const uint8_t blk[] = { 0xe6, 0x06, 0x05, 0x01, 0x63, 0x63, 0x39 };
+    reset(); make_monitor(); plug(1); run(6);
+    CHECK(applies == 1 && !has_block(applied, blk, sizeof blk) && !hdmitx_get_hdr());
+    hdmitx_set_hdr(1); run(3);
+    CHECK(applies == 2 && has_block(applied, blk, sizeof blk) && hdmitx_get_hdr());
+    hdmitx_set_hdr(5); run(3); CHECK(applies == 2);                        /* still on: nothing to do */
+    hdmitx_set_hdr(0); run(3); CHECK(applies == 3 && !has_block(applied, blk, sizeof blk));
+    plug(0); run(5); hdmitx_set_hdr(1); run(3); CHECK(applies == 3 && bursts == 96);
+    plug(1); run(6); CHECK(applies == 4 && has_block(applied, blk, sizeof blk));
+    memcpy(hdmitx_edid, monitor, 256); CHECK(hdmitx_limit_edid() && has_block(hdmitx_edid, blk, sizeof blk));
+}
+
+/* PB1.. (hex) of a DRM InfoFrame from the source, with version, length and checksum, "received" set */
+static void drm_source(const char *pb) {
+    uint8_t b[27] = {0}, s = 0x87 + 1 + 26;
+    put(b + 1, pb);
+    for (int i = 1; i < 27; i++) s = (uint8_t)(s + b[i]);
+    b[0] = (uint8_t)-s;
+    regs[RX_DRM_HB] = 1; regs[RX_DRM_HB + 1] = 26;
+    memcpy(&regs[RX_DRM_PB], b, 27);
+    regs[RX_PKT_STS + 3] |= 0x40;
+}
+/* PQ, BT.2020 primaries, D65, 1000 / 0.005 nits, MaxCLL 1000, MaxFALL 400 */
+#define DRM_PQ "02 00 c2 33 c4 86 4c 1d b8 0b d0 84 80 3e 13 3d 42 40 e8 03 32 00 e8 03 90 01"
+
+static int drm_out(void) { return (regs[0xFB0E] & 0x04) != 0; }
+static int drm_is_rx(void) { return packet[2][0] == 1 && packet[2][1] == 0x87 && packet[2][2] == 26 && !memcmp(&packet[2][3], &regs[RX_DRM_PB], 27); }
+
+/* The source's DRM InfoFrame goes out while it keeps coming, and stops when it stops */
+static void test_drm(void) {
+    int sends;
+    reset(); make_monitor(); plug(1); source(RAW(248875), AVI_1440P60); run(8);
+    CHECK(hdmitx_dbg_out == OUT_ON && !drm_out() && drm_sends == 0);      /* SDR source */
+    drm_source(DRM_PQ); run(1);
+    CHECK(drm_out() && drm_is_rx() && drm_sends == 1 && (regs[0xFB0E] & 0x60) == 0x60);
+    CHECK(!(regs[RX_PKT_STS + 3] & 0x40));                                 /* "received" cleared */
+    for (int i = 0; i < 20; i++) { regs[RX_PKT_STS + 3] |= 0x40; run(1); CHECK(drm_out()); }
+    CHECK(drm_sends == 1);                                                 /* the same one: sent once */
+    regs[RX_DRM_PB + 5] ^= 0x10; regs[RX_PKT_STS + 3] |= 0x40; run(1);     /* bad checksum: keep the last */
+    CHECK(drm_out() && drm_sends == 1 && packet[2][3 + 5] != regs[RX_DRM_PB + 5]);
+    drm_source("03 00"); run(1); CHECK(drm_out() && drm_is_rx() && drm_sends == 2); /* HLG */
+    run(5); CHECK(drm_out());                                              /* the source stopped... */
+    run(1); CHECK(!drm_out());                                             /* ...~0.6 s later it's off */
+    run(10); CHECK(!drm_out() && drm_sends == 2);                          /* the stale copy stays unsent */
+    drm_source(DRM_PQ); run(1); CHECK(drm_out() && drm_sends == 3);
+    regs[RX_DRM_HB + 1] = 13; regs[RX_PKT_STS + 3] |= 0x40; run(1);        /* wrong length: keep the last */
+    CHECK(drm_out() && drm_sends == 3);
+    source(RAW(148500), "00", "00"); run(1); drm_source(DRM_PQ); run(3);   /* DVI output: no InfoFrames */
+    CHECK(hdmitx_dbg_out == OUT_ON && (regs[0xFB03] & 1) && !drm_out());
+    source(RAW(248875), AVI_1440P60); run(1); drm_source(DRM_PQ); run(3);
+    CHECK(hdmitx_dbg_out == OUT_ON && drm_out() && drm_sends == 4);
+    sends = hdmitx_dbg_starts;
+    drm_source(DRM_PQ); locked = 0; run(1); CHECK(is_off() && !drm_out());  /* input lost */
+    drm_source(DRM_PQ); locked = 1; run(3);                                /* back: sent again */
+    CHECK(hdmitx_dbg_starts == sends + 1 && drm_out() && drm_is_rx() && drm_sends == 5);
+    drm_source(DRM_PQ); plug(0); run(5); CHECK(is_off() && !drm_out());    /* monitor gone */
+}
+
 static void show(const char *name, const uint8_t *e) {
     printf("%s: CTA flags %02x\n  DTDs (10 kHz):", name, e[131]);
     for (int i = 54; i < 126; i += 18) if (e[i] | e[i + 1]) printf(" %d", e[i] | e[i + 1] << 8);
@@ -353,6 +424,7 @@ int main(int argc, char **argv) {
     }
     test_forward(); test_bad_links(); test_replug(); test_simple_monitors(); test_audio_block(); test_random(); test_output();
     test_output_changes();
+    test_hdr_edid(); test_drm();
     printf("hdmitx: all tests passed\n");
     return 0;
 }

@@ -9,6 +9,7 @@
  *                   latency [low|tearfree] [--save]|pillarbox [on|off] [--save]|settings [reset]|
  *                   usb2 [on|off]|hpd [always|on-stream] [--save]|fit [on|off] [--save]|
  *                   first-copy [on|off] [--save]|
+ *                   hdr [on|off] [--save]|
  *                   edid [info|get [FILE]|set PRESET|FILE [--save]|default [--save]|presets|
  *                   export PRESET FILE]|flashread ADDR LEN]
  */
@@ -34,6 +35,7 @@
 #define CFG_HPD_ON_STREAM 0x04 /* protocol >= 10: 1 = HPD high only while a UVC/UAC stream is open */
 #define CFG_FIT 0x05           /* protocol >= 11: 1 = fit over-budget inputs, 0 = OUT OF RANGE */
 #define CFG_FIRST_COPY 0x06    /* protocol >= 15: 1 = first-copy search at 2560x1440 (low latency) */
+#define CFG_HDR 0x07           /* MS2131: 1 = pass the monitor's HDR support on to the source */
 #define CFG_SAVED 0x80       /* key | 0x80 = saved boot default (protocol >= 5) */
 #define CFG_RESET_SAVED 0xFE
 #define SAVED_UNSET 0xFF
@@ -194,6 +196,8 @@ static int usb2_cmd(int argc, char **argv, int argi) {
 #define FC_OFF_DESC "off (no search, no torn search frames with 60 fps content)"
 #define HPD_ON_DESC "on-stream (HPD only while a UVC/UAC stream is open, lowest idle power)"
 #define HPD_OFF_DESC "always (source always sees a display)"
+#define HDR_ON_DESC "on (the source sees the HDMI OUT monitor's HDR support)"
+#define HDR_OFF_DESC "off (HDR removed from the EDID, as stock)"
 
 static int settings_cmd(int argc, char **argv, int argi) {
     static const char *st[] = { "disabled (flash < 128 KB or unreadable)", "empty (built-in defaults)",
@@ -223,6 +227,8 @@ static int settings_cmd(int argc, char **argv, int argi) {
         printf("fit        : %s\n", saved_name(v, FIT_ON_DESC, FIT_OFF_DESC));
     if (config_op((uint8_t)(CFG_FIRST_COPY | CFG_SAVED), 0, 0, &v) == 0)
         printf("first-copy : %s\n", saved_name(v, FC_ON_DESC, FC_OFF_DESC));
+    if (config_op((uint8_t)(CFG_HDR | CFG_SAVED), 0, 0, &v) == 0)
+        printf("hdr        : %s\n", saved_name(v, HDR_ON_DESC, HDR_OFF_DESC));
     return 0;
 }
 
@@ -1023,6 +1029,10 @@ static void usage(const char *p) {
         "                At 2560x1440 with latency low: search for the first copy of a 30 fps game\n"
         "                (built-in default: on). off avoids the search frames, whose bottom lines can\n"
         "                be one input frame newer with 60 fps content\n"
+        "  hdr [on|off] [--save]\n"
+        "                MS2131: on = the source sees the HDR support of the monitor on HDMI OUT and\n"
+        "                can send HDR, which the monitor then gets with its metadata; the capture\n"
+        "                shows HDR video washed out. off = HDR removed, as stock (built-in default)\n"
         "  hpd [always|on-stream] [--save]\n"
         "                Show or set the HPD policy: always = source always sees a display (built-in\n"
         "                default); on-stream = like stock, HPD only while a UVC/UAC stream is open\n"
@@ -1054,7 +1064,7 @@ int main(int argc, char **argv) {
         && strcmp(cmd, "flash") && strcmp(cmd, "version") && strcmp(cmd, "latency")
         && strcmp(cmd, "flashread") && strcmp(cmd, "pillarbox") && strcmp(cmd, "settings")
         && strcmp(cmd, "edid") && strcmp(cmd, "usb2") && strcmp(cmd, "hpd") && strcmp(cmd, "fit")
-        && strcmp(cmd, "first-copy")) {
+        && strcmp(cmd, "first-copy") && strcmp(cmd, "hdr")) {
         usage(argv[0]);
         return 1;
     }
@@ -1112,6 +1122,12 @@ int main(int argc, char **argv) {
             r = 3;
         } else if (r == 0) {
             r = setting_cmd(CFG_FIRST_COPY, "on", "off", FC_ON_DESC, FC_OFF_DESC, argc, argv, argi + 1);
+        }
+    } else if (strcmp(cmd, "hdr") == 0) {
+        r = setting_cmd(CFG_HDR, "on", "off", HDR_ON_DESC, HDR_OFF_DESC, argc, argv, argi + 1);
+        if (r == 1) {
+            fprintf(stderr, "Firmware has no HDR setting (MS2131 builds with HDR support only)\n");
+            r = 3;
         }
     } else if (strcmp(cmd, "usb2") == 0) {
         r = usb2_cmd(argc, argv, argi + 1);
