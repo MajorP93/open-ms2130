@@ -25,6 +25,7 @@ static uint8_t *simreg(unsigned addr);
 static uint8_t applied[256], live_src;
 static int applies;
 void edid_apply_monitor(const uint8_t *src) { memcpy(applied, src, 256); applies++; live_src = EDID_SRC_MONITOR; }
+void hdmirx_read_edid(uint8_t off, uint8_t *dst, uint8_t n) { memcpy(dst, applied + off, n); } /* the EDID RAM */
 uint8_t edid_live_source(void) { return live_src; }
 uint16_t settings_crc16(uint16_t crc, const uint8_t *p, uint8_t n) {
     while (n--) {
@@ -364,6 +365,8 @@ static void test_hdr_edid(void) {
     memcpy(hdmitx_edid, monitor, 256); CHECK(hdmitx_limit_edid() && has_block(hdmitx_edid, blk, sizeof blk));
 }
 
+static int same_but_sums(const uint8_t *a, const uint8_t *b) { return !memcmp(a, b, 127) && !memcmp(a + 128, b + 128, 127); }
+
 /* hdr off must reach the source whatever the monitor does: the setting saying off while the EDID
  * still offers HDR would switch a console to HDR against the user's choice. */
 static void test_hdr_off_sticks(void) {
@@ -383,14 +386,25 @@ static void test_hdr_off_sticks(void) {
     hdmitx_set_hdr(1); run(3); plug(0); run(5); plug(1); run(6); plug(0); run(5);
     CHECK(has_block(applied, blk, sizeof blk));
     hdmitx_set_hdr(0); run(3); CHECK(!memcmp(applied, off, 256));
-    /* hdr off while the monitor doesn't answer: nothing to go by (the failed reads overwrote the copy) */
+    /* hdr off while the monitor doesn't answer: the failed reads overwrote the copy, so it is
+     * taken out of the EDID the source has */
     plug(1); run(6); hdmitx_set_hdr(1); run(3); CHECK(has_block(applied, blk, sizeof blk));
     plug(0); run(5); plug(1); dead = 1000; run(40);                        /* back, but its DDC is dead */
-    hdmitx_set_hdr(0); run(40);
-    CHECK(!hdmitx_get_hdr() && has_block(applied, blk, sizeof blk));       /* still offered... */
-    dead = 0; run(40); CHECK(has_block(applied, blk, sizeof blk));
-    hdmitx_set_hdr(0); run(3);                                             /* ...until hdr off is sent again */
-    CHECK(!has_block(applied, blk, sizeof blk) && !memcmp(applied, off, 256));
+    CHECK(has_block(applied, blk, sizeof blk) && hdmitx_dbg_errors);
+    hdmitx_set_hdr(0); run(1);
+    CHECK(!hdmitx_get_hdr() && !has_block(applied, blk, sizeof blk) && same_but_sums(applied, off));
+    n = applies; dead = 0; plug(0); run(5); plug(1); run(6); CHECK(applies == n);   /* it answers again: nothing new */
+    /* the same with the monitor gone again after the failed reads */
+    hdmitx_set_hdr(1); run(3); CHECK(has_block(applied, blk, sizeof blk));
+    plug(0); run(5); plug(1); dead = 1000; run(40); plug(0); run(5); dead = 0;
+    hdmitx_set_hdr(0); run(3);
+    CHECK(!has_block(applied, blk, sizeof blk) && vsdb_byte(applied, 6) == 0x80 && same_but_sums(applied, off));
+    plug(1); run(6);
+    /* and hdr off sent while a read is failing */
+    hdmitx_set_hdr(1); run(3); CHECK(has_block(applied, blk, sizeof blk));
+    plug(0); run(5); plug(1); dead = 1000; run(4); tx_reading = 1; hdmitx_set_hdr(0); CHECK(has_block(applied, blk, sizeof blk));
+    run(40); CHECK(!has_block(applied, blk, sizeof blk) && same_but_sums(applied, off));
+    dead = 0; plug(0); run(5); plug(1); run(6);
     /* and hdr on with no monitor waits for one, then stays put */
     plug(0); run(5); hdmitx_set_hdr(1); run(3); CHECK(!has_block(applied, blk, sizeof blk));
     plug(1); run(6); CHECK(has_block(applied, blk, sizeof blk));

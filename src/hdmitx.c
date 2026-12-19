@@ -312,22 +312,34 @@ uint8_t hdmitx_has_monitor(void) {
     return tx_monitor;
 }
 
+/*
+ * HDR off only takes things out of the EDID, so it needs no monitor: limit the EDID kept from
+ * the last read again, or, if failed reads have overwritten that, the one the source has now.
+ * Not while a read is filling hdmitx_edid.
+ */
+static void hdr_off_now(void) {
+    if (!tx_held) {
+        if (edid_live_source() != EDID_SRC_MONITOR) return; /* nothing of the monitor's is live */
+        hdmirx_read_edid(0u, hdmitx_edid, 128u);
+        hdmirx_read_edid(128u, &hdmitx_edid[128], 128u);
+    }
+    if (!hdmitx_limit_edid()) return;
+    tx_held = 1u;
+    tx_stale = 0u;
+    edid_apply_monitor(hdmitx_edid);
+}
+
 void hdmitx_set_hdr(uint8_t on) {
     on = on ? 1u : 0u;
     if (on != tx_hdr) {
         tx_hdr = on;
         tx_stale = 1u;
     }
-    if (!tx_stale) return;
-    if (!on && tx_held) {
-        /* Off only takes things out, so the EDID kept from the last read will do: this works
-         * with the monitor unplugged or not answering too */
-        (void)hdmitx_limit_edid();
-        tx_stale = 0u;
-        edid_apply_monitor(hdmitx_edid);
-    } else if (tx_monitor && !tx_reading) {
+    if (!tx_stale || tx_reading) return; /* a read in progress ends with the new setting */
+    if (!on) hdr_off_now();
+    if (tx_stale && tx_monitor) {
         /* Read the monitor's EDID again and pass it on, though it's the same monitor. Without
-         * one it stays stale until the next read; sending the setting again tries again. */
+         * one, hdr on stays stale until the next read; sending the setting again tries again. */
         tx_tries = READ_TRIES;
         tx_retry = 1u;
     }
@@ -412,6 +424,7 @@ void hdmitx_poll(void) {
     hdmitx_dbg_errors++;
     tx_reading = 0u;
     tx_retry = RETRY_TICKS;
+    if (tx_stale && !tx_hdr) hdr_off_now(); /* hdr off came during this read: don't wait for a good one */
 }
 
 /* Detailed timing above 300 MHz: lower its pixel clock, which keeps the size and divides the
