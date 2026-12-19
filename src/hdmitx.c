@@ -88,6 +88,8 @@ static __xdata uint8_t  tx_avi;
 static __xdata uint16_t tx_crc;      /* CRC-16 of the monitor EDID last passed on */
 static __xdata uint8_t  tx_sad;      /* hdmitx_limit_edid(): the audio block is written */
 static __xdata uint8_t  tx_hdr;      /* 1 = pass the monitor's HDR support on to the source */
+static __xdata uint8_t  tx_stale;    /* the EDID passed on was made with the other tx_hdr */
+static __xdata uint8_t  tx_held;     /* hdmitx_edid holds the monitor's EDID, limited */
 static __xdata uint8_t  tx_drm[DRM_LEN + 1u]; /* PB0..PB26 of the last DRM InfoFrame read */
 static __xdata uint8_t  rx_drm_left; /* ticks the last DRM InfoFrame still counts */
 
@@ -255,7 +257,8 @@ static void out_tick(void) {
  * HDR: send on the source's DRM InfoFrame (EOTF, mastering display, light levels), without
  * which the monitor shows HDR video washed out. The receiver keeps the last one until unplug,
  * so it only counts while bit 30 keeps coming back (sources send one every frame or two). A
- * read whose checksum fails is skipped, and the last good one stays on.
+ * read whose checksum fails is skipped, and the last good one stays on. One received before the
+ * output (re)started doesn't count: a source may have gone to SDR with the mode change.
  */
 static void drm_tick(void) {
     uint8_t i, v, sum, changed;
@@ -270,7 +273,8 @@ static void drm_tick(void) {
     } else if (rx_drm_left != 0u) {
         rx_drm_left--;
     }
-    if (rx_drm_left == 0u || hdmitx_dbg_out != OUT_ON || (XREG(0xFB03) & 0x01)) {
+    if (hdmitx_dbg_out != OUT_ON) rx_drm_left = 0u;
+    if (rx_drm_left == 0u || (XREG(0xFB03) & 0x01)) {
         XREG(TX_PACKET_EN) &= (uint8_t)~TX_PACKET_DRM; /* none, or a DVI output */
         return;
     }
@@ -294,6 +298,8 @@ void hdmitx_init(void) {
     tx_hpd_cnt = 0u;
     tx_reading = 0u;
     tx_tries = 0u;
+    tx_stale = 0u;
+    tx_held = 0u;
     hdmitx_dbg_reads = 0u;
     hdmitx_dbg_errors = 0u;
 
@@ -308,11 +314,20 @@ uint8_t hdmitx_has_monitor(void) {
 
 void hdmitx_set_hdr(uint8_t on) {
     on = on ? 1u : 0u;
-    if (on == tx_hdr) return;
-    tx_hdr = on;
-    /* Read the monitor's EDID again and pass it on, though it's the same monitor */
-    tx_crc = (uint16_t)~tx_crc;
-    if (tx_monitor && !tx_reading) {
+    if (on != tx_hdr) {
+        tx_hdr = on;
+        tx_stale = 1u;
+    }
+    if (!tx_stale) return;
+    if (!on && tx_held) {
+        /* Off only takes things out, so the EDID kept from the last read will do: this works
+         * with the monitor unplugged or not answering too */
+        (void)hdmitx_limit_edid();
+        tx_stale = 0u;
+        edid_apply_monitor(hdmitx_edid);
+    } else if (tx_monitor && !tx_reading) {
+        /* Read the monitor's EDID again and pass it on, though it's the same monitor. Without
+         * one it stays stale until the next read; sending the setting again tries again. */
         tx_tries = READ_TRIES;
         tx_retry = 1u;
     }
@@ -346,6 +361,7 @@ void hdmitx_tick(void) {
     if (tx_tries && !tx_reading && --tx_retry == 0u) {
         tx_tries--;
         tx_off = 0u;
+        tx_held = 0u;
         tx_reading = 1u;
         start_burst();
     }
@@ -380,9 +396,12 @@ void hdmitx_poll(void) {
             uint16_t crc = settings_crc16(0xFFFFu, hdmitx_edid, 255u);
             tx_reading = 0u;
             tx_tries = 0u;
+            if (!hdmitx_limit_edid()) return;
+            tx_held = 1u;
             /* Same monitor again (e.g. it woke up): don't make the source reconnect */
-            if ((crc != tx_crc || edid_live_source() != EDID_SRC_MONITOR) && hdmitx_limit_edid()) {
+            if (crc != tx_crc || tx_stale || edid_live_source() != EDID_SRC_MONITOR) {
                 tx_crc = crc;
+                tx_stale = 0u;
                 hdmitx_dbg_reads++;
                 edid_apply_monitor(hdmitx_edid);
             }

@@ -100,7 +100,7 @@ static void reset(void) {
     live_src = EDID_SRC_BUILTIN;
     tx_crc = 0;
     locked = cs_now = 0; bpc_now = 8; clk_now = 0; phy_dead = phy_on_writes = fifo_n = drm_sends = 0; last_addr = 0;
-    tx_hdr = 0; rx_drm_left = 0; memset(tx_drm, 0, sizeof tx_drm);
+    tx_hdr = 0; tx_stale = 0; tx_held = 0; rx_drm_left = 0; memset(tx_drm, 0, sizeof tx_drm);
     memset(phy, 0, sizeof phy); memset(packet, 0, sizeof packet);
     hdmitx_init();
     plug(0);
@@ -358,9 +358,43 @@ static void test_hdr_edid(void) {
     CHECK(vsdb_byte(applied, 6) == 0x98 && vsdb_byte(applied, 7) == 60);  /* 10-bit (and 4:4:4), no 12-bit */
     hdmitx_set_hdr(5); run(3); CHECK(applies == 2);                        /* still on: nothing to do */
     hdmitx_set_hdr(0); run(3); CHECK(applies == 3 && !has_block(applied, blk, sizeof blk) && vsdb_byte(applied, 6) == 0x80);
-    plug(0); run(5); hdmitx_set_hdr(1); run(3); CHECK(applies == 3 && bursts == 96);
+    CHECK(bursts == 64);                                                   /* off needs no read */
+    plug(0); run(5); hdmitx_set_hdr(1); run(3); CHECK(applies == 3 && bursts == 64);
     plug(1); run(6); CHECK(applies == 4 && has_block(applied, blk, sizeof blk));
     memcpy(hdmitx_edid, monitor, 256); CHECK(hdmitx_limit_edid() && has_block(hdmitx_edid, blk, sizeof blk));
+}
+
+/* hdr off must reach the source whatever the monitor does: the setting saying off while the EDID
+ * still offers HDR would switch a console to HDR against the user's choice. */
+static void test_hdr_off_sticks(void) {
+    static const uint8_t blk[] = { 0xe6, 0x06, 0x05, 0x01, 0x63, 0x63, 0x39 };
+    uint8_t off[256];
+    int n;
+    reset(); make_monitor(); plug(1); run(6);
+    memcpy(off, applied, 256);                                             /* what a source gets with hdr off */
+    hdmitx_set_hdr(1); run(3); CHECK(has_block(applied, blk, sizeof blk));
+    /* the monitor is unplugged, then hdr off: taken out of the EDID kept from it, with no monitor to read */
+    plug(0); run(5); n = bursts;
+    hdmitx_set_hdr(0); run(3);
+    CHECK(!hdmitx_get_hdr() && !has_block(applied, blk, sizeof blk) && vsdb_byte(applied, 6) == 0x80 && bursts == n);
+    CHECK(!memcmp(applied, off, 256));                                     /* the same as a fresh read gives */
+    n = applies; plug(1); run(6); CHECK(applies == n);                     /* same monitor back: nothing new */
+    /* the same after the monitor woke up in between (a read that changed nothing) */
+    hdmitx_set_hdr(1); run(3); plug(0); run(5); plug(1); run(6); plug(0); run(5);
+    CHECK(has_block(applied, blk, sizeof blk));
+    hdmitx_set_hdr(0); run(3); CHECK(!memcmp(applied, off, 256));
+    /* hdr off while the monitor doesn't answer: nothing to go by (the failed reads overwrote the copy) */
+    plug(1); run(6); hdmitx_set_hdr(1); run(3); CHECK(has_block(applied, blk, sizeof blk));
+    plug(0); run(5); plug(1); dead = 1000; run(40);                        /* back, but its DDC is dead */
+    hdmitx_set_hdr(0); run(40);
+    CHECK(!hdmitx_get_hdr() && has_block(applied, blk, sizeof blk));       /* still offered... */
+    dead = 0; run(40); CHECK(has_block(applied, blk, sizeof blk));
+    hdmitx_set_hdr(0); run(3);                                             /* ...until hdr off is sent again */
+    CHECK(!has_block(applied, blk, sizeof blk) && !memcmp(applied, off, 256));
+    /* and hdr on with no monitor waits for one, then stays put */
+    plug(0); run(5); hdmitx_set_hdr(1); run(3); CHECK(!has_block(applied, blk, sizeof blk));
+    plug(1); run(6); CHECK(has_block(applied, blk, sizeof blk));
+    n = applies; hdmitx_set_hdr(1); run(3); CHECK(applies == n);
 }
 
 /* PB1.. (hex) of a DRM InfoFrame from the source, with version, length and checksum, "received" set */
@@ -376,6 +410,7 @@ static void drm_source(const char *pb) {
 /* PQ, BT.2020 primaries, D65, 1000 / 0.005 nits, MaxCLL 1000, MaxFALL 400 */
 #define DRM_PQ "02 00 c2 33 c4 86 4c 1d b8 0b d0 84 80 3e 13 3d 42 40 e8 03 32 00 e8 03 90 01"
 
+static void run_hdr(int ticks) { while (ticks--) { regs[RX_PKT_STS + 3] |= 0x40; run(1); } } /* the source keeps sending */
 static int drm_out(void) { return (regs[0xFB0E] & 0x04) != 0; }
 static int drm_is_rx(void) { return packet[2][0] == 1 && packet[2][1] == 0x87 && packet[2][2] == 26 && !memcmp(&packet[2][3], &regs[RX_DRM_PB], 27); }
 
@@ -400,13 +435,31 @@ static void test_drm(void) {
     CHECK(drm_out() && drm_sends == 3);
     source(RAW(148500), "00", "00"); run(1); drm_source(DRM_PQ); run(3);   /* DVI output: no InfoFrames */
     CHECK(hdmitx_dbg_out == OUT_ON && (regs[0xFB03] & 1) && !drm_out());
-    source(RAW(248875), AVI_1440P60); run(1); drm_source(DRM_PQ); run(3);
+    source(RAW(248875), AVI_1440P60); run(1); drm_source(DRM_PQ); run_hdr(3);
     CHECK(hdmitx_dbg_out == OUT_ON && drm_out() && drm_sends == 4);
     sends = hdmitx_dbg_starts;
     drm_source(DRM_PQ); locked = 0; run(1); CHECK(is_off() && !drm_out());  /* input lost */
-    drm_source(DRM_PQ); locked = 1; run(3);                                /* back: sent again */
+    drm_source(DRM_PQ); locked = 1; run_hdr(3);                            /* back: sent again */
     CHECK(hdmitx_dbg_starts == sends + 1 && drm_out() && drm_is_rx() && drm_sends == 5);
     drm_source(DRM_PQ); plug(0); run(5); CHECK(is_off() && !drm_out());    /* monitor gone */
+}
+
+/* A source that goes from HDR to SDR while it changes the mode: the output starts again within the
+ * 0.6 s the last DRM InfoFrame would still count, and the receiver still holds that one. It must
+ * not go out again. */
+static void test_drm_mode_change(void) {
+    int sends;
+    reset(); make_monitor(); plug(1); source(RAW(248875), AVI_1440P60); run(8);
+    drm_source(DRM_PQ); run_hdr(3); CHECK(hdmitx_dbg_out == OUT_ON && drm_out() && drm_sends == 1);
+    sends = hdmitx_dbg_starts;
+    regs[RX_PKT_STS + 3] |= 0x40;                                          /* its last one, then 1080p60 in SDR */
+    source(RAW(148500), "02 0d 10", "12 08 88 00 10 00 00 00 00 00 00 00 00");
+    for (int i = 0; i < 12; i++) { run(1); CHECK(!drm_out() && drm_sends == 1); }
+    CHECK(hdmitx_dbg_out == OUT_ON && hdmitx_dbg_starts == sends + 1 && !(regs[RX_PKT_STS + 3] & 0x40));
+    run_hdr(1); CHECK(drm_out() && drm_sends == 2);                        /* HDR again: sent at once */
+    /* the same when only the input drops out for a moment */
+    regs[RX_PKT_STS + 3] |= 0x40; locked = 0; run(1); locked = 1;
+    for (int i = 0; i < 12; i++) { run(1); CHECK(!drm_out() && drm_sends == 2); }
 }
 
 static void show(const char *name, const uint8_t *e) {
@@ -434,7 +487,7 @@ int main(int argc, char **argv) {
     }
     test_forward(); test_bad_links(); test_replug(); test_simple_monitors(); test_audio_block(); test_random(); test_output();
     test_output_changes();
-    test_hdr_edid(); test_drm();
+    test_hdr_edid(); test_hdr_off_sticks(); test_drm(); test_drm_mode_change();
     printf("hdmitx: all tests passed\n");
     return 0;
 }
