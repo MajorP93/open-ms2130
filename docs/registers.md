@@ -254,6 +254,8 @@ Drives HDMI OUT. The DDC and PHY I2C masters are laid out like the Synopsys Desi
 ## USB HID Vendor Protocol (Interface 4, Report ID 1, 8-byte feature reports)
 The interface is a standard HID interface (23-byte vendor report descriptor, one feature report) with an Interrupt IN endpoint `0x84` (MPS 64, `bInterval` 16, like stock) that never carries data. Linux `usbhid` refuses a HID interface without one ("couldn't find an input interrupt endpoint", logged again each time a libusb client released the interface), so it now binds as `hid-generic` (`/dev/hidrawN`). libusb clients (`ms213x_flash`, `open-ms2130-ctl`, `ms2130_reg`, llmon) detach it before claiming the interface.
 
+Both report framings are accepted. libusb clients send and read the 8 data bytes alone (`wLength` 8). The Windows HID stack (`HidD_SetFeature`/`HidD_GetFeature`, hidapi on Windows) and Linux hidraw put the report ID `0x01` in front of them (`wLength` 9): the firmware skips it in a SET_REPORT and puts it in front of a GET_REPORT reply. No command byte is `0x01`, so the two cannot be confused. Stock firmware accepts both as well.
+
 | Cmd | Direction | Meaning |
 | :--- | :--- | :--- |
 | `0xB5` | Set+Get | Read XDATA: `B5 <hi> <lo>` → response byte 3 |
