@@ -34,12 +34,14 @@ GitHub Actions runs **Firmware and host tests** for pull requests and pushes to 
 ```bash
 make CC=clang ctl test
 make BOARD=ms2130 verify
-python3 tools/stack_depth.py build --check
+python3 tools/stack_depth.py build --summary MS2130
 make BOARD=ms2131 verify
-python3 tools/stack_depth.py build-ms2131 --check
+python3 tools/stack_depth.py build-ms2131 --summary MS2131
 ```
 
 The HDMI transmitter and codec simulations run once on the host. Each board gets its own firmware build, checksum verification and stack check. The stack check fails if the call graph is incomplete, the linker report is missing stack information or estimated use exceeds the available bytes. CI never flashes a device.
+
+The Actions run summary shows the packed image size and each board's memory budget. Code flash excludes the image header and checksums. Internal RAM includes the allocated bytes in the linker map plus the estimated peak stack, so the stack row is already counted. Free internal RAM can be fragmented or outside the direct address range. Compare results from the same SDCC version because compiler versions produce different layouts.
 
 ### Code Size
 - **Per-file optimization flags** (`NOOPT_<file>` in the Makefile): each file gets the combination of `--nolospre --noinvariant --noinduction --nogcse` that makes it smallest, as far as the internal RAM allows (below). Re-check after big changes to a file.
