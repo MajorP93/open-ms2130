@@ -137,6 +137,8 @@ make flash   # or: ms213x_flash -w build/open_ms2130.bin
 ```
 `ms213x_flash -r` reads the whole 64 KiB but saves only header + code + checksums ([steve-m/ms213x_flash#4](https://github.com/steve-m/ms213x_flash/issues/4)). On MS2130 sticks tested so far that is the whole stock firmware (the USB serial is a fixed string in the image). **MS2131** cards store their own 8-digit serial one digit per byte at flash offset `0xFC40`, after the code ([#1](https://github.com/columna1/open-ms2130/issues/1)). A `-r` backup misses it, and the first flash from stock firmware erases it (stock erases the whole chip). Once open-ms2130 runs, its erase puts the serial back, but builds before that change erase it too. Make a full 64 KiB backup *before the first flash*, e.g. with `./ms2131.py backup backup.bin` from [ms2131-tools](https://github.com/nirbhayagga/ms2131-tools). `ms213x_flash -w backup.bin` writes and verifies a 64 KiB file in full, so restoring works the same as with a `-r` backup.
 
+ms213x_flash 0.10 exits with a non-zero code after a successful write (8 on Linux), so `make flash` reports an error such as `Error 8` although the flash is fine. The write is good when it prints `Successfully written and verified flash`.
+
 Unplug and replug the stick to boot the new firmware.
 
 ## Repository Layout
