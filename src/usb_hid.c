@@ -12,6 +12,7 @@
 #include "edid.h"
 #ifdef BOARD_MS2131
 #include "hdmitx.h"
+#include "codec.h"
 #endif
 #include "fw_version.h" /* generated into build/ by tools/gen_version.py */
 
@@ -245,6 +246,7 @@ static __xdata uint8_t setup_pkt[8];
 #define HID_CFG_FIT             0x05u  /* 1 = fit over-budget inputs (narrower SDRAM copy), 0 = OUT OF RANGE */
 #define HID_CFG_FIRST_COPY      0x06u  /* 1 = search for the first copy of a 30 fps game (2560x1440, low latency), 0 = don't */
 #define HID_CFG_HDR             0x07u  /* MS2131: 1 = pass the monitor's HDR support on to the source */
+#define HID_CFG_OUT_LEVEL       0x08u  /* MS2131 with a codec: output jack level (codec.h), unknown otherwise */
 #define HID_CFG_SAVED           0x80u
 #define HID_CFG_RESET_SAVED     0xFEu  /* set: clear every saved default; value = settings store state */
 
@@ -492,6 +494,14 @@ static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
             if (set) video_set_first_copy(val);
             hid_resp_buf[2] = video_get_first_copy();
             return;
+#ifdef BOARD_MS2131
+        case HID_CFG_OUT_LEVEL:
+            if (set) codec_set_out_level(val);
+            hid_resp_buf[2] = codec_get_out_level();
+            hid_resp_buf[3] = codec_dbg_present;
+            return;
+        case HID_CFG_SAVED | HID_CFG_OUT_LEVEL: field = SETTING_OUT_LEVEL; break;
+#endif
         case HID_CFG_SAVED | HID_CFG_LOW_LATENCY: field = SETTING_LOW_LATENCY; break;
         case HID_CFG_FORCE_USB2:
             hid_resp_buf[2] = dwc3_forced_hs;
