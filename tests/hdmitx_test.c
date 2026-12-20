@@ -402,7 +402,10 @@ static void test_hdr_off_sticks(void) {
     plug(1); run(6);
     /* and hdr off sent while a read is failing */
     hdmitx_set_hdr(1); run(3); CHECK(has_block(applied, blk, sizeof blk));
-    plug(0); run(5); plug(1); dead = 1000; run(4); tx_reading = 1; hdmitx_set_hdr(0); CHECK(has_block(applied, blk, sizeof blk));
+    /* run() only returns between reads, so make one hang: the flag is set by hand, and with the
+     * DDC dead the read then times out in the next run() */
+    plug(0); run(5); plug(1); dead = 1000; run(4);
+    tx_reading = 1; hdmitx_set_hdr(0); CHECK(has_block(applied, blk, sizeof blk));
     run(40); CHECK(!has_block(applied, blk, sizeof blk) && same_but_sums(applied, off));
     dead = 0; plug(0); run(5); plug(1); run(6);
     /* and hdr on with no monitor waits for one, then stays put */
