@@ -125,7 +125,7 @@ static void out_update(void) {
     ok = codec_write((2u << 1) | 1u, level);
     ok &= codec_write((3u << 1) | 1u, level);
     BUS_GIVE();
-    if (ok) out_written = level;        /* a write the codec missed is sent again at the next tick */
+    out_written = ok ? level : 0xFFu; /* force retry after a partial write */
 }
 
 void codec_set_out_level(uint8_t level) {
