@@ -278,7 +278,7 @@ Both report framings are accepted. libusb clients send and read the 8 data bytes
 
 | Page | Contents |
 | :--- | :--- |
-| `0` signal | `d0` flags: b0 HDMI locked, b1 +5V present, b2 TMDS clock stable (`0xE09C` bit 17), b3 UVC streaming, b4 NO SIGNAL screen active, b5 USB SuperSpeed, b6 UAC streaming, b7 pillarbox. `d1..2` input width, `d3..4` input height (0 when not locked), `d5` AVI colorspace (`0` RGB, `1` 4:2:2, `2` 4:4:4, `3` 4:2:0) |
+| `0` signal | `d0` flags: b0 HDMI locked, b1 +5V present (`0xE000` bits 27:24; on an MS2131 with board `MS2131_V1.2_20230416` it reads 1 with no cable in), b2 TMDS clock stable (`0xE09C` bit 17), b3 UVC streaming, b4 NO SIGNAL screen active, b5 USB SuperSpeed, b6 UAC streaming, b7 pillarbox. `d1..2` input width, `d3..4` input height (0 when not locked), `d5` AVI colorspace (`0` RGB, `1` 4:2:2, `2` 4:4:4, `3` 4:2:0) |
 | `1` timing | `d0..3` input frame period in 24 MHz ticks (`0xE160`, `0` = unknown; fps = 24e6 / ticks), `d4..5` raw `0xE09C` TMDS rate (TMDS kHz = raw × 375 / 64) |
 | `2` audio | `d0..3` detected HDMI ACR sample rate (Hz), `d4` UAC mute, `d5` UAC alt setting |
 | `3` output | `d0` UVC format index (`1` YUY2, `2` MJPEG), `d1` frame index (`1` 1080p, `2` 720p, `3` 1024×768, `4` 640×480), `d2..5` frame interval (100 ns) |
