@@ -9,9 +9,9 @@ handlers in the vector table (2 B return address + their own use) are added on t
 A call to usb_hid_poll() from inside itself only costs the guard (in_usb_poll returns at
 once); any other recursion is an error.
 
-    tools/stack_depth.py [build] [--path]
+    tools/stack_depth.py [build] [--path] [--check]
 
-Compare the result with "Stack starts at ... bytes available" in build/open_ms2130.mem.
+--check compares the result with the stack space in the linker's open_ms2130.mem.
 """
 import glob
 import re
@@ -35,6 +35,9 @@ def parse(build):
         for line in open(path, errors='replace'):
             if line[:1] not in ' \t\n;':
                 vectors = line.startswith('__interrupt_vect:')
+            elif vectors and line.lstrip().startswith('.area'):
+                # SDCC 4.2 follows the vectors with an unlabelled jump in GSFINAL.
+                vectors = False
             m = re.match(r'\s+ljmp\s+(_\w+)', line) if vectors else None
             if m and m.group(1) != '__sdcc_gsinit_startup':
                 handlers.add(m.group(1))
@@ -94,6 +97,17 @@ def main():
     print(f'worst-case stack: {total} bytes')
     if unknown:
         print('unknown callees, counted as', UNKNOWN, 'B:', ' '.join(sorted(unknown)))
+    if '--check' in sys.argv:
+        if '_main' not in calls or unknown:
+            sys.exit('incomplete call graph, cannot verify stack use')
+        with open(build + '/open_ms2130.mem') as f:
+            match = re.search(r'Stack starts at:.*?with\s+(\d+) bytes available', f.read())
+        if not match:
+            sys.exit('cannot find available stack space in the linker report')
+        available = int(match.group(1))
+        print(f'available stack: {available} bytes')
+        if total > available:
+            sys.exit(f'stack exceeds available space by {total - available} bytes')
     if '--path' in sys.argv:
         fn, active, used = '_main', frozenset(), 0
         while fn in calls and fn not in active:

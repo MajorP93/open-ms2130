@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firmware:
+    name: Firmware and host tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sdcc sdcc-libraries clang libusb-1.0-0-dev pkg-config
+          sdcc --version
+
+      - name: Build control tool and run HDMI and codec simulations
+        run: make CC=clang ctl test
+
+      - name: Build and verify MS2130
+        run: |
+          make -j2 BOARD=ms2130 verify
+          python3 tools/stack_depth.py build --check
+
+      - name: Build and verify MS2131
+        run: |
+          make -j2 BOARD=ms2131 verify
+          python3 tools/stack_depth.py build-ms2131 --check
