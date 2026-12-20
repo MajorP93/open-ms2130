@@ -10,6 +10,9 @@
 #include "video.h"
 #include "settings.h"
 #include "edid.h"
+#ifdef BOARD_MS2131
+#include "hdmitx.h"
+#endif
 #include "fw_version.h" /* generated into build/ by tools/gen_version.py */
 
 /*
@@ -241,6 +244,7 @@ static __xdata uint8_t setup_pkt[8];
 #define HID_CFG_HPD_ON_STREAM   0x04u  /* 1 = HPD high only while a UVC/UAC stream is open (stock), 0 = always */
 #define HID_CFG_FIT             0x05u  /* 1 = fit over-budget inputs (narrower SDRAM copy), 0 = OUT OF RANGE */
 #define HID_CFG_FIRST_COPY      0x06u  /* 1 = search for the first copy of a 30 fps game (2560x1440, low latency), 0 = don't */
+#define HID_CFG_HDR             0x07u  /* MS2131: 1 = pass the monitor's HDR support on to the source */
 #define HID_CFG_SAVED           0x80u
 #define HID_CFG_RESET_SAVED     0xFEu  /* set: clear every saved default; value = settings store state */
 
@@ -497,6 +501,13 @@ static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
         case HID_CFG_SAVED | HID_CFG_HPD_ON_STREAM: field = SETTING_HPD_ON_STREAM; break;
         case HID_CFG_SAVED | HID_CFG_FIT:           field = SETTING_FIT;           break;
         case HID_CFG_SAVED | HID_CFG_FIRST_COPY:    field = SETTING_FIRST_COPY;    break;
+#ifdef BOARD_MS2131
+        case HID_CFG_HDR:
+            if (set) hdmitx_set_hdr(val);
+            hid_resp_buf[2] = hdmitx_get_hdr();
+            return;
+        case HID_CFG_SAVED | HID_CFG_HDR:           field = SETTING_HDR;           break;
+#endif
         case HID_CFG_RESET_SAVED:
             /* Also drops the saved EDID; the live one stays until replug or "edid default" */
             if (set) {
