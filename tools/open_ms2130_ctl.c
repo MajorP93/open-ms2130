@@ -126,6 +126,9 @@ static uint32_t le32(const uint8_t *p) {
 #define HID_REPORT_ID 0x01 /* the firmware's report descriptor: one 8-byte feature report, ID 1 */
 #define HID_REPORT_MAX 65
 
+/* A change ran, but another program took its reply and reading the state back can't confirm it */
+#define HID_ERR_UNKNOWN_RESULT (-0x20000000) /* below every -(Win32 error code) */
+
 static HANDLE devh = INVALID_HANDLE_VALUE;
 static DWORD report_len = 9; /* report ID + 8 data bytes; HidP_GetCaps confirms it at open */
 
@@ -141,6 +144,12 @@ static void sleep_ms(long ms) { Sleep((DWORD)ms); }
 
 static const char *hid_strerror(int r) {
     static char msg[256];
+    if (r == HID_ERR_UNKNOWN_RESULT)
+        return "another program used the stick at the same moment: the change was made, but its result is "
+               "unknown (check it with 'settings', the setting's own command or 'edid info')";
+    if (-r == ERROR_SHARING_VIOLATION)
+        return "another program has the stick's HID interface open (llmon's settings window, ms2130_reg?): "
+               "close it and try again";
     DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, (DWORD)-r,
                              0, msg, sizeof(msg), NULL);
     while (n && (msg[n - 1] == '\n' || msg[n - 1] == '\r' || msg[n - 1] == '.')) msg[--n] = 0;
@@ -170,33 +179,76 @@ static int win_ioctl(DWORD code, uint8_t *buf, DWORD len, unsigned timeout_ms) {
     return err ? -(int)err : 0;
 }
 
-/* The reply echoes these ops (A1/A2/A3: op and page/key/sub; DA: op only). */
+/* Whether resp is the reply to cmd, for the requests whose reply echoes them: A1/A2 op and
+   page/key, A3 op and sub (and the offset for 01/02/04), DA op. Other replies can't be told
+   apart from another program's, so they always count as ours. */
 static int reply_matches(const uint8_t cmd[8], const uint8_t resp[8]) {
     switch (cmd[0]) {
-    case OP_STATUS: case OP_CONFIG: case OP_EDID: return resp[0] == cmd[0] && resp[1] == cmd[1];
+    case OP_STATUS: case OP_CONFIG: return resp[0] == cmd[0] && resp[1] == cmd[1];
+    case OP_EDID:
+        return resp[0] == cmd[0] && resp[1] == cmd[1]
+            && (cmd[1] == 0x00 || cmd[1] == 0x03 || resp[2] == cmd[2]);
     case 0xDA: return resp[0] == cmd[0];
     default: return 1;
     }
 }
 
-/* The Windows HID driver lets every program open the interface at once, so another program's
-   SET_REPORT can land between ours and our GET_REPORT, which then returns its reply. Where the
-   reply echoes the request, send the pair again (each of those requests can safely run twice). */
-static int hid_xfer(const uint8_t cmd[8], uint8_t resp[8], unsigned timeout_ms) {
+/* Requests that change nothing when run twice: reads, and EDID staging (RAM, at a fixed offset).
+   Setting writes (A2 with set = 1) and EDID apply (A3 03) can erase and program flash. */
+static int safe_to_resend(const uint8_t cmd[8]) {
+    switch (cmd[0]) {
+    case OP_STATUS: case 0xDA: return 1;
+    case OP_CONFIG: return cmd[2] == 0;
+    case OP_EDID: return cmd[1] != 0x03;
+    default: return 0;
+    }
+}
+
+static int hid_pair(const uint8_t cmd[8], uint8_t resp[8], unsigned timeout_ms) {
     uint8_t buf[HID_REPORT_MAX];
     int r;
+    memset(buf, 0, sizeof(buf));
+    buf[0] = HID_REPORT_ID;
+    memcpy(buf + 1, cmd, 8);
+    if ((r = win_ioctl(IOCTL_HID_SET_FEATURE, buf, report_len, timeout_ms)) < 0) return r;
+    memset(buf, 0, sizeof(buf));
+    buf[0] = HID_REPORT_ID;
+    if ((r = win_ioctl(IOCTL_HID_GET_FEATURE, buf, report_len, timeout_ms)) < 0) return r;
+    memcpy(resp, buf + 1, 8);
+    return 0;
+}
+
+/* The Windows HID driver lets every program open the interface at once, so another program's
+   SET_REPORT can land between ours and our GET_REPORT, which then returns its reply.
+   - Requests that are safe to run twice are sent again, up to 4 times in all.
+   - A change has already run when its reply goes missing (the firmware acts on the SET), so it
+     is never sent again. Its outcome is read instead: an EDID apply's result, live source and
+     saved state are on the info page (A3 00); a setting is read back and counts as written if
+     it now has the requested value. Otherwise: HID_ERR_UNKNOWN_RESULT.
+   A reply that still doesn't match goes to the caller, whose answer is "op not supported". */
+static int hid_xfer(const uint8_t cmd[8], uint8_t resp[8], unsigned timeout_ms) {
+    int r;
     for (int attempt = 0; attempt < 4; attempt++) {
-        memset(buf, 0, sizeof(buf));
-        buf[0] = HID_REPORT_ID;
-        memcpy(buf + 1, cmd, 8);
-        if ((r = win_ioctl(IOCTL_HID_SET_FEATURE, buf, report_len, timeout_ms)) < 0) return r;
-        memset(buf, 0, sizeof(buf));
-        buf[0] = HID_REPORT_ID;
-        if ((r = win_ioctl(IOCTL_HID_GET_FEATURE, buf, report_len, timeout_ms)) < 0) return r;
-        memcpy(resp, buf + 1, 8);
-        if (reply_matches(cmd, resp)) break;
+        if ((r = hid_pair(cmd, resp, timeout_ms)) < 0) return r;
+        if (reply_matches(cmd, resp)) return 0;
+        if (!safe_to_resend(cmd)) break;
     }
-    return 0; /* a reply that still doesn't match is the caller's "op not supported" */
+    if (safe_to_resend(cmd)) return 0;
+    if (cmd[0] == OP_EDID) { /* A3 03 apply */
+        uint8_t q[8] = { OP_EDID, 0x00 }, info[8];
+        if ((r = hid_xfer(q, info, CTRL_TIMEOUT_MS)) < 0) return r;
+        if (!reply_matches(q, info)) return 0;
+        uint8_t out[8] = { OP_EDID, 0x03, info[5], info[2], info[3] };
+        memcpy(resp, out, 8);
+        return 0;
+    }
+    /* A2 set: read the setting back */
+    uint8_t q[8] = { OP_CONFIG, cmd[1], 0, 0 }, now[8];
+    if ((r = hid_xfer(q, now, CTRL_TIMEOUT_MS)) < 0) return r;
+    if (!reply_matches(q, now)) return 0;
+    if (cmd[1] == CFG_RESET_SAVED || now[3] != 1 || now[2] != cmd[3]) return HID_ERR_UNKNOWN_RESULT;
+    memcpy(resp, now, 8); /* result byte 0: the requested value is in place */
+    return 0;
 }
 
 static void utf8_of(const wchar_t *w, char *out, int n) {
@@ -212,8 +264,9 @@ static int is_if4(const wchar_t *path) {
     return wcsstr(low, L"&mi_04") != NULL;
 }
 
-/* Open the stick whose iSerial matches `serial` (if given), else the index-th stick. */
-static int open_device(const char *serial, int index, int list_only) {
+/* Open the stick whose iSerial matches `serial` (if given), else the index-th stick. exclusive:
+   no other program may open the interface meanwhile (fails if one has it open already). */
+static int open_device(const char *serial, int index, int list_only, int exclusive) {
     GUID guid;
     HidD_GetHidGuid(&guid);
     HDEVINFO set = SetupDiGetClassDevsW(&guid, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
@@ -261,8 +314,9 @@ static int open_device(const char *serial, int index, int list_only) {
         if (list_only) {
             printf("%d: serial %s\n", seen, sn);
         } else if (serial ? strcmp(sn, serial) == 0 : seen == index) {
-            devh = CreateFileW(d->DevicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                               NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+            devh = CreateFileW(d->DevicePath, GENERIC_READ | GENERIC_WRITE,
+                               exclusive ? 0 : FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                               FILE_FLAG_OVERLAPPED, NULL);
             if (devh == INVALID_HANDLE_VALUE) {
                 fprintf(stderr, "Stick %s: cannot open its HID interface: %s\n", sn,
                         hid_strerror(-(int)GetLastError()));
@@ -325,8 +379,10 @@ static int hid_xfer(const uint8_t cmd[8], uint8_t resp[8], unsigned timeout_ms) 
     return r < 0 ? r : 0;
 }
 
-/* Open the stick whose iSerial matches `serial` (if given), else the index-th stick. */
-static int open_device(const char *serial, int index, int list_only) {
+/* Open the stick whose iSerial matches `serial` (if given), else the index-th stick. The claim
+   is always exclusive among libusb programs, so `exclusive` changes nothing here. */
+static int open_device(const char *serial, int index, int list_only, int exclusive) {
+    (void)exclusive;
     libusb_device **list;
     ssize_t n = libusb_get_device_list(NULL, &list);
     int seen = 0, ret = -1;
@@ -1348,11 +1404,13 @@ int main(int argc, char **argv) {
     }
     if (hid_init() < 0) return 1;
     if (strcmp(cmd, "list") == 0) {
-        ret = open_device(NULL, 0, 1) == 0 ? 0 : 1;
+        ret = open_device(NULL, 0, 1, 0) == 0 ? 0 : 1;
         hid_exit();
         return ret;
     }
-    if (open_device(serial, index, 0) < 0) {
+    /* flashread: the 0xF7 replies are raw bytes, which can't be told apart from another program's
+       reply, so on Windows nobody else may use the interface meanwhile */
+    if (open_device(serial, index, 0, strcmp(cmd, "flashread") == 0) < 0) {
         hid_exit();
         return 1;
     }

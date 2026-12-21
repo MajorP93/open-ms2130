@@ -94,6 +94,13 @@ $(B)/open-ms2130-ctl: tools/open_ms2130_ctl.c | $(B)
 $(B)/open-ms2130-ctl.exe: tools/open_ms2130_ctl.c | $(B)
 	$(WIN_CC) -O2 -Wall -Wextra -static $< -o $@ -lsetupapi -lhid
 
+# The CLI's Windows HID transport against a simulated stick with another program on the
+# interface (built for Windows, run under Wine; natively in MSYS2 with WINE=)
+WINE ?= wine
+ctl-win-test: tests/ctl_win_test.c tools/open_ms2130_ctl.c | $(B)
+	$(WIN_CC) -O1 -Wall -Wextra -static tests/ctl_win_test.c -o $(B)/ctl_win_test.exe -lsetupapi -lhid
+	$(WINE) $(B)/ctl_win_test.exe
+
 # Host-side test of the HDMI OUT hot-plug / EDID code with simulated registers
 TEST_CC = $(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= '-D__interrupt(n)=' -D__naked= -DBOARD_MS2131 -Isrc
 test: tests/hdmitx_test.c tests/codec_test.c src/hdmitx.c src/hdmitx.h src/codec.c src/codec.h | $(B)
@@ -105,5 +112,5 @@ test: tests/hdmitx_test.c tests/codec_test.c src/hdmitx.c src/hdmitx.h src/codec
 clean:
 	rm -rf build build-ms2131
 
-.PHONY: all verify flash ctl ctl-win test clean FORCE
+.PHONY: all verify flash ctl ctl-win ctl-win-test test clean FORCE
 FORCE:
