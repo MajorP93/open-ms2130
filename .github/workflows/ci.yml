@@ -15,7 +15,15 @@ concurrency:
 
 jobs:
   firmware:
-    name: Firmware and host tests
+    name: SDCC ${{ matrix.sdcc }} (${{ matrix.role }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdcc: '4.2.0'
+            role: compatibility
+          - sdcc: '4.6.0'
+            role: release
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -24,13 +32,30 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install build dependencies
+      - name: Install Ubuntu SDCC and host dependencies
+        if: matrix.role == 'compatibility'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends sdcc sdcc-libraries clang libusb-1.0-0-dev pkg-config
-          sdcc --version
+
+      - name: Install upstream release compiler
+        if: matrix.role == 'release'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o sdcc.tar.bz2 \
+            https://downloads.sourceforge.net/project/sdcc/sdcc-linux-amd64/4.6.0/sdcc-4.6.0-amd64-unknown-linux2.5.tar.bz2
+          echo 'f6b929c62ed3082a26087885e0f1f9bf41878602ef1f57e40b11b4a01bf4f366  sdcc.tar.bz2' | sha256sum -c -
+          tar -xjf sdcc.tar.bz2
+          echo "$RUNNER_TEMP/sdcc-4.6.0/bin" >> "$GITHUB_PATH"
+
+      - name: Verify compiler and label memory reports
+        run: |
+          sdcc --version | tee "$RUNNER_TEMP/sdcc-version"
+          grep -F ' ${{ matrix.sdcc }} #' "$RUNNER_TEMP/sdcc-version"
+          echo '## SDCC ${{ matrix.sdcc }} (${{ matrix.role }})' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build control tool and run HDMI and codec simulations
+        if: matrix.role == 'compatibility'
         run: make CC=clang ctl test
 
       - name: Build and verify MS2130
@@ -42,3 +67,13 @@ jobs:
         run: |
           make -j2 BOARD=ms2131 verify
           python3 tools/stack_depth.py build-ms2131 --summary MS2131
+
+  # Keep a single required check even when the compiler matrix changes.
+  checks:
+    name: Firmware and host tests
+    needs: firmware
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every compiler job to pass
+        run: test "${{ needs.firmware.result }}" = success
