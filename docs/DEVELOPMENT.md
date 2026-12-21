@@ -28,6 +28,23 @@ make clean all
 ```
 This compiles all `src/*.c` modules with SDCC to `build/*.asm`, assembles them with `sdas8051` (for the listing), shares repeated code with `tools/outline.py`, assembles them again, links `build/open_ms2130.ihx`, packs `build/open_ms2130.bin` with the `3C C3` header and checksums, and runs `tools/pack_fw.py --verify`.
 
+### Continuous integration
+GitHub Actions runs **Firmware and host tests** for pull requests and pushes to `main`. To reproduce the checks in a clean checkout with SDCC, Python 3, Clang, pkg-config and the libusb-1.0 development files installed, run
+
+```bash
+make CC=clang ctl test
+make BOARD=ms2130 verify
+python3 tools/stack_depth.py build --summary MS2130
+make BOARD=ms2131 verify
+python3 tools/stack_depth.py build-ms2131 --summary MS2131
+```
+
+CI runs both boards in parallel compiler jobs. Ubuntu 24.04 supplies SDCC 4.2.0 for minimum-version compatibility. The release job uses the checksum-verified upstream SDCC 4.6.0 archive. Run the firmware commands above with each version on `PATH` to reproduce both reports. The **Firmware and host tests** check requires both jobs to pass.
+
+The HDMI transmitter and codec simulations run once in the compatibility job. Each board gets its own firmware build, checksum verification and stack check. The stack check fails if the call graph is incomplete, the linker report is missing stack information or estimated use exceeds the available bytes. CI never flashes a device.
+
+The Actions run summary groups reports by SDCC version and shows the packed image size and each board's memory budget. Code flash excludes the image header and checksums. Internal RAM includes the allocated bytes in the linker map plus the estimated peak stack, so the stack row is already counted. Free internal RAM can be fragmented or outside the direct address range. Compare results from the same SDCC version because compiler versions produce different layouts.
+
 ### Code Size
 - **Per-file optimization flags** (`NOOPT_<file>` in the Makefile): each file gets the combination of `--nolospre --noinvariant --noinduction --nogcse` that makes it smallest, as far as the internal RAM allows (below). Re-check after big changes to a file.
 - **`tools/outline.py`** moves runs of plain instructions (moves, arithmetic, XDATA loads/stores: no jumps, labels, stack or `@r0/@r1`) that occur often enough in one `.asm` file into helpers ending in `ret`, and puts an `lcall` in each place: ~1,730 calls, ~6.3 KB. Three passes, so a helper can call an earlier one (up to 6 B of stack, counted by `tools/stack_depth.py`). It runs after SDCC's own optimizer: an SDCC `--peep-file` rule doing the same was wrong, because the peephole liveness assumes a call reads no `r0`–`r7` and dropped the register moves feeding the shared code. Before writing, it expands the calls again and compares with SDCC's output. Each call adds an `lcall`/`ret`, so the functions in `OUTLINE_KEEP` (Makefile: the main loop's steady-state path while streaming, what it calls every frame or at 10 Hz, and the register accessors) keep the inline code: shortened too, they made the 2560×1440 genlock see 2–4× as many late events (`gl_dbg_late_in`/`_out`, passes over 250 us) and tear 3 frames in a row about once per 2,000 frames (Pi `1440p60` counter, `tools/check_counter.py`); kept inline it matches HEAD (late events 0–6 per 900 frames, no tears after lock-in in 7,200). Add a function there when it joins that path.
