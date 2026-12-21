@@ -24,7 +24,7 @@ static BOOL WINAPI sim_ioctl(HANDLE, DWORD, LPVOID, DWORD, LPVOID, DWORD, LPDWOR
 /* --- the simulated stick (the subset of usb_hid.c the transport needs) --- */
 static uint8_t reply[8], staged[256], live_edid[256];
 static uint8_t saved_val = SAVED_UNSET, store_ok = 1, last_result, apply_result;
-static int sets, applies, saves, intrude_at = -1;
+static int sets, applies, saves, intrude_at = -1, intrude_left;
 static uint8_t intruder[8];
 
 static void sim_set(const uint8_t *c) {
@@ -59,7 +59,10 @@ static BOOL WINAPI sim_ioctl(HANDLE h, DWORD code, LPVOID in, DWORD in_len, LPVO
     CHECK(in_len == 9 && b[0] == HID_REPORT_ID);
     if (code == IOCTL_HID_SET_FEATURE) {
         sim_set(b + 1);
-        if (sets++ == intrude_at) sim_set(intruder); /* the other program's SET lands here */
+        if (sets++ >= intrude_at && intrude_left > 0) {
+            intrude_left--;
+            sim_set(intruder);
+        }
     } else {
         CHECK(code == IOCTL_HID_GET_FEATURE && out == in);
         memcpy(b + 1, reply, 8);
@@ -71,6 +74,7 @@ static BOOL WINAPI sim_ioctl(HANDLE h, DWORD code, LPVOID in, DWORD in_len, LPVO
 static void reset(int at, const uint8_t other[8]) {
     sets = applies = saves = 0;
     intrude_at = at;
+    intrude_left = at >= 0;
     memcpy(intruder, other, 8);
 }
 
@@ -124,8 +128,72 @@ static void test_upload(void) {
     CHECK(memcmp(staged, e, 256) == 0);
 }
 
+static void test_contention(void) {
+    uint8_t d[6], v;
+    const uint8_t empty[8] = {0};
+    char *args[] = { "-30" };
+    reset(0, status4);
+    intrude_left = 3;
+    CHECK(read_page(0, d) == 0 && sets == 4);
+    reset(0, status4);
+    intrude_left = 4;
+    CHECK(jack_level_cmd(0, NULL, 0) == HID_ERR_BUSY && sets == 4);
+    CHECK(config_op(CFG_OUT_LEVEL, 0, 0, &v) == 1); /* genuinely unsupported */
+    reset(0, status4);
+    intrude_left = 5;
+    CHECK(jack_level_cmd(1, args, 0) == HID_ERR_UNKNOWN_RESULT && sets == 5);
+    reset(0, status4);
+    intrude_left = 5;
+    CHECK(config_op(CFG_SAVED | CFG_PILLARBOX, 1, 1, &v) == HID_ERR_UNKNOWN_RESULT);
+    CHECK(saves == 1 && sets == 5);
+    reset(0, status4);
+    intrude_left = 5;
+    CHECK(edid_apply_op(EDID_APPLY_SAVE) == HID_ERR_UNKNOWN_RESULT);
+    CHECK(applies == 1 && sets == 5);
+    reset(0, empty);
+    intrude_left = 9;
+    CHECK(read_page(0, d) == HID_ERR_ZERO_REPLY);
+    CHECK(jack_level_cmd(1, args, 0) == HID_ERR_ZERO_REPLY);
+}
+
+/* Mutex ownership is recursive on one thread, so probe from a second one. */
+static DWORD WINAPI probe_mutex(void *path) {
+    HANDLE h = open_mutex(path);
+    CHECK(h != NULL);
+    DWORD result = WaitForSingleObject(h, 0);
+    if (result == WAIT_OBJECT_0) CHECK(ReleaseMutex(h));
+    CloseHandle(h);
+    return result;
+}
+
+static DWORD probe(wchar_t *path) {
+    DWORD result;
+    HANDLE thread = CreateThread(NULL, 0, probe_mutex, path, 0, NULL);
+    CHECK(thread && WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0);
+    CHECK(GetExitCodeThread(thread, &result));
+    CloseHandle(thread);
+    return result;
+}
+
+static void test_mutex(void) {
+    wchar_t path[64];
+    swprintf(path, 64, L"HID-test-%lu", GetCurrentProcessId());
+    device_mutex = open_mutex(path);
+    CHECK(device_mutex && hid_claim() == 0);
+    path[0] = 'h';
+    CHECK(probe(path) == WAIT_TIMEOUT);
+    path[0] = 'x';
+    CHECK(probe(path) == WAIT_OBJECT_0);
+    hid_release();
+    path[0] = 'h';
+    CHECK(probe(path) == WAIT_OBJECT_0);
+    hid_close();
+}
+
 int main(void) {
+    test_mutex();
     devh = (HANDLE)1;
+    test_contention();
     test_edid_apply_once();
     test_setting_once();
     test_reads_retried();

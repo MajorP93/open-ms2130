@@ -111,8 +111,8 @@ static uint32_t le32(const uint8_t *p) {
  *   open_device             find and open a stick (see below), hid_close undoes it
  *   hid_xfer                one SET_REPORT + GET_REPORT feature pair (8 data bytes each)
  *   hid_claim / hid_release hold IF 4 only while talking, so `watch` leaves gaps for llmon
- *                           (no-ops on Windows, whose HID driver shares the interface)
- *   hid_gone                the stick was unplugged
+ *                           (Windows: a per-device mutex shared by cooperating clients)
+ *   retry_claim             whether watch should wait and try again
  */
 #ifdef _WIN32
 
@@ -129,24 +129,57 @@ static uint32_t le32(const uint8_t *p) {
 /* A change ran, but another program took its reply and reading the state back can't confirm it */
 #define HID_ERR_UNKNOWN_RESULT (-0x20000000) /* below every -(Win32 error code) */
 
+#define HID_ERR_BUSY (-0x20000001)
+#define HID_ERR_ZERO_REPLY (-0x20000002)
+
+static HANDLE device_mutex;
+static int claimed;
 static HANDLE devh = INVALID_HANDLE_VALUE;
 static DWORD report_len = 9; /* report ID + 8 data bytes; HidP_GetCaps confirms it at open */
 
 static int hid_init(void) { return 0; }
 static void hid_exit(void) {}
-static int hid_claim(void) { return 0; }
-static void hid_release(void) {}
-static int hid_gone(int r) {
-    return -r == ERROR_DEVICE_NOT_CONNECTED || -r == ERROR_FILE_NOT_FOUND || -r == ERROR_BAD_COMMAND
-        || -r == ERROR_GEN_FAILURE;
+
+/* One lock per HID interface in this Windows session. Hash the path so names stay
+   short even when the serial is unavailable. See docs/DEVELOPMENT.md. */
+static HANDLE open_mutex(const wchar_t *path) {
+    uint64_t hash = UINT64_C(14695981039346656037);
+    char name[64];
+    for (; *path; ++path) {
+        wchar_t c = *path;
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        hash = (hash ^ c) * UINT64_C(1099511628211);
+    }
+    snprintf(name, sizeof(name), "Local\\open-ms2130-hid-%016llx", (unsigned long long)hash);
+    return CreateMutexA(NULL, FALSE, name);
 }
+
+static int hid_claim(void) {
+    DWORD result = WaitForSingleObject(device_mutex, 3000);
+    if (result == WAIT_TIMEOUT) return HID_ERR_BUSY;
+    if (result == WAIT_FAILED) return -(int)GetLastError();
+    /* WAIT_ABANDONED also grants ownership, e.g. after Ctrl+C in watch. */
+    claimed = 1;
+    return 0;
+}
+
+static void hid_release(void) {
+    if (claimed) ReleaseMutex(device_mutex);
+    claimed = 0;
+}
+
+static int retry_claim(int r) { return r == HID_ERR_BUSY; }
 static void sleep_ms(long ms) { Sleep((DWORD)ms); }
 
 static const char *hid_strerror(int r) {
     static char msg[256];
+    if (r == HID_ERR_BUSY)
+        return "device busy, another program may be using the HID interface. Try again";
+    if (r == HID_ERR_ZERO_REPLY)
+        return "empty HID replies. Check the firmware version. Windows needs the report ID fix "
+               "(7083cd8). Reflash if using older firmware";
     if (r == HID_ERR_UNKNOWN_RESULT)
-        return "another program used the stick at the same moment: the change was made, but its result is "
-               "unknown (check it with 'settings', the setting's own command or 'edid info')";
+        return "could not confirm the change. Check the setting or 'edid info' before trying again";
     if (-r == ERROR_SHARING_VIOLATION)
         return "another program has the stick's HID interface open (llmon's settings window, ms2130_reg?): "
                "close it and try again";
@@ -218,36 +251,40 @@ static int hid_pair(const uint8_t cmd[8], uint8_t resp[8], unsigned timeout_ms) 
     return 0;
 }
 
-/* The Windows HID driver lets every program open the interface at once, so another program's
-   SET_REPORT can land between ours and our GET_REPORT, which then returns its reply.
-   - Requests that are safe to run twice are sent again, up to 4 times in all.
-   - A change has already run when its reply goes missing (the firmware acts on the SET), so it
-     is never sent again. Its outcome is read instead: an EDID apply's result, live source and
-     saved state are on the info page (A3 00); a setting is read back and counts as written if
-     it now has the requested value. Otherwise: HID_ERR_UNKNOWN_RESULT.
-   A reply that still doesn't match goes to the caller, whose answer is "op not supported". */
+/* Other programs may ignore the mutex. Retry reads and EDID staging with
+   jitter to avoid another client's burst of status requests. Old firmware
+   returns all zeros. A foreign reply is evidence of contention instead. */
+static void retry_pause(void) {
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    Sleep(5 + ((now.LowPart ^ GetCurrentProcessId()) % 16));
+}
+
 static int hid_xfer(const uint8_t cmd[8], uint8_t resp[8], unsigned timeout_ms) {
-    int r;
+    static const uint8_t empty[8] = {0};
+    int r, foreign = 0;
     for (int attempt = 0; attempt < 4; attempt++) {
+        if (attempt) retry_pause();
         if ((r = hid_pair(cmd, resp, timeout_ms)) < 0) return r;
         if (reply_matches(cmd, resp)) return 0;
+        if (memcmp(resp, empty, sizeof(empty))) foreign = 1;
         if (!safe_to_resend(cmd)) break;
     }
-    if (safe_to_resend(cmd)) return 0;
-    if (cmd[0] == OP_EDID) { /* A3 03 apply */
-        uint8_t q[8] = { OP_EDID, 0x00 }, info[8];
-        if ((r = hid_xfer(q, info, CTRL_TIMEOUT_MS)) < 0) return r;
-        if (!reply_matches(q, info)) return 0;
-        uint8_t out[8] = { OP_EDID, 0x03, info[5], info[2], info[3] };
+    if (safe_to_resend(cmd)) return foreign ? HID_ERR_BUSY : HID_ERR_ZERO_REPLY;
+
+    /* The SET may already have changed flash. Only retry the readback. */
+    retry_pause();
+    uint8_t q[8] = { cmd[0], cmd[0] == OP_EDID ? 0 : cmd[1] }, now[8];
+    r = hid_xfer(q, now, CTRL_TIMEOUT_MS);
+    if (r == HID_ERR_ZERO_REPLY && !foreign) return r;
+    if (r < 0) return HID_ERR_UNKNOWN_RESULT;
+    if (cmd[0] == OP_EDID) { /* A3 00 reports the last apply result, source and saved state */
+        uint8_t out[8] = { OP_EDID, 0x03, now[5], now[2], now[3] };
         memcpy(resp, out, 8);
         return 0;
     }
-    /* A2 set: read the setting back */
-    uint8_t q[8] = { OP_CONFIG, cmd[1], 0, 0 }, now[8];
-    if ((r = hid_xfer(q, now, CTRL_TIMEOUT_MS)) < 0) return r;
-    if (!reply_matches(q, now)) return 0;
     if (cmd[1] == CFG_RESET_SAVED || now[3] != 1 || now[2] != cmd[3]) return HID_ERR_UNKNOWN_RESULT;
-    memcpy(resp, now, 8); /* result byte 0: the requested value is in place */
+    memcpy(resp, now, 8);
     return 0;
 }
 
@@ -330,7 +367,18 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
                         report_len = caps.FeatureReportByteLength;
                     HidD_FreePreparsedData(pp);
                 }
-                ret = 0;
+                device_mutex = open_mutex(d->DevicePath);
+                int r = device_mutex ? hid_claim() : -(int)GetLastError();
+                if (r < 0) {
+                    fprintf(stderr, "Stick %s: %s\n", sn, hid_strerror(r));
+                    if (device_mutex) CloseHandle(device_mutex);
+                    device_mutex = NULL;
+                    CloseHandle(devh);
+                    devh = INVALID_HANDLE_VALUE;
+                    failed = 1;
+                } else {
+                    ret = 0;
+                }
             }
         }
         seen++;
@@ -345,6 +393,9 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
 }
 
 static void hid_close(void) {
+    hid_release();
+    if (device_mutex) CloseHandle(device_mutex);
+    device_mutex = NULL;
     if (devh != INVALID_HANDLE_VALUE) CloseHandle(devh);
     devh = INVALID_HANDLE_VALUE;
 }
@@ -357,7 +408,7 @@ static int hid_init(void) { return libusb_init(NULL); }
 static void hid_exit(void) { libusb_exit(NULL); }
 static int hid_claim(void) { return libusb_claim_interface(devh, HID_IF); }
 static void hid_release(void) { libusb_release_interface(devh, HID_IF); }
-static int hid_gone(int r) { return r == LIBUSB_ERROR_NO_DEVICE; }
+static int retry_claim(int r) { return r != LIBUSB_ERROR_NO_DEVICE; }
 static const char *hid_strerror(int r) { return libusb_strerror(r); }
 static void sleep_ms(long ms) {
     struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
@@ -602,18 +653,24 @@ static int settings_cmd(int argc, char **argv, int argi) {
            d[0] < 3 ? st[d[0]] : "?", le16(d + 1), d[5]);
     printf("latency    : %s\n", saved_name(d[3], "low (single-buffer, can tear)", "tearfree (double-buffer)"));
     printf("pillarbox  : %s\n", saved_name(d[4], "on (pillarbox/letterbox)", "off (stretch)"));
-    if (config_op((uint8_t)(CFG_FORCE_USB2 | CFG_SAVED), 0, 0, &v) == 0)
+    if ((r = config_op((uint8_t)(CFG_FORCE_USB2 | CFG_SAVED), 0, 0, &v)) == 0)
         printf("usb2       : %s\n", saved_name(v, "on (force USB 2.0 High-Speed)", "off (SuperSpeed capable)"));
-    if (config_op((uint8_t)(CFG_HPD_ON_STREAM | CFG_SAVED), 0, 0, &v) == 0)
+    else if (r < 0) return r;
+    if ((r = config_op((uint8_t)(CFG_HPD_ON_STREAM | CFG_SAVED), 0, 0, &v)) == 0)
         printf("hpd        : %s\n", saved_name(v, HPD_ON_DESC, HPD_OFF_DESC));
-    if (config_op((uint8_t)(CFG_FIT | CFG_SAVED), 0, 0, &v) == 0)
+    else if (r < 0) return r;
+    if ((r = config_op((uint8_t)(CFG_FIT | CFG_SAVED), 0, 0, &v)) == 0)
         printf("fit        : %s\n", saved_name(v, FIT_ON_DESC, FIT_OFF_DESC));
-    if (config_op((uint8_t)(CFG_FIRST_COPY | CFG_SAVED), 0, 0, &v) == 0)
+    else if (r < 0) return r;
+    if ((r = config_op((uint8_t)(CFG_FIRST_COPY | CFG_SAVED), 0, 0, &v)) == 0)
         printf("first-copy : %s\n", saved_name(v, FC_ON_DESC, FC_OFF_DESC));
-    if (config_op((uint8_t)(CFG_HDR | CFG_SAVED), 0, 0, &v) == 0)
+    else if (r < 0) return r;
+    if ((r = config_op((uint8_t)(CFG_HDR | CFG_SAVED), 0, 0, &v)) == 0)
         printf("hdr        : %s\n", saved_name(v, HDR_ON_DESC, HDR_OFF_DESC));
-    if (config_op((uint8_t)(CFG_OUT_LEVEL | CFG_SAVED), 0, 0, &v) == 0)
+    else if (r < 0) return r;
+    if ((r = config_op((uint8_t)(CFG_OUT_LEVEL | CFG_SAVED), 0, 0, &v)) == 0)
         printf("jack-level : %s\n", level_name(v));
+    else if (r < 0) return r;
     return 0;
 }
 
@@ -1480,12 +1537,18 @@ int main(int argc, char **argv) {
         hid_release();
         for (;;) {
             if ((r = hid_claim()) < 0) {
-                if (hid_gone(r)) break;
+                if (!retry_claim(r)) break;
                 sleep_ms(ms); /* someone else is mid-transaction; try next tick */
                 continue;
             }
             r = read_status(&s);
             hid_release();
+#ifdef _WIN32
+            if (r == HID_ERR_BUSY) {
+                sleep_ms(ms);
+                continue;
+            }
+#endif
             if (r != 0) break;
             printf("\033[H\033[2J");
             print_status(&s);
@@ -1501,11 +1564,6 @@ int main(int argc, char **argv) {
     }
     if (r == 1) {
         fprintf(stderr, "Device does not answer this open-ms2130 HID op (stock or older firmware?)\n");
-#ifdef _WIN32
-        /* Windows always sends the report ID in front (9 bytes); firmware before 7083cd8
-           took it for the op code and answered zeros, while libusb on Linux still works */
-        fprintf(stderr, "On Windows this needs firmware from 2026-12-19 or newer (report ID fix): reflash it\n");
-#endif
         ret = 1;
     } else if (r == 2) {
         usage(argv[0]);
