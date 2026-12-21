@@ -60,7 +60,7 @@ One setting trades latency against guaranteed whole frames. What it does depends
 The `2560×1440` times are from the source's page flip to the start of the UVC frame (`1440p60` input, 30 fps YUY2 output, one setup); your viewer and display add their own. A frame is complete, and can be shown, when its last line has arrived: 31.6 ms after its start with `tearfree`, **26.0 ms** with `low` (23.0 ms from a 1440p50 input; USB 3.0 only). That needs ~360 MB/s from the USB port for part of each frame; if it can't keep up, the stick reads a bit slower after a second or two (27.7 ms). In older firmware the setting had no effect at `2560×1440`.
 
 ```bash
-make ctl                                      # builds build/open-ms2130-ctl (needs libusb-1.0)
+make ctl                                      # builds build/open-ms2130-ctl (needs libusb-1.0; Windows: see below)
 build/open-ms2130-ctl latency                 # show the current mode
 build/open-ms2130-ctl latency low             # switch now, also while streaming
 build/open-ms2130-ctl latency low --save      # and keep it as the boot default
@@ -141,6 +141,15 @@ ms213x_flash 0.10 exits with a non-zero code after a successful write (8 on Linu
 
 Unplug and replug the stick to boot the new firmware.
 
+### `open-ms2130-ctl` on Windows
+The control CLI uses the Windows HID driver that already serves the stick, so it needs no libusb, no Zadig and no driver change, and it can run while a viewer or llmon uses the stick. Build one static `open-ms2130-ctl.exe` (Windows 10 or newer) by cross-compiling from Linux, or natively in MSYS2:
+```bash
+make ctl-win                                          # mingw-w64 (Debian/Ubuntu: gcc-mingw-w64-x86-64)
+make ctl-win WIN_CC="zig cc -target x86_64-windows-gnu"  # or with zig
+make ctl                                              # in an MSYS2 UCRT64 shell: pacman -S mingw-w64-ucrt-x86_64-gcc make
+```
+The commands are the same as on Linux. `list` shows each stick's serial number, with no bus/address numbers.
+
 ## Repository Layout
 - `src/main.c` — Safe-boot initialization order and non-blocking USB + HDMI poll loop
 - `src/spi_flash.c` / `.h` — Hardware SPI NOR flash controller (`SFR 0xC7`–`0xCA`, `P2.2`)
@@ -154,7 +163,7 @@ Unplug and replug the stick to boot the new firmware.
 - `src/hdmirx.c` / `.h` — Built-in EDID, Synopsys DWC HDMI RX, Gen3 TMDS PHY I2C lock, hot-plug detection & live EDID reload (HPD pulse)
 - `src/edid.c` / `.h` — Live EDID upload (HID `0xA3`) and the saved boot EDID in SPI flash
 - `src/ms2130_regs.h` — MS2130 SFR & XDATA register definitions
-- `tools/open_ms2130_ctl.c` — Host telemetry CLI (`make ctl`, libusb-1.0)
+- `tools/open_ms2130_ctl.c` — Host telemetry CLI (`make ctl`: libusb-1.0 on Linux, the Windows HID driver on Windows)
 - `tools/pack_fw.py` — Packs Intel HEX into MS2130 `3C C3` flash image and verifies checksums
 - `docs/registers.md` — Hardware-verified MS2130 register map and architecture notes
 - `docs/COLOUR.md` — Exact RGB → YCbCr pipeline (measured per code, for LUTs), HDR behaviour, ambilight/HyperHDR and splitter notes

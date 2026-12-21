@@ -27,11 +27,15 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends sdcc sdcc-libraries clang libusb-1.0-0-dev pkg-config
+          sudo apt-get install -y --no-install-recommends sdcc sdcc-libraries clang libusb-1.0-0-dev pkg-config \
+            gcc-mingw-w64-x86-64
           sdcc --version
 
       - name: Build control tool and run HDMI and codec simulations
         run: make CC=clang ctl test
+
+      - name: Cross-compile the control tool for Windows
+        run: make ctl-win WIN_CC="x86_64-w64-mingw32-gcc -Werror"
 
       - name: Build and verify MS2130
         run: |

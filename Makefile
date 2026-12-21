@@ -76,11 +76,23 @@ verify: $(B)/open_ms2130.bin
 flash: $(B)/open_ms2130.bin
 	$(MS213X_FLASH) -w $<
 
-# Host-side telemetry CLI (needs libusb-1.0 development files)
+# Host-side telemetry CLI. Linux/macOS: needs libusb-1.0 development files. Windows: no libusb,
+# it uses the Windows HID driver (hid.dll); `make ctl` in MSYS2, or cross-compile with
+# `make ctl-win` (mingw-w64; or WIN_CC="zig cc -target x86_64-windows-gnu"). One static .exe.
+WIN_CC ?= x86_64-w64-mingw32-gcc
+ifeq ($(OS),Windows_NT)
+ctl: ctl-win
+WIN_CC = $(CC)
+else
 ctl: $(B)/open-ms2130-ctl
+endif
+ctl-win: $(B)/open-ms2130-ctl.exe
 
 $(B)/open-ms2130-ctl: tools/open_ms2130_ctl.c | $(B)
 	$(CC) -O2 -Wall -Wextra $< -o $@ $$(pkg-config --cflags --libs libusb-1.0)
+
+$(B)/open-ms2130-ctl.exe: tools/open_ms2130_ctl.c | $(B)
+	$(WIN_CC) -O2 -Wall -Wextra -static $< -o $@ -lsetupapi -lhid
 
 # Host-side test of the HDMI OUT hot-plug / EDID code with simulated registers
 TEST_CC = $(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= '-D__interrupt(n)=' -D__naked= -DBOARD_MS2131 -Isrc
@@ -93,5 +105,5 @@ test: tests/hdmitx_test.c tests/codec_test.c src/hdmitx.c src/hdmitx.h src/codec
 clean:
 	rm -rf build build-ms2131
 
-.PHONY: all verify flash ctl test clean FORCE
+.PHONY: all verify flash ctl ctl-win test clean FORCE
 FORCE:
