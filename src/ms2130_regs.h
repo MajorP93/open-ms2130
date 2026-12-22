@@ -117,6 +117,7 @@ __xdata __at(0xF6BF) volatile uint8_t REG_CHROMA_PROC;
 #define HDMI_MD_HACT_PX         0xE150u  /* Detected active horizontal pixels (16-bit LE) */
 #define HDMI_MD_FRAME_TICKS     0xE160u  /* Measured VSYNC-to-VSYNC period in 24 MHz ticks */
 #define HDMI_MD_VAL             0xE168u  /* Detected active vertical lines (16-bit LE) */
+#define HDMI_MD_VTL             0xE170u  /* Detected total vertical lines (16-bit LE) */
 #define HDMI_PDEC_ASP_CTRL      0xE16Cu
 #define HDMI_VM_CFG_CH2         0xE174u
 #define HDMI_AUD_FIFO_CTRL      0xE240u  /* bit 0 = audio FIFO soft reset */
