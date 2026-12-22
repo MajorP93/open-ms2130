@@ -24,14 +24,6 @@ static const __code uint8_t audio_vol_gain[41] = {
     8, 7, 6, 6, 5, 5, 4, 4, 3, 3, 3
 };
 
-static void delay_ms_approx(uint8_t ms) {
-    while (ms--) {
-        usb_hid_poll();
-        for (uint16_t i = 0; i < 4000u; i++) {
-            __asm nop __endasm;
-        }
-    }
-}
 
 /*
  * Program MS2130 hardware audio resampler (0xF841..0xF847).

@@ -1197,18 +1197,53 @@ uint8_t usb_hid_audio_alt(void) {
     return audio_alt;
 }
 
+/* Most events found waiting (write 0 over HID to restart). The buffer holds 64. When it overflows, USB is
+ * dead until a replug, so 64 minus this is the margin of the longest time without a poll or drain */
+__xdata uint8_t usb_dbg_evt_max = 0u;
+static __xdata uint8_t evt_drained;   /* events usb_hid_drain() took, for the loop below */
+
+static uint8_t evt_waiting(void) {
+    uint8_t n = (uint8_t)((uint16_t)dwc3_reg_read(DWC3_GEVNTCOUNT0) >> 2);
+    if (n > usb_dbg_evt_max) usb_dbg_evt_max = n;
+    return n;
+}
+
+static void evt_next(void) {
+    evt_pos = (uint8_t)((evt_pos + 4u) & 0xFCu);
+    dwc3_reg_write(DWC3_GEVNTCOUNT0, 4uL);
+}
+
+/*
+ * For code that keeps the main loop busy for milliseconds. While video streams, EP 7 raises an
+ * XFERNOTREADY for about every 30 KB payload (8 per ms at 1080p60 YUY2, up to 12 at 2560x1440), so the
+ * event buffer is full after 5..8 ms. They mean nothing then (uvc_stream_start() returns at once). This
+ * takes them out up to the first event that does mean something. Unlike usb_hid_poll() it handles nothing,
+ * so it can't start or stop a stream or answer a request under the caller, and is safe anywhere.
+ */
+void usb_hid_drain(void) {
+    uint8_t n;
+    if (!uvc_is_streaming() || dwc3_ep_bulk_in_is_ending()) return;
+    for (n = evt_waiting(); n; n--) {
+        /* Low byte of the event: EP 7, XFERNOTREADY */
+        if ((uint8_t)dwc3_mem_read32((uint16_t)(DWC3_DMA_EVT_BUF + evt_pos))
+            != ((DWC3_EP_BULK_IN_PHYS << 1) | ((DWC3_DEPEVT_XFERNOTREADY & 0x03u) << 6))) return;
+        evt_next();
+        evt_drained++;
+    }
+}
+
 void usb_hid_poll(void) {
-    uint32_t cnt;
+    uint8_t n;
     /* SDCC 8051 functions are non-reentrant: guard against nested calls from event callbacks */
     if (in_usb_poll) return;
     in_usb_poll = 1u;
-    cnt = dwc3_reg_read(DWC3_GEVNTCOUNT0) & 0xFFFCuL;
-    while (cnt >= 4uL) {
+    for (n = evt_waiting(); n; n--) {
         uint32_t ev = dwc3_mem_read32((uint16_t)(DWC3_DMA_EVT_BUF + evt_pos));
-        evt_pos = (uint8_t)((evt_pos + 4u) & 0xFCu);
-        dwc3_reg_write(DWC3_GEVNTCOUNT0, 4uL);
+        evt_next();
+        evt_drained = 0u;
         handle_dwc3_event(ev);
-        cnt -= 4uL;
+        if (evt_drained >= n) break;         /* the handler drained these and newer ones */
+        n -= evt_drained;
     }
     in_usb_poll = 0u;
 }

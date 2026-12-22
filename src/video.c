@@ -455,6 +455,8 @@ static uint8_t video_calc_geometry(uint16_t out_w, uint16_t out_h) {
     uint8_t st = VID_IN_LIVE;
     uint16_t in_htot, budget, pix_mhz;
 
+    usb_hid_drain();                         /* ~2 ms of divisions */
+
     g_in_w = out_w;
     g_in_h = out_h;
     g_disp_w = out_w;
@@ -528,6 +530,7 @@ static uint8_t video_calc_geometry(uint16_t out_w, uint16_t out_h) {
     if (g_mem_w > (uint16_t)g_tmp) g_mem_w = (uint16_t)g_tmp & (uint16_t)~1u;
     st = VID_IN_FITTED;
 done:
+    usb_hid_drain();
     /* Shrinking horizontally, the pre-scaler writes at most 2048 px per line: 4K30 into
      * 2560x1440 stored 2560 wide lost everything right of x = 2048 (any 0xF601 filter);
      * stored 2048 wide and stretched by the post-scaler it is whole. 1:1 is not limited. */
@@ -611,6 +614,8 @@ static void video_configure_scaler(uint16_t out_w, uint16_t out_h) {
     write_u16le(REG_POSTSCALE_OUT_W, disp_w + ((comp & SC_H_PRE) ? 1u : 0u));
     write_u16le(REG_POSTSCALE_OUT_H, disp_h + ((comp & SC_V_PRE) ? 1u : 0u));
 
+    usb_hid_drain();
+
     /* Active display windows (Win 0/2 = centered image, Win 1 = full UVC frame) */
     video_write_active_windows(out_w, out_h, disp_w, disp_h, comp);
 
@@ -680,6 +685,7 @@ static uint8_t video_big_fast_base(void) {
 static void video_compute_matched_timing(uint16_t width, uint16_t height, uint8_t is_120hz) {
     uint8_t div;
 
+    usb_hid_drain();                         /* a few ms */
     match_tin  = hdmirx_get_frame_ticks();
     match_treq = (cur_ival * 12uL) / 5uL;            /* 100 ns -> 24 MHz ticks */
     /* Not for 2560 wide with low latency: video_big_fast_base() also depends on the input's pixel clock
@@ -776,6 +782,7 @@ static void video_compute_matched_timing(uint16_t width, uint16_t height, uint8_
     match_vtot     = match_v;
     match_best_err = 0xFFFFFFFFuL;
     match_tol      = match_target_px >> 15;     /* ~30 ppm */
+    usb_hid_drain();
 
     /* Initial even h rounded UP at v_min (single 32-bit div + single 32-bit mul) */
     match_den = (uint32_t)match_v << 1;
@@ -809,6 +816,7 @@ static void video_compute_matched_timing(uint16_t width, uint16_t height, uint8_
         }
         match_v++;
         match_prod += (uint32_t)match_h;
+        if (!(match_v & 15u)) usb_hid_drain();
     }
 }
 #pragma restore

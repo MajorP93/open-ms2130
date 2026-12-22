@@ -77,4 +77,7 @@ uint16_t hdmirx_get_pixclk_raw(void);
 /* Input bits per component from the GCP deep-colour mode (8, 10, 12, 16) */
 uint8_t  hdmirx_get_bpc(void);
 
+/* Busy wait that keeps USB served (nominal steps, each ~4 ms) */
+void delay_ms_approx(uint8_t ms);
+
 #endif /* HDMIRX_H */
