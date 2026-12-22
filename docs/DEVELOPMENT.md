@@ -41,6 +41,8 @@ python3 tools/stack_depth.py build-ms2131 --summary MS2131
 
 CI runs both boards in parallel compiler jobs. Ubuntu 24.04 supplies SDCC 4.2.0 for minimum-version compatibility. The release job uses the checksum-verified upstream SDCC 4.6.0 archive. Run the firmware commands above with each version on `PATH` to reproduce both reports. The **Firmware and host tests** check requires both jobs to pass.
 
+Each passing run keeps its builds for 30 days as downloads on the run's summary page, including runs for pull requests. `open-ms2130-firmware` holds the SDCC 4.6.0 firmware for both boards, `open_ms2130.bin` and `open_ms2131.bin`, with `SHA256SUMS`. `open-ms2130-ctl.exe` is the Windows control tool from the compatibility job. GitHub asks you to sign in before downloading.
+
 The HDMI transmitter and codec simulations run once in the compatibility job. Each board gets its own firmware build, checksum verification and stack check. The stack check fails if the call graph is incomplete, the linker report is missing stack information or estimated use exceeds the available bytes. CI never flashes a device.
 
 The Actions run summary groups reports by SDCC version and shows the packed image size and each board's memory budget. Code flash excludes the image header and checksums. Internal RAM includes the allocated bytes in the linker map plus the estimated peak stack, so the stack row is already counted. Free internal RAM can be fragmented or outside the direct address range. Compare results from the same SDCC version because compiler versions produce different layouts.
