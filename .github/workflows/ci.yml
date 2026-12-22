@@ -36,7 +36,8 @@ jobs:
         if: matrix.role == 'compatibility'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends sdcc sdcc-libraries clang libusb-1.0-0-dev pkg-config
+          sudo apt-get install -y --no-install-recommends sdcc sdcc-libraries clang libusb-1.0-0-dev pkg-config \
+            gcc-mingw-w64-x86-64
 
       - name: Install upstream release compiler
         if: matrix.role == 'release'
@@ -57,6 +58,10 @@ jobs:
       - name: Build control tool and run HDMI and codec simulations
         if: matrix.role == 'compatibility'
         run: make CC=clang ctl test
+
+      - name: Cross-compile the control tool for Windows
+        if: matrix.role == 'compatibility'
+        run: make ctl-win WIN_CC="x86_64-w64-mingw32-gcc -Werror"
 
       - name: Build and verify MS2130
         run: |

@@ -121,6 +121,17 @@ build/open-ms2130-ctl flashread 10000 1000   # hex-dump SPI flash via 0xF7 (here
 Bandwidth: output fps comes from the live timing generator (`480 MHz / (0xF006+1) / (htot × vtot)`, so it shows the real cadence even when a 30 fps mode was committed), YUY2 frames are `w × h × 2`, and MJPEG frame sizes come from the encoder's `0xF829` counter, sampled at 10 Hz (average/peak over ~1 s). Bytes include the 12-byte UVC header per 30 KB payload.
 Check it first when "llmon shows the wrong thing": it tells you whether the firmware thinks HDMI is locked, what it measured, and what the host committed.
 
+### Sharing the Windows HID interface
+
+Windows allows multiple clients to open the same HID interface. A second SET_REPORT can replace a pending reply before GET_REPORT reads it. To coordinate with the CLI, clients such as llmon can use the same named mutex within a Windows session.
+
+1. Start with the SetupAPI HID interface path (`DevicePath`). Convert ASCII A–Z to lowercase and omit the terminating NUL.
+2. Start the hash at `14695981039346656037`. For each UTF-16 code unit, XOR it into the hash, then multiply by `1099511628211` modulo 2^64.
+3. Append the hash as 16 lowercase hexadecimal digits, including leading zeros, to `Local\open-ms2130-hid-`.
+4. Acquire the mutex before the first SET_REPORT and hold it through the last GET_REPORT of a command, including any verification. Release it before sleeping between polls. The CLI waits up to three seconds and accepts ownership after an abandoned wait.
+
+Run `make ctl-win-test` with MinGW and Wine, or `make ctl-win-test WINE=` in MSYS2, to test locking and simulated reply collisions.
+
 ### Key Live-Debug Registers
 
 | Subsystem | Registers | Healthy Live State | What to Check When Broken |
