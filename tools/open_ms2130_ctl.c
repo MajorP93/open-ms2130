@@ -8,7 +8,8 @@
  *   open-ms2130-ctl [-s SERIAL | -i INDEX] [status|watch [ms]|json|list|flash|version|
  *                   latency [low|tearfree] [--save]|pillarbox [on|off] [--save]|settings [reset]|
  *                   usb2 [on|off]|hpd [always|on-stream] [--save]|fit [on|off] [--save]|
- *                   first-copy [on|off] [--save]|hdr [on|off] [--save]|
+ *                   first-copy [on|off] [--save]|fast-sdram [on|off] [--save]|
+ *                   hdr [on|off] [--save]|
  *                   jack-level [DB|mute] [--save]|
  *                   edid [info|get [FILE]|set PRESET|FILE [--save]|default [--save]|presets|
  *                   export PRESET FILE]|flashread ADDR LEN]
@@ -52,6 +53,7 @@
 #define CFG_FORCE_USB2 0x03 /* live = this boot's link mode (read-only); saved = next boot */
 #define CFG_HPD_ON_STREAM 0x04 /* protocol >= 10: 1 = HPD high only while a UVC/UAC stream is open */
 #define CFG_FIT 0x05           /* protocol >= 11: 1 = fit over-budget inputs, 0 = OUT OF RANGE */
+#define CFG_FAST_SDRAM 0x09    /* protocol >= 16: 1 = 282 MHz SDRAM clock at 2560x1440 (low latency) */
 #define CFG_FIRST_COPY 0x06    /* protocol >= 15: 1 = first-copy search at 2560x1440 (low latency) */
 #define CFG_HDR 0x07           /* MS2131: 1 = pass the monitor's HDR support on to the source */
 #define CFG_OUT_LEVEL 0x08     /* MS2131 with a codec: output jack level, 0x7F = +6 dB, 1 dB steps */
@@ -76,6 +78,7 @@ typedef struct {
     int uid_len; /* 8 before protocol 3, then 16 */
     /* protocol >= 2 */
     uint32_t jpeg_last, jpeg_avg, jpeg_peak;
+    uint8_t sdram_clock;      /* protocol >= 16: 0/1/2 = 180/210/282 MHz, b7 = the chip is fit for 282 */
     uint8_t pclk_div, hw_live;
     uint16_t htot, vtot;
     /* protocol >= 4 */
@@ -626,6 +629,8 @@ static int usb2_cmd(int argc, char **argv, int argi) {
 
 #define FIT_ON_DESC "on (over-budget inputs are stored narrower: softer, but shown)"
 #define FIT_OFF_DESC "off (over-budget inputs show OUT OF RANGE)"
+#define FS_ON_DESC "on (282 MHz SDRAM clock at 2560x1440 with latency low, if the chip passed the boot test)"
+#define FS_OFF_DESC "off (SDRAM never above 210 MHz)"
 #define FC_ON_DESC "on (finds the first copy of 30 fps games at 2560x1440 with latency low)"
 #define FC_OFF_DESC "off (no search, no torn search frames with 60 fps content)"
 #define HPD_ON_DESC "on-stream (HPD only while a UVC/UAC stream is open, lowest idle power)"
@@ -664,6 +669,9 @@ static int settings_cmd(int argc, char **argv, int argi) {
     else if (r < 0) return r;
     if ((r = config_op((uint8_t)(CFG_FIRST_COPY | CFG_SAVED), 0, 0, &v)) == 0)
         printf("first-copy : %s\n", saved_name(v, FC_ON_DESC, FC_OFF_DESC));
+    else if (r < 0) return r;
+    if ((r = config_op((uint8_t)(CFG_FAST_SDRAM | CFG_SAVED), 0, 0, &v)) == 0)
+        printf("fast-sdram : %s\n", saved_name(v, FS_ON_DESC, FS_OFF_DESC));
     else if (r < 0) return r;
     if ((r = config_op((uint8_t)(CFG_HDR | CFG_SAVED), 0, 0, &v)) == 0)
         printf("hdr        : %s\n", saved_name(v, HDR_ON_DESC, HDR_OFF_DESC));
@@ -779,6 +787,7 @@ static int read_status(status_t *s) {
         s->pclk_div = d[0]; s->htot = le16(d + 1); s->vtot = le16(d + 3); s->hw_live = d[5] & 1;
         if ((r = read_page(9, d)) != 0) return r;
         s->jpeg_peak = le24(d);
+        s->sdram_clock = d[3];
     }
     if (s->proto >= 4) {
         if ((r = read_page(11, d)) != 0) return r;
@@ -946,6 +955,11 @@ static void print_status(const status_t *s) {
         printf("Bandwidth  : needs firmware with status protocol >= 2\n");
     }
     printf("FRC mode   : %s\n", latency_name(s));
+    if (s->proto >= 16) {
+        static const char *const mhz[4] = { "180", "210", "282", "?" };
+        printf("SDRAM      : %s MHz, 282 MHz test at boot %s\n", mhz[s->sdram_clock & 3u],
+               (s->sdram_clock & 0x80u) ? "passed" : "failed");
+    }
     if (s->proto >= 6)
         printf("EDID       : %s%s%s\n", edid_src_name(s->edid_flags & 3),
                (s->edid_flags & 4) ? ", custom saved for boot" : "",
@@ -1008,6 +1022,10 @@ static void print_json(const status_t *s) {
         printf("\"low_latency\":%s,\"build\":{\"git\":\"%08x\",\"count\":%u,\"dirty\":%s,\"valid\":%s},",
                s->low_latency ? "true" : "false", s->git_hash, s->git_count,
                (s->build_flags & 1) ? "true" : "false", (s->build_flags & 2) ? "true" : "false");
+    if (s->proto >= 16)
+        printf("\"sdram_mhz\":%u,\"sdram_282_ok\":%s,",
+               (s->sdram_clock & 3u) == 2u ? 282u : (s->sdram_clock & 3u) ? 210u : 180u,
+               (s->sdram_clock & 0x80u) ? "true" : "false");
     if (s->proto >= 6)
         printf("\"edid\":{\"live\":\"%s\",\"saved\":%s,\"hpd_pulse\":%s},",
                (const char *[]){ "builtin", "uploaded", "saved", "monitor" }[s->edid_flags & 3],
@@ -1412,6 +1430,10 @@ static void usage(const char *p) {
         "                At 2560x1440 with latency low: search for the first copy of a 30 fps game\n"
         "                (built-in default: on). off avoids the search frames, whose bottom lines can\n"
         "                be one input frame newer with 60 fps content\n"
+        "  fast-sdram [on|off] [--save]\n"
+        "                At 2560x1440 with latency low: run the SDRAM at 282 MHz instead of 210, for\n"
+        "                ~6 ms less latency (built-in default: on, but only if this chip passed the\n"
+        "                test at boot, see 'status'). Takes effect at the next stream start\n"
         "  hdr [on|off] [--save]\n"
         "                MS2131: on = the source sees the HDR support of the monitor on HDMI OUT and\n"
         "                can send HDR, which the monitor then gets with its metadata; the capture\n"
@@ -1451,7 +1473,7 @@ int main(int argc, char **argv) {
         && strcmp(cmd, "flash") && strcmp(cmd, "version") && strcmp(cmd, "latency")
         && strcmp(cmd, "flashread") && strcmp(cmd, "pillarbox") && strcmp(cmd, "settings")
         && strcmp(cmd, "edid") && strcmp(cmd, "usb2") && strcmp(cmd, "hpd") && strcmp(cmd, "fit")
-        && strcmp(cmd, "first-copy") && strcmp(cmd, "hdr") && strcmp(cmd, "jack-level")) {
+        && strcmp(cmd, "first-copy") && strcmp(cmd, "fast-sdram") && strcmp(cmd, "hdr") && strcmp(cmd, "jack-level")) {
         usage(argv[0]);
         return 1;
     }
@@ -1511,6 +1533,13 @@ int main(int argc, char **argv) {
             r = 3;
         } else if (r == 0) {
             r = setting_cmd(CFG_FIRST_COPY, "on", "off", FC_ON_DESC, FC_OFF_DESC, argc, argv, argi + 1);
+        }
+    } else if (strcmp(cmd, "fast-sdram") == 0) {
+        if ((r = read_status(&s)) == 0 && s.proto < 16) {
+            fprintf(stderr, "Firmware status protocol %u has no fast-sdram setting (needs >= 16)\n", s.proto);
+            r = 3;
+        } else if (r == 0) {
+            r = setting_cmd(CFG_FAST_SDRAM, "on", "off", FS_ON_DESC, FS_OFF_DESC, argc, argv, argi + 1);
         }
     } else if (strcmp(cmd, "hdr") == 0) {
         r = setting_cmd(CFG_HDR, "on", "off", HDR_ON_DESC, HDR_OFF_DESC, argc, argv, argi + 1);
