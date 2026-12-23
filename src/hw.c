@@ -31,12 +31,6 @@ uint32_t u32_abs_diff(uint32_t a, uint32_t b) {
     return (a >= b) ? (a - b) : (b - a);
 }
 
-void delay_loops(uint16_t n) {
-    while (n--) {
-        __asm__("nop");
-    }
-}
-
 void pll_start(uint16_t base, uint8_t bit, uint8_t gate, const __code uint8_t *cfg) {
     uint8_t i;
 
@@ -64,3 +58,52 @@ void pll_start(uint16_t base, uint8_t bit, uint8_t gate, const __code uint8_t *c
 
     reg_wait(base + 11u, 0x01u);
 }
+
+/*
+ * Assembly, and on the keep-inline list (Makefile): PLLs, SDRAM and the genlock rely on how long this takes, so
+ * it must not change with the compiler or with what tools/outline.py shares.
+ * Has to stay the last function here: SDCC looks up which registers a function above the caller uses, finds none
+ * in assembly, and keeps values in r4..r7 across the call. (Not for one further down or in another file.)
+ */
+#ifdef __SDCC
+static __xdata uint16_t delay_left;
+
+static void delay_store(void) __naked {
+    __asm
+        mov     a,r6
+        movx    @dptr,a
+        mov     a,r7
+        inc     dptr
+        movx    @dptr,a
+        ret
+    __endasm;
+}
+
+void delay_loops(uint16_t n) __naked {
+    (void)n;                                 /* in dptr */
+    __asm
+        mov     r6,dpl
+        mov     r7,dph
+00001$:
+        mov     ar4,r6
+        mov     ar5,r7
+        dec     r6
+        cjne    r6,#0xff,00002$
+        dec     r7
+00002$:
+        mov     dptr,#_delay_left
+        lcall   _delay_store
+        mov     a,r4
+        orl     a,r5
+        jz      00003$
+        nop
+        sjmp    00001$
+00003$:
+        ret
+    __endasm;
+}
+#else                                        /* host tests */
+void delay_loops(uint16_t n) {
+    (void)n;
+}
+#endif

@@ -26,12 +26,12 @@ endif
 # of these four flags per file; functions that would need too much RAM have a "#pragma nogcse".
 # Check: the link (DSEG must fit) and tools/stack_depth.py vs. the stack space in build/open_ms2130.mem.
 NOOPT_dwc3      = --noinvariant --nogcse
-NOOPT_edid      = --noinvariant
-NOOPT_hw        = --nogcse
+NOOPT_edid      = --noinvariant --nogcse
 NOOPT_nosig     = --noinvariant
-NOOPT_spi_flash = --noinvariant
+NOOPT_spi_flash = --noinvariant --noinduction
 NOOPT_uvc       = --noinvariant --noinduction
 NOOPT_video_timing = --noinvariant --noinduction --nogcse
+NOOPT_video_clock  = --noinvariant
 
 # Functions that run on every main-loop pass while streaming (or every frame, or at 10 Hz) and the register
 # accessors they call: tools/outline.py leaves their code inline, so the passes stay as short as before (the
@@ -43,7 +43,7 @@ OUTLINE_KEEP = aclk_t0_isr video_genlock_poll gl_time gl_avi_event gl_arm par_po
             usb_hid_poll handle_dwc3_event uvc_poll nosig_poll uvc_stream_on_xfer_complete \
             dwc3_uframe dwc3_reg_read dwc3_reg_write dwc3_mem_read32 dwc3_mem_write32 \
             dwc_hdmi_read32 dwc_hdmi_write32 dwc_hdmi_mod32 \
-            hdmirx_get_pixclk_raw video_pkt_progress hdmitx_poll hdmitx_has_monitor
+            delay_loops delay_store hdmirx_get_pixclk_raw video_pkt_progress hdmitx_poll hdmitx_has_monitor
 RELS = $(patsubst src/%.c,$(B)/%.rel,$(SRCS))
 
 all: $(B)/open_ms2130.bin

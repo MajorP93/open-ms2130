@@ -475,7 +475,7 @@ __xdata uint8_t  rd_dbg_slow;            /* late VSYNCs after fast reads: +2 eac
 static __xdata uint16_t rd_t3;                /* that time */
 static __xdata uint8_t  rd_frm;               /* 0xF1AC at the switch: changes when the USB frame ends */
 #define RD_LATCH     MS(1u)                   /* least time from the freeze to N + 1 */
-#define RD_SPARE     700u                     /* lines (see rd_vt_fast) */
+#define RD_SPARE     700u                     /* lines (see rd_go_fast) */
 static __xdata uint8_t  rd_near;              /* N has just started at this VSYNC, as in lock */
 static __bit rd_fast;  /* this frame was read fast */
 static __xdata uint16_t rd_t0;                /* output VSYNC, then (state 2) end of the read */
@@ -661,8 +661,15 @@ static uint32_t gl_out_lines(uint16_t n) {
     return (uint32_t)n * cur_htot * (uint16_t)((cur_f006 + 1u) << 1) / 1875uL;
 }
 
+/* Most lines the next frame can lose. From cur_vtot every time: the latency setting changes it in a
+ * running stream, and a vtot below the picture freezes the output (see above) */
+static int16_t gl_room(void) {
+    return (int16_t)(cur_vtot - cur_out_h - 24u);
+}
+
 static void gl_period(void) {
     gl_p = (uint16_t)((match_in.tin << 3) / 375uL);
+    if (gl_p == 0u) gl_p = 0xFFFFu;          /* can't be (match_n is 0 then), but it would hang the poll */
     gl_line = (uint16_t)gl_out_lines(1u);
     if (gl_line == 0u) gl_line = 1u;
 }
@@ -687,7 +694,7 @@ static void gl_big_setup(void) {
     gl_dbg_slow = 0u;
     par_dbg_ok = 0u;
     rd_dbg_ok = 0u;
-    par_room = cur_vtot - cur_out_h - 24u;
+    par_room = (uint16_t)gl_room();
     gl_goal = (uint16_t)(((uint32_t)gl_p * gl_dbg_target) >> 8);
     gl_raw = hdmirx_get_pixclk_raw();
     if (!gl_raw || !hdmirx_get_input_size(&iw, &ih)) return;
@@ -734,6 +741,7 @@ static int16_t gl_step(int16_t corr, int16_t hi) {
 
 static void gl_on_output(void) {
     int16_t corr = 0;
+    int16_t room = gl_room();
     uint8_t big = gl_dbg_big;
     if (cur_f006 == 1u) big <<= 1;           /* shorter lines */
     if (gl_age >= GL_AGE_MAX) gl_dbg_state = 1u;     /* input event too old: wait for a new one */
@@ -774,14 +782,14 @@ static void gl_on_output(void) {
             gl_big_ok = 0u;
             gl_settle = gl_dbg_settle;
             gl_dbg_jumps++;
-            if (corr > (int16_t)par_room) {
-                if (!gl_first && corr <= (int16_t)par_room * (rd_dbg_ok ? 6 : 3)) {
+            if (corr > room) {
+                if (!gl_first && corr <= room * (rd_dbg_ok ? 6 : 3)) {
                     /* A bit late: long main loop passes (HID traffic, the 10 Hz polls) can
                      * delay the output VSYNC itself by 1..3 ms. Catch up over up to three
                      * short frames; waiting for the next input frame made one ~15 ms longer.
                      * A host stall during the fast read (rd_*) can make it ~6 ms late: up
                      * to six frames, or it would end on the second copy of a 30 fps game. */
-                    corr = (int16_t)par_room;
+                    corr = room;
                     gl_settle = 0u;
                     gl_big_ok = 1u;
                 } else {
@@ -859,7 +867,7 @@ static void gl_on_output_small(void) {
             gl_settle--;
             corr = 0;
         } else {
-            room = (int16_t)(cur_vtot - cur_out_h - 24u);           /* most lines a frame can lose */
+            room = gl_room();
             if (gl_first) {
                 gl_first = 0u;
                 gl_settle = gl_dbg_settle;

@@ -43,13 +43,9 @@ void    video_set_low_latency(uint8_t enabled);
 uint8_t video_get_low_latency(void);
 /* First-copy search at > 1080p with the low-latency setting (default on) */
 void    video_set_first_copy(uint8_t enabled);
-extern __xdata uint8_t par_dbg_on;
-#define video_get_first_copy() (par_dbg_on)
 /* 282 MHz SDRAM clock for 2560x1440 with low latency, if the chip passed the boot test (HID_CFG_FAST_SDRAM).
  * Off by default; the test only runs with SETTING_FAST_SDRAM saved as 1 */
 void video_set_fast_sdram(uint8_t enabled);
-extern __xdata uint8_t sdram_turbo;
-#define video_get_fast_sdram() (sdram_turbo)
 uint8_t video_get_sdram_clock(void);   /* 0 = 180, 1 = 210, 2 = 282 MHz, 3 = unknown (not locked), + 0x40 = tested for 282, + 0x80 = passed */
 
 /* Configure MS2130 input color-space converter (HDMI_CS_RGB / YCBCR422 / YCBCR444 / YCBCR420);
@@ -64,16 +60,9 @@ void     video_stats_poll(void);
 uint32_t video_get_jpeg_last(void);  /* last sampled encoded frame size (bytes), 0 if not live MJPEG */
 uint32_t video_get_jpeg_avg(void);   /* mean of the last ~1 s of samples */
 uint32_t video_get_jpeg_peak(void);  /* largest sample in the last ~1 s window */
-extern __xdata uint8_t cur_f006;
-#define video_get_pclk_div() (cur_f006)   /* live 0xF006 (pixel clock = 480 MHz / (div + 1)) */
-extern __xdata uint16_t cur_htot;
-#define video_get_htot() (cur_htot)       /* live output timing totals: fps = pclk / (htot * vtot) */
-extern __xdata uint16_t cur_vtot;
-#define video_get_vtot() (cur_vtot)
-extern __bit video_streaming;
-#define video_is_live() (video_streaming)
+uint8_t  video_is_live(void);        /* 1 while the hardware 0xF120 path is streaming */
 
-/* Input state for an output mode (see video_calc_geometry in video.c) */
+/* Input state for an output mode (see video_calc_geometry in video_timing.c) */
 #define VID_IN_NO_SIGNAL  0u  /* HDMI not locked */
 #define VID_IN_LIVE       1u
 #define VID_IN_FITTED     2u  /* live, stored narrower in SDRAM to fit the bandwidth budget */
@@ -81,14 +70,21 @@ extern __bit video_streaming;
 #define VID_IN_OOR_BW     4u  /* OUT OF RANGE: over the SDRAM budget (fitting off or impossible) */
 uint8_t  video_check_input(uint16_t out_w, uint16_t out_h, uint32_t frame_interval_100ns, uint8_t is_mjpeg);
 uint8_t  video_get_input_state(void); /* last computed VID_IN_* (NO_SIGNAL while unlocked) */
-extern __xdata uint16_t vid_dbg_mem_w;
-#define video_get_mem_w() (vid_dbg_mem_w)       /* stored SDRAM width of that result */
-extern __xdata uint16_t vid_dbg_load;
-#define video_get_sdram_load() (vid_dbg_load)  /* unfitted SDRAM load, Mpx/s (0 = unknown) */
 void     video_set_fit(uint8_t enabled); /* 1 = fit over-budget inputs (default), 0 = OUT OF RANGE */
-extern __xdata uint8_t vid_dbg_fit;
-#define video_get_fit() (vid_dbg_fit)
-extern __xdata uint8_t vid_dbg_pwr_gated;
-#define video_is_gated() (vid_dbg_pwr_gated)       /* 1 while the idle power gating has the pipeline off */        /* 1 while the hardware 0xF120 path is streaming */
+
+/*
+ * Values the rest of the firmware only reads. Macros: a function for each costs more code than the access
+ */
+extern __xdata uint8_t  cur_f006, vid_dbg_fit, vid_dbg_pwr_gated, par_dbg_on, sdram_turbo;
+extern __xdata uint16_t cur_htot, cur_vtot, vid_dbg_mem_w, vid_dbg_load;
+#define video_get_pclk_div()   (cur_f006)           /* live 0xF006 (pixel clock = 480 MHz / (div + 1)) */
+#define video_get_htot()       (cur_htot)           /* live output timing totals: fps = pclk / (htot * vtot) */
+#define video_get_vtot()       (cur_vtot)
+#define video_get_mem_w()      (vid_dbg_mem_w)      /* stored SDRAM width of the last video_check_input() */
+#define video_get_sdram_load() (vid_dbg_load)       /* its unfitted SDRAM load, Mpx/s (0 = unknown) */
+#define video_get_fit()        (vid_dbg_fit)
+#define video_get_first_copy() (par_dbg_on)
+#define video_get_fast_sdram() (sdram_turbo)
+#define video_is_gated()       (vid_dbg_pwr_gated)  /* 1 while the idle power gating has the pipeline off */
 
 #endif /* VIDEO_H */
