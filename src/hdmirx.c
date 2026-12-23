@@ -594,6 +594,10 @@ uint16_t hdmirx_get_input_htot(void) {
     return hdmirx_dc_to_px((uint16_t)(dwc_hdmi_read32(HDMI_MD_HTOT - 2u) >> 16));
 }
 
+uint16_t hdmirx_get_input_vtot(void) {
+    return (uint16_t)XREG(HDMI_MD_VTL) | ((uint16_t)XREG(HDMI_MD_VTL + 1u) << 8);
+}
+
 uint8_t hdmirx_input_unsupported(void) {
     return (hdmi_locked && hdmi_dbg_bad_size >= HDMI_BAD_SIZE_POLLS) ? 1u : 0u;
 }

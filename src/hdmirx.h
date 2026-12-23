@@ -54,6 +54,8 @@ uint8_t hdmirx_get_input_size(uint16_t *w, uint16_t *h);
 /* Raw detected active size (any value, 0 when unknown) and input htot (0xE14E) */
 void     hdmirx_get_raw_size(uint16_t *w, uint16_t *h);
 uint16_t hdmirx_get_input_htot(void);
+/* Detected total lines per frame (0xE170), active + blanking */
+uint16_t hdmirx_get_input_vtot(void);
 /* 1 when locked with a size hdmirx_get_input_size() rejects for ~0.5 s (OUT OF RANGE) */
 uint8_t  hdmirx_input_unsupported(void);
 
