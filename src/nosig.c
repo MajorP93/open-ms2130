@@ -283,11 +283,25 @@ static void nosig_send_next_chunk(void) {
  *   0x0100 .. 0x06FF : 8 background rows with RST0..RST7 (sent in one payload; 1324 B at 2560)
  *   0x0700 .. 0x12FF : 12 single rows (bg, font 0..6, indicator 0..3), stride 0x100
  *                      (an MCU row is at most 213 B, "OUT OF RANGE" at 2560 wide)
+ *   0x1300 .. 0x230B : reset frame: 4096 zero bytes of its scan
+ *   0x230C .. 0x231B : reset frame end (0x3F, EOI)
+ *
+ * Reset frame: the live frames from the hardware encoder carry no DRI marker, and a
+ * decoder that keeps the previous frame's restart interval (Intel QSV) then decodes
+ * only the first MCU row of every live frame after this screen (issue #21). So before
+ * the handover one plain background frame is sent with an explicit DRI of 0 and no
+ * RSTn: the first MCU is 18 bits (Y DC -106, then three zero DCs), every later flat
+ * MCU is one 0x00 byte, and the last byte is 2 zero bits padded with 1s (16,362 B at
+ * 1080p). Its headers are the screen's with the DRI value patched to 0, and its first
+ * MCU is the 2 bytes after them, there for every frame but sent only with this one.
  * ------------------------------------------------------------------------ */
 #define NSJ_HDR_BUF     0x0000u
 #define NSJ_BG8_BUF     0x0100u
 #define NSJ_ROW_BASE    0x0700u
 #define NSJ_ROW_STRIDE  0x0100u
+#define NSJ_ZERO_BUF    0x1300u
+#define NSJ_ZERO_LEN    4096u
+#define NSJ_RST_END_BUF (NSJ_ZERO_BUF + 12u + NSJ_ZERO_LEN)
 #define NSJ_KIND_BG     0u
 #define NSJ_KIND_FONT0  1u   /* 1..7 */
 #define NSJ_KIND_IND0   8u   /* 8..11 */
@@ -313,6 +327,9 @@ static const __code uint8_t nsj_sos[14] = {
     0xFF, 0xDA, 0x00, 0x0C, 0x03, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x00, 0x3F, 0x00
 };
 #define NSJ_HDR_LEN (sizeof(nsj_soi_dqt) + 63u + sizeof(nsj_sof) + 4u + sizeof(nsj_dht) + 1u + sizeof(nsj_sos))
+/* In NSJ_HDR_BUF, for the reset frame: the DRI value's low byte, and its first MCU after the headers */
+#define NSJ_DRI_LO  (12u + sizeof(nsj_soi_dqt) + 63u + sizeof(nsj_sof) + 4u + sizeof(nsj_dht))
+#define NSJ_RST_MCU (12u + NSJ_HDR_LEN)
 
 static __xdata uint8_t  nsj_buf[232];          /* one encoded MCU row (<= 213 B at 2560 wide) */
 static __xdata uint8_t  nsj_len;
@@ -322,6 +339,8 @@ static __xdata uint8_t  nsj_row_len[NSJ_NUM_KINDS];
 static __xdata uint16_t nsj_mcu_rows;
 static __xdata uint16_t nsj_row;               /* next MCU row to send */
 static __xdata uint8_t  nsj_hdr_sent;
+static __xdata uint8_t  nsj_reset;             /* 1 = sending the reset frame (handover pending) */
+static __xdata uint16_t nsj_zeros;             /* zero scan bytes of the reset frame still to send */
 static __xdata uint8_t  nsj_wait;              /* frame done, waiting for pacing */
 static __xdata uint16_t nsj_frame_uf;          /* target frame period in 125 us uframes */
 static __xdata uint16_t nsj_start_uf;          /* uframe when the current frame started */
@@ -469,6 +488,21 @@ static uint8_t nsj_kind(uint16_t r) {
     return NSJ_KIND_BG;
 }
 
+/* Reset frame (see above): its first MCU (Y -106 = '1110' 0010101, EOB, then '00' x 3) after the
+ * screen's headers, the zero bytes, and its end (2 zero bits, 1s, EOI); the UVC header slots are
+ * zeroed too, a USB poll every 1 KB. tests/nosig_test.c checks it against tools/nosig_jpeg.py. */
+static void nsj_render_reset(void) {
+    uint16_t a = NSJ_ZERO_BUF;
+    sram_patch_byte(NSJ_HDR_BUF + NSJ_RST_MCU, 0xE2u);
+    sram_patch_byte(NSJ_HDR_BUF + NSJ_RST_MCU + 1u, 0xA0u);
+    do {
+        dwc3_mem_write32(a, 0uL);
+        a += 4u;
+        if (!(a & 0x3FCu)) usb_hid_poll();
+    } while (a != NSJ_RST_END_BUF + 12u);
+    dwc3_mem_write32(NSJ_RST_END_BUF + 12u, 0x00D9FF3FuL);
+}
+
 static void nsj_render_sram(void) {
     uint16_t gp = (ns_width >= 1600u) ? 16u : 8u;
     uint16_t ind_w;
@@ -503,6 +537,7 @@ static void nsj_render_sram(void) {
     sw_byte((uint8_t)(ns_width >> 4));
     sw_bytes(nsj_sos, sizeof(nsj_sos));
     sw_end();
+    nsj_render_reset();
     usb_hid_poll();
 
     /* 2. Every distinct MCU row, each followed by an 0xFF 0xD0 marker slot */
@@ -536,6 +571,19 @@ static void nsj_send_next(void) {
         nsj_start_uf = dwc3_uframe();
         buf_addr = NSJ_HDR_BUF;
         pkt_len = 12u + NSJ_HDR_LEN;
+        if (nsj_reset) pkt_len += 2u;       /* and the reset frame's first MCU */
+    } else if (nsj_reset) {
+        /* Reset frame: the zero bytes in chunks, then the end */
+        buf_addr = NSJ_ZERO_BUF;
+        pkt_len = (nsj_zeros > NSJ_ZERO_LEN) ? NSJ_ZERO_LEN : nsj_zeros;
+        nsj_zeros -= pkt_len;
+        if (!pkt_len) {
+            buf_addr = NSJ_RST_END_BUF;
+            pkt_len = 3u;
+            eof = UVC_EOF;
+            nsj_row = nsj_mcu_rows;         /* frame done, see nosig_on_xfer_complete() */
+        }
+        pkt_len += 12u;
     } else {
         uint16_t r = nsj_row;
         uint16_t last = (uint16_t)(nsj_mcu_rows - 1u);
@@ -590,6 +638,7 @@ void nosig_stream_start(uint16_t width, uint16_t height, uint8_t is_mjpeg, uint3
     ns_aborted = 0u;
     ns_handover_req = 0u;
     nsj_wait = 0u;
+    nsj_reset = 0u;
 
     if (is_mjpeg) {
         /* Pace composed MJPEG frames at the committed frame interval (125 us uframes) */
@@ -639,6 +688,7 @@ void nosig_stream_start(uint16_t width, uint16_t height, uint8_t is_mjpeg, uint3
 void nosig_stream_stop(void) {
     ns_active = 0u;
     nsj_wait = 0u;
+    nsj_reset = 0u;
     ns_aborted = 1u;
     ns_handover_req = 0u;
 }
@@ -673,6 +723,16 @@ static uint8_t frame_done(void) {
         if (++ns_anim_idx >= 6u) ns_anim_idx = 0u;
     }
     if (!ns_handover_req) return 0u;
+    if (ns_is_mjpeg && !nsj_reset) {
+        /* MJPEG: the reset frame first, on time like the others. Its DRI 0 is patched into the
+         * screen's headers, which are rendered again at the next start. */
+        nsj_reset = 1u;
+        ns_rendered_w = 0u;
+        sram_patch_byte(NSJ_HDR_BUF + NSJ_DRI_LO, 0u);
+        nsj_zeros = (uint16_t)((ns_width >> 4) * nsj_mcu_rows - 1u);
+        return 0u;
+    }
+    nsj_reset = 0u;
     ns_active = 0u;
     ns_handover_req = 0u;
     ns_rendered_w = 0u; /* Hardware 0xF120 will overwrite DWC3 SRAM */
