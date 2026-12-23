@@ -2745,7 +2745,7 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
     big_slow = 0u;
     video_compute_matched_timing(width, height, is_120hz);
     gated = vid_dbg_pwr_gated;
-    if (sd_level != vid_dbg_pll2_fast) {
+    if (sd_level != vid_dbg_pll2_fast || !(XREG(0xD12B) & 0x01u)) {
         /* SDRAM clock change: only with the SDRAM powered down (as boot calibrated it) */
         if (!gated) video_power_down_now();
         if (!video_pll2_rate(sd_level) && sd_level == SDRAM_282) {
