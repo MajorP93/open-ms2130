@@ -2,7 +2,8 @@
 SDCC ?= sdcc
 SDAS ?= sdas8051
 PYTHON ?= python3
-MS213X_FLASH ?= ms213x_flash
+# The flasher for `make flash`; add its options here, e.g. FLASH_ARGS='-s SERIAL'
+FLASH_ARGS ?=
 
 # make BOARD=ms2131: build for the MS2131 (own directory, so both can be built side by side)
 BOARD ?= ms2130
@@ -74,8 +75,19 @@ $(B)/open_ms2130.bin: $(B)/open_ms2130.ihx tools/pack_fw.py
 verify: $(B)/open_ms2130.bin
 	$(PYTHON) tools/pack_fw.py --verify $<
 
-flash: $(B)/open_ms2130.bin
-	$(MS213X_FLASH) -w $<
+# Writes nothing when the card is another board than BOARD
+flash: $(B)/open_ms2130.bin $(B)/open-ms2130-flash
+	$(B)/open-ms2130-flash $(FLASH_ARGS) $<
+
+# Our own flasher (Linux/macOS, libusb-1.0)
+flash-tool: $(B)/open-ms2130-flash
+$(B)/open-ms2130-flash: tools/open_ms2130_flash.c | $(B)
+	$(CC) -O2 -Wall -Wextra $< -o $@ $$(pkg-config --cflags --libs libusb-1.0)
+
+# Its board checks and both protocols against simulated cards (needs the libusb header, no card)
+flash-test: tests/flash_tool_test.c tools/open_ms2130_flash.c | $(B)
+	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all tests/flash_tool_test.c -o $(B)/flash_tool_test $$(pkg-config --cflags libusb-1.0)
+	$(B)/flash_tool_test
 
 # Host-side telemetry CLI. Linux/macOS: needs libusb-1.0 development files. Windows: no libusb,
 # it uses the Windows HID driver (hid.dll); `make ctl` in MSYS2, or cross-compile with
@@ -113,5 +125,5 @@ test: tests/hdmitx_test.c tests/codec_test.c src/hdmitx.c src/codec.c src/hw.c $
 clean:
 	rm -rf build build-ms2131
 
-.PHONY: all verify flash ctl ctl-win ctl-win-test test clean FORCE
+.PHONY: all verify flash flash-tool flash-test ctl ctl-win ctl-win-test test clean FORCE
 FORCE:
