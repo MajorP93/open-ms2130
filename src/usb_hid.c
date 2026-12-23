@@ -31,7 +31,9 @@
 #define USB_RT_TYPE_MASK        0x60u
 #define USB_RT_TYPE_STD         0x00u
 #define USB_RT_TYPE_CLASS       0x20u
+#define USB_RT_TYPE_VENDOR      0x40u
 #define USB_RT_RECIP_MASK       0x1Fu
+#define USB_RT_RECIP_IF         0x01u
 #define USB_RT_RECIP_EP         0x02u
 
 #define USB_REQ_GET_STATUS      0x00u
@@ -171,6 +173,7 @@ static __xdata char serial[SPI_UID_LEN * 2u + 1u];
 static __xdata uint32_t flash_write_addr = 0;
 static __xdata uint16_t flash_write_len = 0;
 static __xdata uint16_t flash_write_pos = 0;
+static __xdata uint8_t  flash_update_on = 0; /* FLASH_REQ_BEGIN came, pages may be written */
 
 /* --- DWC3 Event Ring & EP0 State --- */
 
@@ -191,7 +194,8 @@ enum {
     OUT_UVC_COMMIT,
     OUT_UVC_PU,
     OUT_UAC_MUTE,
-    OUT_UAC_VOLUME
+    OUT_UAC_VOLUME,
+    OUT_FLASH_PAGE
 };
 
 static __xdata uint8_t evt_pos = 0;
@@ -572,6 +576,25 @@ static uint32_t hid_flash_addr(void) {
     return ((uint32_t)hid_cmd[2] << 16) | (uint16_t)(((uint16_t)hid_cmd[3] << 8) | hid_cmd[4]);
 }
 
+/* Erase the firmware image area */
+static void flash_erase_image(void) {
+    /* An MS2131 keeps the card's own serial number in this area, after the code: one
+       digit (0..9) per byte at FLASH_SERIAL_ADDR. Put it back after the erase. Anything
+       else found there (blank flash, code) is left erased. */
+    uint8_t keep = 1u;
+    uint8_t i;
+    spi_flash_read(FLASH_SERIAL_ADDR, flash_page_buf, FLASH_SERIAL_LEN);
+    for (i = 0u; i < FLASH_SERIAL_LEN; i++) {
+        if (flash_page_buf[i] > 9u) keep = 0u;
+    }
+    /* With a settings store (flash >= 128 KB) only the 64 KB block holding the image
+       (max 0x10000 bytes) is erased, so saved settings at 0x10000 survive a reflash */
+    if (settings_state() != SETTINGS_ST_DISABLED) spi_flash_block_erase(0x000000uL);
+    else spi_flash_chip_erase();
+    if (keep) spi_flash_write_page(FLASH_SERIAL_ADDR, flash_page_buf, FLASH_SERIAL_LEN);
+    flash_write_len = 0u; /* flash_page_buf was used here */
+}
+
 #pragma save
 #pragma nogcse /* needs too much internal RAM with it, see Makefile */
 static void hid_handle_set_report(void) {
@@ -661,23 +684,9 @@ static void hid_handle_set_report(void) {
             }
             break;
 
-        case HID_OP_FLASH_ERASE: { /* Erase the firmware image area (ms213x_flash -w) */
-            /* An MS2131 keeps the card's own serial number in this area, after the code: one
-               digit (0..9) per byte at FLASH_SERIAL_ADDR. Put it back after the erase. Anything
-               else found there (blank flash, code) is left erased. */
-            uint8_t keep = 1u;
-            spi_flash_read(FLASH_SERIAL_ADDR, flash_page_buf, FLASH_SERIAL_LEN);
-            for (i = 0u; i < FLASH_SERIAL_LEN; i++) {
-                if (flash_page_buf[i] > 9u) keep = 0u;
-            }
-            /* With a settings store (flash >= 128 KB) only the 64 KB block holding the image
-               (max 0x10000 bytes) is erased, so saved settings at 0x10000 survive a reflash */
-            if (settings_state() != SETTINGS_ST_DISABLED) spi_flash_block_erase(0x000000uL);
-            else spi_flash_chip_erase();
-            if (keep) spi_flash_write_page(FLASH_SERIAL_ADDR, flash_page_buf, FLASH_SERIAL_LEN);
-            flash_write_len = 0u; /* flash_page_buf was used here */
+        case HID_OP_FLASH_ERASE: /* Erase the firmware image area (ms213x_flash -w) */
+            flash_erase_image();
             break;
-        }
 
         default:
             break;
@@ -780,7 +789,9 @@ static void ep0_send_str(const char *str) {
 static void ep0_receive(uint8_t out) {
     ep0_pending_out = out;
     ep0_state = EP0_DATA_OUT;
-    dwc3_ep0_start_trb(0, DWC3_DMA_EP0_DATA, usb_is_ss ? 512u : 64u, DWC3_TRBCTL_CONTROL_DATA);
+    /* Whole packets: a flash page is a short 512-byte packet, or four of 64 */
+    dwc3_ep0_start_trb(0, DWC3_DMA_EP0_DATA, usb_is_ss ? 512u : (out == OUT_FLASH_PAGE) ? 256u : 64u,
+                       DWC3_TRBCTL_CONTROL_DATA);
 }
 
 #pragma save
@@ -994,11 +1005,69 @@ static uint8_t ep0_class_request(void) {
     return 0u;
 }
 
+/*
+ * Fast flash access for open-ms2130-flash: vendor requests to the HID interface that move whole
+ * pages, not 6 or 8 bytes per report. wValue is the page number (address / 256).
+ *   BEGIN  OUT, no data    erase the image; wValue = the product ID the image is made for, stalls
+ *                          when that is another board
+ *   WRITE  OUT, 256 bytes  one page of the image area, after BEGIN
+ *   READ   IN, 256..1024   whole pages
+ *   STATUS IN, 8 bytes     'O' 'F' version updating 0 0 0 0
+ */
+#define FLASH_REQ_BEGIN   1u
+#define FLASH_REQ_WRITE   2u
+#define FLASH_REQ_READ    3u
+#define FLASH_REQ_STATUS  4u
+#define FLASH_REQ_VERSION 1u
+
+/* Returns 0 to stall */
+static uint8_t ep0_vendor_request(void) {
+    uint8_t in  = setup_pkt[0] & USB_RT_DIR_IN;
+    uint8_t len = setup_pkt[7];                     /* wLength / 256 */
+    uint8_t i;
+
+    if ((setup_pkt[0] & USB_RT_RECIP_MASK) != USB_RT_RECIP_IF || setup_pkt[4] != USB_IF_HID) return 0u;
+    switch (setup_pkt[1]) {
+        case FLASH_REQ_BEGIN:
+            if (in || len || setup_pkt[6] || setup_pkt[2] != USB_PID_LO || setup_pkt[3] != 0x21u) return 0u;
+            flash_erase_image();
+            flash_update_on = 1u;
+            ep0_state = EP0_STATUS2_IN_WAIT;
+            return 1u;
+        case FLASH_REQ_WRITE:                       /* the settings are after the first 256 pages */
+            if (in || len != 1u || setup_pkt[6] || setup_pkt[3] || !flash_update_on) return 0u;
+            ep0_receive(OUT_FLASH_PAGE);
+            return 1u;
+        case FLASH_REQ_READ:
+            if (!in || !len || len > 4u || setup_pkt[6]) return 0u;
+            flash_write_len = 0u;                   /* flash_page_buf is used here */
+            ep0_begin();
+            do {
+                spi_flash_read((uint32_t)LE16(&setup_pkt[2]) << 8, flash_page_buf, SPI_PAGE_SIZE);
+                i = 0u;
+                do ep0_put(flash_page_buf[i]); while (++i);
+                LE16(&setup_pkt[2])++;
+            } while (--len);
+            ep0_end();
+            return 1u;
+        case FLASH_REQ_STATUS:
+            if (!in) return 0u;
+            ep0_begin();
+            ep0_put16('O' | 'F' << 8);
+            ep0_put16(FLASH_REQ_VERSION | (uint16_t)flash_update_on << 8);
+            ep0_put32(0uL);
+            ep0_end();
+            return 1u;
+    }
+    return 0u;
+}
+
 static void ep0_handle_setup(void) {
     uint8_t type = setup_pkt[0] & USB_RT_TYPE_MASK;
 
     if ((type == USB_RT_TYPE_STD && ep0_std_request())
-        || (type == USB_RT_TYPE_CLASS && ep0_class_request())) return;
+        || (type == USB_RT_TYPE_CLASS && ep0_class_request())
+        || (type == USB_RT_TYPE_VENDOR && ep0_vendor_request())) return;
     dwc3_ep0_stall();
     ep0_arm_setup();
 }
@@ -1011,6 +1080,13 @@ static void ep0_handle_data_out(void) {
     uint8_t n = 2u;                          /* mute, volume, Processing Unit */
 
     if (out == OUT_NONE) return;
+    if (out == OUT_FLASH_PAGE) {
+        dwc3_mem_read_bytes(DWC3_DMA_EP0_DATA, flash_page_buf, 128u);
+        dwc3_mem_read_bytes(DWC3_DMA_EP0_DATA + 128u, flash_page_buf + 128u, 128u);
+        spi_flash_write_page((uint16_t)setup_pkt[2] << 8, flash_page_buf, SPI_PAGE_SIZE);
+        flash_write_len = 0u;
+        return;
+    }
     if (out == OUT_HID_SET) {
         buf = hid_cmd;
         n = hid_set_len;
