@@ -5,8 +5,9 @@
 Runs on the .asm SDCC wrote, after all of SDCC's own optimization, and needs the listing
 of a first assembly (Makefile): a run of plain instructions and calls that occurs often enough moves
 into a helper that ends in `ret`, and each copy becomes an `lcall` to it. Three passes, so
-helpers can call earlier ones: up to 6 B of stack, counted by tools/stack_depth.py. Before
-writing, it expands the calls again and checks the result against SDCC's output.
+helpers can call earlier ones: up to 6 B of stack for a chain of helpers. A path can go through
+several chains, because helpers also call ordinary functions (now up to 5 helpers, 10 B).
+tools/stack_depth.py counts them all. Before writing, it expands the calls again and checks the result against SDCC's output.
 
 (An SDCC --peep-file rule can't do this: SDCC's peephole liveness assumes a call reads no
 r0-r7 and drops the register moves that feed the shared code.)
@@ -26,7 +27,8 @@ import sys
 
 # Only instructions independent of PC and stack, and calls of functions by name (CALL): they return
 # into the helper, and no function here looks at its return address. LCALL/RET add two bytes
-# of stack per pass. A helper can only call helpers from earlier passes.
+# of stack each. A helper can only call helpers from earlier passes directly, but a function it calls
+# can use helpers again.
 SAFE = set("mov movx inc dec clr setb cpl add addc subb anl orl xrl swap "
            "rl rlc rr rrc mul div xch".split())
 

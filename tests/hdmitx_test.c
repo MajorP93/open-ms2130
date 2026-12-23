@@ -19,10 +19,13 @@ static uint8_t *simreg(unsigned addr);
 #define HDMI_CS_YCBCR420  3u
 #define HDMI_PDEC_AVI_HB  0xE3A0u
 #define HDMI_PDEC_AVI_PB  0xE3A4u
+/* hw.c's PLL registers (pll_start() isn't tested here) */
+#define REG_PLL_GATE XREG(0xF00E)
+#define REG_PLL_PWR0 XREG(0xF026)
+#define REG_PLL_PWR1 XREG(0xF027)
+#define REG_PLL_RST  XREG(0xF028)
+#include "../src/hw.c"
 #include "../src/hdmitx.c"
-
-/* --- stand-in for hw.c --- */
-void run_table(const regop_t *t) { for (; t->reg; t++) XREG(t->reg) = (uint8_t)((t->clr == 0xFF ? 0 : XREG(t->reg) & ~t->clr) | t->set); }
 
 /* --- stand-ins for edid.c / settings.c --- */
 static uint8_t applied[256], live_src;

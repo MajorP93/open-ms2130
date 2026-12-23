@@ -1008,10 +1008,16 @@ static void ep0_handle_setup(void) {
 static void ep0_handle_data_out(void) {
     __xdata uint8_t *buf = uvc_ctrl_buf;
     uint8_t out = ep0_pending_out;
+    uint8_t n = 2u;                          /* mute, volume, Processing Unit */
 
     if (out == OUT_NONE) return;
-    if (out == OUT_HID_SET) buf = hid_cmd;
-    dwc3_mem_read_bytes(DWC3_DMA_EP0_DATA, buf, (out == OUT_HID_SET) ? hid_set_len : UVC_PROBE_LEN);
+    if (out == OUT_HID_SET) {
+        buf = hid_cmd;
+        n = hid_set_len;
+    } else if (out == OUT_UVC_PROBE || out == OUT_UVC_COMMIT) {
+        n = UVC_PROBE_LEN;
+    }
+    dwc3_mem_read_bytes(DWC3_DMA_EP0_DATA, buf, n);
     switch (out) {
         case OUT_HID_SET:
             /* drop a leading report ID (no op code is 0x01) */
