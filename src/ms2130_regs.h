@@ -229,13 +229,18 @@ __xdata __at(0xF6BF) volatile uint8_t REG_CHROMA_PROC;
 #define REG_ASRC_OUT_RATE       0xF845u  /* 24-bit LE output rate (192000 = 48 kHz * 4 B) */
 #define REG_EDID_RAM_BASE       0xF900u  /* 256-byte DDC EDID RAM */
 
-/* Direct XDATA helpers */
-static inline uint8_t xdata_read(uint16_t addr) {
-    return *((__xdata volatile uint8_t *)addr);
-}
+/*
+ * Register access by address. Macros, not inline functions: SDCC emits an unused static inline
+ * function in every module that includes it (56 B each time). The 16 and 32-bit ones are for
+ * little-endian registers; SDCC reads and writes them from the low byte up.
+ */
+#define XREG(addr)   (*(volatile __xdata uint8_t *)(addr))
+#define XREG16(addr) (*(volatile __xdata uint16_t *)(addr))
+#define XREG32(addr) (*(volatile __xdata uint32_t *)(addr))
 
-static inline void xdata_write(uint16_t addr, uint8_t val) {
-    *((__xdata volatile uint8_t *)addr) = val;
-}
+/* Little-endian values in XDATA buffers (USB requests, descriptors, flash records). The mcs51 port
+ * is little-endian and needs no alignment, so no byte-by-byte conversion is needed */
+#define LE16(p) (*(__xdata uint16_t *)(p))
+#define LE32(p) (*(__xdata uint32_t *)(p))
 
 #endif /* MS2130_REGS_H */

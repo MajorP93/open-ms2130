@@ -5,10 +5,6 @@
 #include "ms2130_regs.h"
 #include "settings.h"
 
-#ifndef XREG /* tests/hdmitx_test.c brings its own */
-#define XREG(addr) (*((volatile __xdata uint8_t *)(addr)))
-#endif
-
 /*
  * The MS2131's HDMI transmitter. Its DDC master is laid out like the Synopsys DesignWare HDMI
  * TX "I2CM" block (Linux dw-hdmi: 0x7E00 is 0xFD80 here). Checked on an MS2131 over HID: with

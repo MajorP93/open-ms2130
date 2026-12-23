@@ -7,9 +7,6 @@
 #include "audio.h"
 #include "usb_hid.h"
 
-/* Helper to write XDATA registers directly */
-#define XREG(addr) (*((volatile __xdata uint8_t *)(addr)))
-
 static void write_u16le(uint16_t addr, uint16_t val) {
     XREG(addr)     = (uint8_t)(val & 0xFFu);
     XREG(addr + 1) = (uint8_t)(val >> 8);

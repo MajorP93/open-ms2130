@@ -5,8 +5,6 @@
 #include "usb_hid.h"
 #include "ms2130_regs.h"
 
-#define XREG(addr) (*((volatile __xdata uint8_t *)(addr)))
-
 static __xdata uint8_t  audio_muted = 0;
 static __xdata uint8_t  audio_streaming = 0;
 static __xdata uint32_t audio_last_rate = 48000uL;

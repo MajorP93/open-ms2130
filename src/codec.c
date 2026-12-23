@@ -5,9 +5,7 @@
 #include "spi_flash.h"
 #include "ms2130_regs.h"
 
-#ifndef XREG
-#define XREG(addr) (*((volatile __xdata uint8_t *)(addr)))
-
+#ifndef CODEC_TEST /* tests/codec_test.c simulates the pins */
 /* Open-drain I2C: P3.x = 1 releases the line, P3.x = 0 drives the P2.x latch, which stays 0 */
 __sbit __at(0xA1) MIC_JACK; /* P2.1 */
 __sbit __at(0xA3) SDA_IN;   /* P2.3 */

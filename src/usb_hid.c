@@ -608,12 +608,12 @@ void usb_hid_handle_set_report(const __xdata uint8_t *cmd) {
             hid_resp_buf[0] = HID_OP_READ_XDATA;
             hid_resp_buf[1] = cmd[1];
             hid_resp_buf[2] = cmd[2];
-            hid_resp_buf[3] = xdata_read(addr16);
+            hid_resp_buf[3] = XREG(addr16);
             break;
 
         case HID_OP_WRITE_XDATA: /* Write XDATA: B6 hi lo val */
             addr16 = ((uint16_t)cmd[1] << 8) | cmd[2];
-            xdata_write(addr16, cmd[3]);
+            XREG(addr16) = cmd[3];
             break;
 
         case HID_OP_READ_SFR: /* Read SFR: C5 sfr -> resp[2] */

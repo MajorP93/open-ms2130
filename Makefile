@@ -39,7 +39,7 @@ OUTLINE_KEEP = aclk_t0_isr video_genlock_poll gl_time gl_avi_event gl_on_output 
             hdmirx_poll hdmirx_poll_framerate hdmirx_get_frame_ticks audio_watchdog_poll audio_poll_rate \
             usb_hid_poll handle_dwc3_event uvc_poll nosig_poll uvc_stream_on_xfer_complete \
             dwc3_reg_read dwc3_reg_write dwc3_mem_read32 dwc3_mem_write32 \
-            dwc_hdmi_read32 dwc_hdmi_write32 dwc_hdmi_mod32 xdata_read xdata_write \
+            dwc_hdmi_read32 dwc_hdmi_write32 dwc_hdmi_mod32 \
             hdmirx_get_input_size hdmirx_get_pixclk_raw hdmirx_dc_to_px hdmirx_clk_band hdmirx_clk_moved \
             hdmirx_hpd_poll hdmirx_read_frame_ticks u32_abs_diff write_u16le \
             video_pkt_progress jpeg_read_frame_size hdmitx_poll hdmitx_has_monitor

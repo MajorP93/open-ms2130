@@ -11,8 +11,6 @@
 #include "codec.h"
 #endif
 
-#define XREG(addr) (*((volatile __xdata uint8_t *)(addr)))
-
 /*
  * Clean open-source 256-byte EDID 1.3 + CEA-861 Extension:
  *   - Preferred DTD: 1920x1080 @ 60 Hz (148.50 MHz)

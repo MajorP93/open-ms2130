@@ -581,7 +581,7 @@ void nosig_stream_start(uint16_t width, uint16_t height, uint8_t is_mjpeg, uint3
         /* Pace composed MJPEG frames at the committed frame interval (125 us uframes) */
         uint32_t uf = frame_interval_100ns / 1250uL;
         nsj_frame_uf = (uf < 8uL) ? 8u : (uf > 4000uL) ? 4000u : (uint16_t)uf;
-        xdata_write(REG_VID_PKT_CTRL, VID_PKT_STOP);
+        XREG(REG_VID_PKT_CTRL) = VID_PKT_STOP;
         if (!ns_rendered_mjpeg || ns_rendered_w != width || ns_rendered_h != height
             || ns_rendered_msg != ns_msg) {
             nsj_render_sram();
@@ -606,7 +606,7 @@ void nosig_stream_start(uint16_t width, uint16_t height, uint8_t is_mjpeg, uint3
     ns_ind_y1  = (uint16_t)(ns_ind_y0 + ns_scale);
 
     /* Ensure hardware video packetizer is off while CPU owns DWC3 SRAM */
-    xdata_write(REG_VID_PKT_CTRL, VID_PKT_STOP);
+    XREG(REG_VID_PKT_CTRL) = VID_PKT_STOP;
 
     if (ns_rendered_mjpeg || ns_rendered_w != width || ns_rendered_msg != ns_msg) {
         nosig_render_sram(width);
