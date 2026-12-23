@@ -461,7 +461,7 @@ __xdata uint8_t  rd_dbg_div = 1u;             /* 0xF006 of the fast read: 1 = 24
 __xdata uint16_t rd_dbg_htot = 3400u;         /* htot at 240 MHz (pixel-exact down to 2636) */
 __xdata uint8_t  rd_dbg_long = 26u;           /* lines the long line of rd_long_line takes on top of its
                                                * own, about 65536 / 2636 (measured: no phase error) */
-__xdata uint8_t  rd_dbg_wait = 25u;           /* its wait, ~2.2 us units */
+__xdata uint8_t  rd_dbg_wait = 5u;            /* its wait, 10 us units */
 __xdata uint8_t  rd_dbg_now;             /* divider this stream uses; >= the base clock's = none */
 __xdata uint8_t  rd_dbg_ok;              /* 1 = the mode and input timing allow it */
 __xdata uint8_t  rd_dbg_frames;          /* frames read in two speeds (wrap-around) */
@@ -504,7 +504,7 @@ static void rd_base_clock(void) {
  * every line then ends at once.) */
 static void rd_long_line(void) {
     XREG16(REG_TG_HTOT) = 0xFFFFu;
-    delay_loops(rd_dbg_wait);                /* > 1 line (22 us), < 0.4 ms */
+    delay_10us(rd_dbg_wait);                 /* > 1 line (22 us), < 0.4 ms */
     XREG16(REG_TG_HTOT) = cur_htot;
 }
 

@@ -31,13 +31,34 @@ uint32_t u32_abs_diff(uint32_t a, uint32_t b) {
     return (a >= b) ? (a - b) : (b - a);
 }
 
+/*
+ * Counters in __data and no 16-bit math: SDCC then makes the same loop of it (nop, djnz, djnz) whatever its version
+ * and flags, and tools/outline.py finds nothing to share in it. A counter or a counted-down parameter in XDATA
+ * would be written back on every pass.
+ */
+#define LOOPS_10US 60u      /* 54 are 9.3 us on an MS2130, measured over 1 ms steps */
+
+void delay_10us(uint8_t n) {
+    __data uint8_t i, left = n;
+    do {
+        i = LOOPS_10US;
+        do {
+            __asm__("nop");
+        } while (--i);
+    } while (--left);
+}
+
+void delay_ms(uint8_t ms) {
+    while (ms--) delay_10us(100u);
+}
+
 void pll_start(uint16_t base, uint8_t bit, uint8_t gate, const __code uint8_t *cfg) {
     uint8_t i;
 
     REG_PLL_RST  |= bit;
-    delay_loops(2000);
+    delay_ms(4u);
     REG_PLL_PWR0 |= bit;
-    delay_loops(2000);
+    delay_ms(4u);
     REG_PLL_PWR1 |= bit;
     REG_PLL_RST  &= (uint8_t)~bit;
 
@@ -53,57 +74,8 @@ void pll_start(uint16_t base, uint8_t bit, uint8_t gate, const __code uint8_t *c
     XREG(base + 10u) = 0x04;
 
     XREG(base) |= 0x01;
-    delay_loops(2000);
+    delay_ms(4u);
     REG_PLL_GATE |= gate;
 
     reg_wait(base + 11u, 0x01u);
 }
-
-/*
- * Assembly, and on the keep-inline list (Makefile): PLLs, SDRAM and the genlock rely on how long this takes, so
- * it must not change with the compiler or with what tools/outline.py shares.
- * Has to stay the last function here: SDCC looks up which registers a function above the caller uses, finds none
- * in assembly, and keeps values in r4..r7 across the call. (Not for one further down or in another file.)
- */
-#ifdef __SDCC
-static __xdata uint16_t delay_left;
-
-static void delay_store(void) __naked {
-    __asm
-        mov     a,r6
-        movx    @dptr,a
-        mov     a,r7
-        inc     dptr
-        movx    @dptr,a
-        ret
-    __endasm;
-}
-
-void delay_loops(uint16_t n) __naked {
-    (void)n;                                 /* in dptr */
-    __asm
-        mov     r6,dpl
-        mov     r7,dph
-00001$:
-        mov     ar4,r6
-        mov     ar5,r7
-        dec     r6
-        cjne    r6,#0xff,00002$
-        dec     r7
-00002$:
-        mov     dptr,#_delay_left
-        lcall   _delay_store
-        mov     a,r4
-        orl     a,r5
-        jz      00003$
-        nop
-        sjmp    00001$
-00003$:
-        ret
-    __endasm;
-}
-#else                                        /* host tests */
-void delay_loops(uint16_t n) {
-    (void)n;
-}
-#endif

@@ -33,7 +33,7 @@ uint8_t video_pll2_rate(uint8_t fast) {
     XREG(0xD123) = pll2_n[fast];
     XREG(0xD124) = (uint8_t)((XREG(0xD124) & 0xF8u) | (fast ? 0x03u : 0x04u));
     vid_dbg_pll2_fast = fast;
-    delay_loops(200);                        /* the lock bit may still be the one of the old rate */
+    delay_10us(40u);                         /* the lock bit may still be the one of the old rate */
     if (reg_wait(0xD12Bu, 0x01u)) return 1u;
     vid_dbg_pll2_fast = SDRAM_306;
     return 0u;
@@ -95,7 +95,7 @@ static void video_vpll_set(uint8_t post_div_idx) {
     XREG(0xD145)  = post_div_idx;
     XREG(0xD14F)  = 0x00;                    /* update */
     XREG(0xD140) &= (uint8_t)~0x07;          /* power up */
-    delay_loops(40000u);
+    delay_ms(80u);
     run_table(vpll_on_table);
     reg_wait(0xD156u, 0x07u);
     current_vpll_div = post_div_idx;
@@ -182,7 +182,7 @@ void video_power_down(void) {
  * fails 4-6, 14-17 and 26-28), so the tap calibrated at boot can be a bad one for every
  * stream (~1.5% corrupted pixels). The VPLL rate doesn't matter, and relocking it later (a
  * different output mode) keeps the map; the FRC/timing registers and 0xF5C1 survive the
- * controller reset. f006_val = the new stream's 0xF006. Blocks ~40 ms (+ ~50 ms VPLL lock).
+ * controller reset. f006_val = the new stream's 0xF006. Blocks ~160 ms, half of it for the VPLL.
  */
 static const __code regop_t power_up_table[] = {
     REG_CLR(0xF5CF, 0x20), /* release refresh/write inhibit */
@@ -200,7 +200,7 @@ void video_power_up(uint8_t f006_val) {
     video_apply_pixel_clock(f006_val);        /* VPLL + output clock before the SDRAM */
     XREG(0xF00B) |= 0x40u;                    /* SDRAM controller out of reset */
     XREG(0xF5ED) |= 0x01u;                    /* SDRAM power up */
-    delay_loops(40000u);
+    delay_ms(80u);
     run_table(power_up_table);
 }
 
@@ -265,22 +265,22 @@ uint8_t video_get_sdram_clock(void) {
  * centre of the longest passing run, wrapping from tap 31 to tap 0. If no tap passes it
  * restores the defaults below. The test agrees with the image errors tap for tap, but only
  * without FRC traffic (it is noise while streaming), so it runs at boot before the FRC
- * starts. Blocks ~0.4 s at boot.
+ * starts. Blocks ~0.8 s at boot.
  */
 #define SDRAM_WIN3_MIN  7u               /* fewer passing taps at 282 MHz: not fit for it */
 
 static void sdram_tap_load(uint8_t tap) {
     XREG(0xF5C1) = (XREG(0xF5C1) & 0xE0u) | (tap & 0x1Fu);
     XREG(0xF5CF) |= 0x80u;
-    delay_loops(200);
+    delay_10us(40u);
     XREG(0xF5CF) &= (uint8_t)~0x80u;
 }
 
-/* Test one tap: 1 = pass. The result is there within 0.5 ms; stock waits ~12 ms, kept at its clock */
+/* Test one tap: 1 = pass. The result is there within 0.5 ms; stock waits ~12 ms, we have always waited 24 at its clock */
 static uint8_t sdram_tap_test(uint8_t tap) {
     sdram_tap_load(tap);
     XREG(0xF5C0) |= 0x01u;
-    delay_loops(vid_dbg_pll2_fast ? 4000u : 12000u);
+    delay_ms(vid_dbg_pll2_fast ? 8u : 24u);
     return XREG(0xF5C0) & 0x01u;
 }
 
@@ -434,9 +434,9 @@ static const __code regop_t frc_start_table[] = {
 
 static void video_sdram_frc_init(void) {
     run_table(frc_reset_table);
-    delay_loops(500);
+    delay_ms(1u);
     run_table(frc_power_table);
-    delay_loops(40000u);
+    delay_ms(80u);
     XREG(0xF5CF) &= (uint8_t)~0x20;     /* release refresh/write inhibit */
 
     /* 4. Pick the SDRAM read-capture delay tap (stock's sweep, not the 0xF5E0 BIST) */

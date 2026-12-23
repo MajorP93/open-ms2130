@@ -182,7 +182,7 @@ static void video_mjpeg_configure(uint16_t width, uint16_t height) {
     EA = 0;
     /* Soft-reset and release hardware JPEG encoder */
     XREG(REG_JPEG_RST) = 0x02u;
-    delay_loops(1);
+    delay_10us(1u);
     XREG(REG_JPEG_RST) = 0x00u;
     XREG(REG_JPEG_RST) = 0x01u;
 
@@ -223,7 +223,7 @@ static void video_bridge_enable(uint8_t is_mjpeg) {
 /* After a stall or a pixel clock change: the current stream goes on with a clean bridge and encoder */
 void video_bridge_restart(void) {
     run_table(&bridge_stop_table[BRIDGE_RESET]);
-    delay_loops(500);
+    delay_ms(1u);
     video_bridge_enable(cur_is_mjpeg);
 }
 
@@ -281,10 +281,8 @@ static void pkt_flush_done(void) {
 }
 
 void video_pkt_flush_end(void) {
-    uint8_t ms;
     if (!pkt_flush_ticks) return;
-    /* A stream restarted right away: hold the reset a little longer (~1 ms per step) */
-    for (ms = vid_dbg_flush_ms; ms; ms--) delay_loops(450);
+    delay_ms(vid_dbg_flush_ms);              /* a stream restarted right away: hold the reset a little longer */
     pkt_flush_done();
 }
 
@@ -467,7 +465,7 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
     video_power_up(match_f006);
     if (gated) video_sdram_tap_for_clock();
     run_table(bridge_stop_table);
-    delay_loops(500);
+    delay_ms(1u);
 
     rd_state = 0u;
     REG_FRC_MODE &= (uint8_t)~0x08u;         /* a stop during the fast read leaves it frozen */

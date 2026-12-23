@@ -36,7 +36,11 @@ uint8_t reg_wait(uint16_t reg, uint8_t bits);
 /* |a - b| */
 uint32_t u32_abs_diff(uint32_t a, uint32_t b);
 
-/* Busy wait without serving USB, ~2.2 us per loop */
-void delay_loops(uint16_t n);
+/*
+ * Busy waits without serving USB. At least this long: interrupts and the calls add to it, so nothing may need an
+ * exact time. n = 1..255. (delay_ms_approx() in hdmirx.c serves USB; its steps are longer than 1 ms.)
+ */
+void delay_10us(uint8_t n);
+void delay_ms(uint8_t ms);
 
 #endif /* HW_H */

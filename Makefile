@@ -36,14 +36,14 @@ NOOPT_video_clock  = --noinvariant
 # Functions that run on every main-loop pass while streaming and the register accessors they call: tools/outline.py
 # leaves their code inline, so the passes stay short (the 2560x1440 genlock needs passes under 250 us; see the
 # script). Not listed: gl_on_output and the other parts of the genlock that only run once per output frame, and the
-# statistics and frame rate parts of the 10 Hz poll. delay_*: hardware relies on how long the busy wait takes.
+# statistics and frame rate parts of the 10 Hz poll.
 OUTLINE_KEEP = aclk_t0_isr evt_waiting evt_next video_genlock_poll gl_time gl_avi_event gl_arm par_poll par_sample par_wait rd_poll rd_base_clock rd_long_line rd_restore \
             video_watchdog_poll \
             hdmirx_poll audio_watchdog_poll audio_poll_rate \
             usb_hid_poll handle_dwc3_event uvc_poll nosig_poll uvc_stream_on_xfer_complete \
             dwc3_uframe dwc3_reg_read dwc3_reg_write dwc3_mem_read32 dwc3_mem_write32 \
             dwc_hdmi_read32 dwc_hdmi_write32 dwc_hdmi_mod32 \
-            delay_loops delay_store hdmirx_get_pixclk_raw video_pkt_progress hdmitx_poll hdmitx_has_monitor
+            hdmirx_get_pixclk_raw video_pkt_progress hdmitx_poll hdmitx_has_monitor
 RELS = $(patsubst src/%.c,$(B)/%.rel,$(SRCS))
 
 all: $(B)/open_ms2130.bin
@@ -110,7 +110,7 @@ ctl-win-test: tests/ctl_win_test.c tools/open_ms2130_ctl.c | $(B)
 	$(WINE) $(B)/ctl_win_test.exe
 
 # Host-side test of the HDMI OUT hot-plug / EDID code with simulated registers
-TEST_CC = $(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= '-D__interrupt(n)=' -D__naked= -DBOARD_MS2131 -Isrc
+TEST_CC = $(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= -D__data= '-D__interrupt(n)=' -D__naked= -DBOARD_MS2131 -Isrc
 test: tests/hdmitx_test.c tests/codec_test.c tests/nosig_test.c tests/nosig_check.py tools/nosig_jpeg.py src/hdmitx.c src/codec.c src/hw.c src/nosig.c $(wildcard src/*.h) | $(B)
 	$(TEST_CC) tests/hdmitx_test.c -o $(B)/hdmitx_test
 	$(TEST_CC) tests/codec_test.c -o $(B)/codec_test
