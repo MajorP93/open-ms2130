@@ -5,15 +5,24 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 
 static uint16_t sim_vid, sim_pid, sim_board;    /* sim_board = what a fast card's firmware is made for */
 static int sim_fast, sim_break, sim_erases, sim_writes, sim_last_page;
 static uint8_t sim_flash[0x20000], page_buf[256];
 static unsigned page_no, page_pos;
+static int sim_keep, sim_busy, sim_early;
 
 static int sim_s(void) { return sim_vid == 0x345F && (sim_pid == 0x2132 || sim_pid == 1); }
-static void sim_erase(void) { memset(sim_flash, 0xFF, sizeof sim_flash); sim_erases++; }
+static void sim_erase(void) {
+    uint8_t serial[8];
+    memcpy(serial, sim_flash + 0xFC40, sizeof serial);
+    memset(sim_flash, 0xFF, sizeof sim_flash);
+    if (sim_keep) memcpy(sim_flash + 0xFC40, serial, sizeof serial);
+    sim_erases++;
+}
 static int sim_program(unsigned page, const uint8_t *d) {
+    if (sim_busy) sim_early++;
     if (sim_break && sim_writes == sim_break) return LIBUSB_ERROR_NO_DEVICE;
     for (unsigned i = 0; i < 256; i++) sim_flash[page * 256 + i] &= d[i];
     sim_writes++;
@@ -48,11 +57,17 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
     }
     if (len != 8 + id) return LIBUSB_ERROR_PIPE;
     d += id;
-    if (d[0] == 0xFE) sim_erase();
+    if (d[0] == 0xFE) {
+        sim_erase();
+        if (sim_busy) sim_flash[0xFFFF] = 0; /* first page blank, last page still busy */
+    }
     if ((d[0] == 0xF7 || d[0] == 0xF8) && d[1]) {
         page_no = (unsigned)(d[2] << 8 | d[3]);
         page_pos = 0;
-        if (d[0] == 0xF7) memcpy(page_buf, sim_flash + page_no * 256, 256);
+        if (d[0] == 0xF7) {
+            if (page_no == 255 && sim_busy && !--sim_busy) sim_flash[0xFFFF] = 0xFF;
+            memcpy(page_buf, sim_flash + page_no * 256, 256);
+        }
     } else if (d[0] == 0xF7) memcpy(resp, page_buf + d[6], 8);
     else if (d[0] == 0xF8) {
         for (unsigned i = 2; i < 8 && page_pos < 256; i++) page_buf[page_pos++] = d[i];
@@ -77,6 +92,16 @@ static int sim_desc(libusb_device *d, struct libusb_device_descriptor *dd) {
 }
 static int sim_open(libusb_device *d, libusb_device_handle **h) { *h = (libusb_device_handle *)d; return 0; }
 
+/* Advance the erase timeout without waiting 15 seconds in the test. */
+static int sim_clock(clockid_t id, struct timespec *t) {
+    static time_t seconds;
+    (void)id;
+    t->tv_sec = seconds;
+    t->tv_nsec = 0;
+    seconds += 5;
+    return 0;
+}
+#define clock_gettime sim_clock
 #define libusb_control_transfer sim_transfer
 #define libusb_get_active_config_descriptor sim_config
 #define libusb_free_config_descriptor(c) (void)(c)
@@ -127,6 +152,7 @@ static void make_image(uint16_t pid, int s, unsigned code_len) {
 
 static void make_card(uint16_t vid, uint16_t pid, int fast) {
     sim_vid = vid; sim_pid = sim_board = pid; sim_fast = fast;
+    sim_keep = sim_busy = sim_early = 0;
     sim_break = sim_erases = sim_writes = 0;
     memset(sim_flash, 0x55, sizeof sim_flash);
 }
@@ -162,7 +188,7 @@ int main(void) {
             make_card(VID, pids[c], fast);
             CHECK(run(NULL, NULL) == (im != c));
             CHECK(im == c ? WRITTEN() : UNTOUCHED());
-            if (im == c && fast && c != 2) CHECK(sim_last_page == 0);
+            if (im == c) CHECK(sim_last_page == (c == 2 ? (int)((file_len - 1) / PAGE) : 0));
         }
         for (int b = 0; b < 3; b++) {           /* -b never overrules what the image says */
             make_card(VID, pids[im], fast);
@@ -222,6 +248,43 @@ int main(void) {
         CHECK(run(NULL, NULL) == 0 && WRITTEN() && !memcmp(sim_flash + SERIAL_ADDR, sn, 8));
         CHECK(sim_flash[SERIAL_ADDR - 1] == 0xFF && sim_flash[SERIAL_ADDR + 8] == 0xFF);
     }
+    /* A donor backup must not replace the destination serial or shorten verification. */
+    for (int fast = 0; fast < 2; fast++) for (int keep = 0; keep < 2; keep++) {
+        static const uint8_t sn[8] = { 9, 8, 7, 6, 5, 4, 3, 2 };
+        make_image(0x2131, 0, 0xD0A2);
+        file_len = FLASH_LEN;
+        memset(file + SERIAL_ADDR, 1, 8);
+        file[SERIAL_ADDR - 1] = 0x42;
+        file[FLASH_LEN - 1] = 0xA5;
+        make_card(VID, 0x2131, fast);
+        sim_keep = keep;
+        memcpy(sim_flash + SERIAL_ADDR, sn, 8);
+        CHECK(run(NULL, NULL) == 0);
+        CHECK(!memcmp(sim_flash + SERIAL_ADDR, sn, 8));
+        CHECK(run(NULL, "-v") == 1);   /* standalone verification is byte-exact */
+        memcpy(file + SERIAL_ADDR, sn, 8);
+        CHECK(WRITTEN() && run(NULL, "-v") == 0);
+
+        make_card(VID, 0x2131, fast);
+        memset(sim_flash + SERIAL_ADDR, 0xFF, 8);
+        CHECK(run(NULL, NULL) == 0 && WRITTEN()); /* restore a missing serial */
+
+        make_image(0x2131, 0, 0xFD00);
+        make_card(VID, 0x2131, fast);
+        memcpy(sim_flash + SERIAL_ADDR, sn, 8);
+        CHECK(run(NULL, NULL) == 1 && UNTOUCHED()); /* serial overlaps checksummed code */
+    }
+
+    make_image(0x2130, 0, 0xD0A2);
+    make_card(VID, 0x2130, 0);
+    sim_busy = 2;
+    CHECK(run(NULL, NULL) == 0 && !sim_busy && !sim_early && WRITTEN());
+    make_card(VID, 0x2130, 0);
+    sim_busy = 100;
+    CHECK(run(NULL, NULL) == 1 && sim_erases == 1 && sim_writes == 0);
+    make_card(VID, 0x2130, 0);
+    sim_break = 100;
+    CHECK(run(NULL, NULL) == 1 && sim_flash[0] == 0xFF);
     remove(name);
     if (!failed) fputs("flash tool: all tests passed\n", report);
     return failed;

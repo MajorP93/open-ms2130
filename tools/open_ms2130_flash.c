@@ -190,24 +190,6 @@ static int hid_page_cmd(uint8_t op, unsigned page) {
     return hid_set((uint8_t[8]){ op, 1, (uint8_t)(page >> 8), (uint8_t)page, 0, PAGE >> 8, 0 }, TIMEOUT);
 }
 
-static int hid_write(uint8_t *img, unsigned len) {
-    unsigned pages = (len + PAGE - 1u) / PAGE;
-    int r = hid_set((uint8_t[8]){ 0xFE }, ERASE_TIMEOUT);
-    if (r) return fail("Erasing", r);
-    for (unsigned p = 0; p < pages; p++) {
-        if (!card.s && page_blank(img + p * PAGE)) continue;
-        r = hid_page_cmd(0xF8, p);
-        for (unsigned off = 0; !r && off < PAGE; off += 6) {
-            uint8_t cmd[8] = { 0xF8, 0 };
-            memcpy(cmd + 2, img + p * PAGE + off, PAGE - off < 6 ? PAGE - off : 6);
-            r = hid_set(cmd, TIMEOUT);
-        }
-        if (r) return fail("Writing", r);
-        progress("Writing  ", p + 1, pages);
-    }
-    return 0;
-}
-
 static int hid_read(uint8_t *buf, unsigned addr, unsigned len) {
     unsigned pages = (len + PAGE - 1u) / PAGE;
     for (unsigned p = 0; p < pages; p++) {
@@ -218,6 +200,45 @@ static int hid_read(uint8_t *buf, unsigned addr, unsigned len) {
         }
         if (r) return fail("Reading", r);
         progress("Reading  ", p + 1, pages);
+    }
+    return 0;
+}
+
+/* Stock firmware may acknowledge the erase before the flash is ready. Check
+ * both ends of the firmware region, even for a short input image. */
+static int hid_wait_erased(void) {
+    uint8_t page[PAGE];
+    unsigned last = card.s ? (S_IMAGE_LEN - 1u) / PAGE : FLASH_LEN / PAGE - 1u;
+    double deadline = now() + ERASE_TIMEOUT / 1000.0;
+    do {
+        if (hid_read(page, 0, PAGE)) return -1;
+        if (page_blank(page)) {
+            if (hid_read(page, last * PAGE, PAGE)) return -1;
+            if (page_blank(page)) return 0;
+        }
+        nanosleep(&(struct timespec){ .tv_nsec = 50000000 }, NULL);
+    } while (now() < deadline);
+    fprintf(stderr, "Timed out waiting for the flash to erase\n");
+    return -1;
+}
+
+static int hid_write(uint8_t *img, unsigned len) {
+    unsigned pages = (len + PAGE - 1u) / PAGE;
+    int r = hid_set((uint8_t[8]){ 0xFE }, ERASE_TIMEOUT);
+    if (r) return fail("Erasing", r);
+    if (hid_wait_erased()) return -1;
+    for (unsigned n = 1; n <= pages; n++) {
+        /* Keep the S protocol sequential. On other cards commit the header last. */
+        unsigned p = card.s ? n - 1u : n % pages;
+        if (!card.s && page_blank(img + p * PAGE)) continue;
+        r = hid_page_cmd(0xF8, p);
+        for (unsigned off = 0; !r && off < PAGE; off += 6) {
+            uint8_t cmd[8] = { 0xF8, 0 };
+            memcpy(cmd + 2, img + p * PAGE + off, PAGE - off < 6 ? PAGE - off : 6);
+            r = hid_set(cmd, TIMEOUT);
+        }
+        if (r) return fail("Writing", r);
+        progress("Writing  ", n, pages);
     }
     return 0;
 }
@@ -339,8 +360,8 @@ static int open_card(const char *serial) {
         if (r) { fprintf(stderr, "Found a card but cannot open it: %s\n", libusb_strerror((enum libusb_error)r)); continue; }
         if (dd.iManufacturer) libusb_get_string_descriptor_ascii(h, dd.iManufacturer, (unsigned char *)mf, sizeof mf);
         if (dd.iProduct) libusb_get_string_descriptor_ascii(h, dd.iProduct, (unsigned char *)name, sizeof name);
-        if (dd.iSerialNumber) libusb_get_string_descriptor_ascii(h, dd.iSerialNumber, (unsigned char *)sn, sizeof sn);
-        fprintf(stderr, "%s: %s %s, serial %s\n", c.board ? c.board->name : "ROM loader", mf, name, sn);
+        if (serial && dd.iSerialNumber) libusb_get_string_descriptor_ascii(h, dd.iSerialNumber, (unsigned char *)sn, sizeof sn);
+        fprintf(stderr, "%s: %s %s\n", c.board ? c.board->name : "ROM loader", mf, name);
         if (serial && strcmp(serial, sn)) { libusb_close(h); continue; }
         count++;
         if (found) { libusb_close(h); continue; }
@@ -361,19 +382,23 @@ static int open_card(const char *serial) {
     return r ? fail("Claiming the HID interface", r) : 0;
 }
 
-/* Stock firmware erases the whole chip, and with it the serial number an MS2131 card keeps after
- * the code. Put it into the image unless that has its own data there. */
+/* Use the destination serial for both programming and verification. Stock firmware
+ * erases it, while open firmware restores it before accepting any pages. */
 static int keep_serial(struct image *m, int fast) {
     uint8_t p[PAGE];
     unsigned off = SERIAL_ADDR % PAGE;
-    if (m->len > SERIAL_ADDR) return 0;
+
     if (fast) {
         int r = vendor(LIBUSB_ENDPOINT_IN, REQ_READ, SERIAL_ADDR / PAGE, p, PAGE, TIMEOUT);
         if (r != (int)PAGE) return fail("Reading the serial number", r);
     } else if (hid_read(p, SERIAL_ADDR - off, PAGE)) return -1;
     for (unsigned i = 0; i < 8; i++) if (p[off + i] > 9) return 0;
+    if (image_len(m->d, m->len, m->s) > SERIAL_ADDR) {
+        fprintf(stderr, "REFUSED: the firmware overlaps the card's serial number\n");
+        return -1;
+    }
     memcpy(m->d + SERIAL_ADDR, p + off, 8);
-    m->len = SERIAL_ADDR + 8;
+    if (m->len < SERIAL_ADDR + 8) m->len = SERIAL_ADDR + 8;
     fprintf(stderr, "Keeping the card's serial number\n");
     return 0;
 }
@@ -444,7 +469,9 @@ int main(int argc, char **argv) {
         if (i == len) {
             printf("Verified: the flash matches the image\n%s", verify_only ? "" : "Unplug and replug the card to start it\n");
             r = 0;
-        } else printf("DIFFERENT at 0x%05x: flash %02x, image %02x\n", i, got[i], img.d[i]);
+        } else if (target->pid == 0x2131 && i >= SERIAL_ADDR && i < SERIAL_ADDR + 8)
+            puts("DIFFERENT: MS2131 serial number");
+        else printf("DIFFERENT at 0x%05x: flash %02x, image %02x\n", i, got[i], img.d[i]);
     }
 done:
     if (devh) { libusb_release_interface(devh, iface); libusb_close(devh); }

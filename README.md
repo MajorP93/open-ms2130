@@ -140,7 +140,9 @@ For an **MS2131**, add `BOARD=ms2131` to every `make` command; the files are the
 
 **It refuses an image for another board.** Every open-ms2130 and stock image seen so far contains the USB ID it enumerates with, and the tool compares that with the card's before it erases anything. Two cases need `-b ms2130`, `-b ms2131` or `-b ms2130s` to say what the card is: a card in the ROM loader, which has the same ID on both boards, and a card that already got the firmware of another board. Read the marking on the chip or the card's label first.
 
-**MS2131** cards store their own 8-digit serial one digit per byte at flash offset `0xFC40`, after the code ([#1](https://github.com/columna1/open-ms2130/issues/1)). The tool saves it with `-r` and writes it back after the erase.
+**MS2131** cards store their own 8-digit serial one digit per byte at flash offset `0xFC40`, after the code ([#1](https://github.com/columna1/open-ms2130/issues/1)). A full backup (`-r`) includes the serial. When restoring a backup from another card, the flasher keeps the destination card's valid serial and verifies the result with that substitution. If the destination has no valid serial, the backup can restore it. A separate `-v` compares the original file byte for byte, so it reports a difference for a donor backup.
+
+On MS2130 and MS2131, both protocols write the header last. The HID path checks that the first and last firmware pages read as erased before programming. If an update fails, leave the card plugged in and retry. To select a card, use `open-ms2130-ctl list` and pass `-s SERIAL` to the flasher. The flasher omits serial numbers from its output.
 
 [`ms213x_flash`](https://github.com/steve-m/ms213x_flash) still works, on Windows too, but **does not check the board**. Its `-r` leaves out the MS2131's serial number ([steve-m/ms213x_flash#4](https://github.com/steve-m/ms213x_flash/issues/4)), and the first flash from stock firmware erases it. Version 0.10 exits with a non-zero code after a successful write; the write is good when it prints `Successfully written and verified flash`.
 
