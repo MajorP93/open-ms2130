@@ -118,12 +118,6 @@ static void hdmirx_set_hpd(uint8_t high) {
     }
 }
 
-/* Next table byte: the caller's XDATA copy, or the built-in table when src is NULL */
-static uint8_t edid_src_byte(const __xdata uint8_t *src, uint8_t i, uint8_t hi) {
-    if (src) return hi ? src[128u + i] : src[i];
-    return hi ? open_ms2130_edid[128u + i] : open_ms2130_edid[i];
-}
-
 /*
  * Write a 256-byte EDID (src, or the built-in one if NULL) to the DDC EDID RAM
  * 0xF900..0xF9FF, recomputing both block checksums. The RAM reads back 0xFF and ignores
@@ -131,24 +125,17 @@ static uint8_t edid_src_byte(const __xdata uint8_t *src, uint8_t i, uint8_t hi) 
  * can't serve it, so callers hold HPD low around it.
  */
 static void hdmirx_load_edid(const __xdata uint8_t *src) {
-    uint8_t sum0 = 0, sum1 = 0;
+    const uint8_t *p = open_ms2130_edid;
+    uint8_t i = 0u, sum = 0u, b;
 
+    if (src) p = src;
     XREG(0xF062) |= 0x80; /* CPU access to EDID RAM */
-
-    for (uint8_t i = 0; i < 127u; i++) {
-        uint8_t b = edid_src_byte(src, i, 0u);
+    do {
+        b = *p++;
+        if ((i & 0x7Fu) == 0x7Fu) b = (uint8_t)(0u - sum); /* last byte of a block: its checksum */
         XREG(REG_EDID_RAM_BASE + i) = b;
-        sum0 = (uint8_t)(sum0 + b);
-    }
-    XREG(REG_EDID_RAM_BASE + 127u) = (uint8_t)(0u - sum0);
-
-    for (uint8_t i = 0; i < 127u; i++) {
-        uint8_t b = edid_src_byte(src, i, 1u);
-        XREG(REG_EDID_RAM_BASE + 128u + i) = b;
-        sum1 = (uint8_t)(sum1 + b);
-    }
-    XREG(REG_EDID_RAM_BASE + 255u) = (uint8_t)(0u - sum1);
-
+        sum += b;                                          /* 0 again after the checksum */
+    } while (++i);
     XREG(0xF062) &= (uint8_t)~0x80; /* Hand EDID RAM to DDC slave */
 }
 
@@ -293,6 +280,13 @@ static void hdmirx_phy_cdr_init(void) {
     delay_ms_approx(20u);
 }
 
+/* Pulse the DMI (video output) soft reset: bit 15 */
+static void hdmirx_dmi_reset(void) {
+    dwc_hdmi_write32(HDMI_DMI_DISABLE_IF, HDMI_DMI_RESET);
+    delay_ms_approx(2u);
+    dwc_hdmi_write32(HDMI_DMI_DISABLE_IF, HDMI_DMI_RUN);
+}
+
 static void hdmirx_phy_tmds_lock(uint8_t band) {
     uint8_t fc05 = (band == 0u) ? 0x04u : ((band == 1u) ? 0x05u : 0x06u);
     uint8_t fc08 = (band == 0u) ? 0x40u : ((band == 1u) ? 0x80u : 0x00u);
@@ -324,9 +318,7 @@ static void hdmirx_phy_tmds_lock(uint8_t band) {
      *    & pulse DMI soft reset (HDMI_DMI_DISABLE_IF bit 15) */
     dwc_hdmi_mod32(HDMI_VIDEO_CTRL, HDMI_VIDEO_MUTE_MASK, HDMI_VIDEO_UNMUTE);
     dwc_hdmi_mod32(HDMI_MISC_CTRL, 0x80000000uL, 0x00000000uL);
-    dwc_hdmi_write32(HDMI_DMI_DISABLE_IF, HDMI_DMI_RESET);
-    delay_ms_approx(2u);
-    dwc_hdmi_write32(HDMI_DMI_DISABLE_IF, HDMI_DMI_RUN);
+    hdmirx_dmi_reset();
 }
 
 static __xdata uint8_t  hdmi_locked = 0;
@@ -462,9 +454,7 @@ void hdmirx_init(const __xdata uint8_t *edid) {
     hdmi_dbg_avi_q = 0u;
     hdmi_dbg_avi_vic = 0u;
     hdmi_last_band = 0xFFu;
-    hdmi_frame_ticks = 0uL;
-    hdmi_cand_ticks = 0uL;
-    hdmi_ticks_stable = 0u;
+    hdmirx_forget_framerate();
 
     /* 1. Enable HDMI RX clocks & DDC wrapper */
     hdmirx_phy_init();
@@ -563,8 +553,8 @@ uint16_t hdmirx_get_pixclk_raw(void) {
 }
 
 uint8_t hdmirx_get_input_size(uint16_t *w, uint16_t *h) {
-    uint16_t iw = hdmirx_dc_to_px((uint16_t)XREG(HDMI_MD_HACT_PX) | ((uint16_t)XREG(HDMI_MD_HACT_PX + 1u) << 8));
-    uint16_t ih = (uint16_t)XREG(HDMI_MD_VAL) | ((uint16_t)XREG(HDMI_MD_VAL + 1u) << 8);
+    uint16_t iw = hdmirx_dc_to_px(XREG16(HDMI_MD_HACT_PX));
+    uint16_t ih = XREG16(HDMI_MD_VAL);
     if (!hdmi_locked || iw < 320u || iw > 4096u || ih < 240u || ih > 2160u) {
         return 0u;
     }
@@ -574,8 +564,8 @@ uint8_t hdmirx_get_input_size(uint16_t *w, uint16_t *h) {
 }
 
 void hdmirx_get_raw_size(uint16_t *w, uint16_t *h) {
-    *w = hdmirx_dc_to_px((uint16_t)XREG(HDMI_MD_HACT_PX) | ((uint16_t)XREG(HDMI_MD_HACT_PX + 1u) << 8));
-    *h = (uint16_t)XREG(HDMI_MD_VAL) | ((uint16_t)XREG(HDMI_MD_VAL + 1u) << 8);
+    *w = hdmirx_dc_to_px(XREG16(HDMI_MD_HACT_PX));
+    *h = XREG16(HDMI_MD_VAL);
 }
 
 uint16_t hdmirx_get_input_htot(void) {
@@ -728,9 +718,7 @@ void hdmirx_poll(void) {
                  * UAC) and no AVI updates until the first video stream. */
                 if (!video_is_gated() && XREG(REG_IN_ACTIVE_PX_H) < 0x02u) {
                     /* Video active pixel count (0xF618) not locked yet -> re-pulse DMI reset */
-                    dwc_hdmi_write32(HDMI_DMI_DISABLE_IF, HDMI_DMI_RESET);
-                    delay_ms_approx(2u);
-                    dwc_hdmi_write32(HDMI_DMI_DISABLE_IF, HDMI_DMI_RUN);
+                    hdmirx_dmi_reset();
                 } else {
                     video_genlock_poll();
                     hdmirx_update_colorspace(0u);
@@ -761,9 +749,7 @@ void hdmirx_poll(void) {
             hdmi_last_band = 0xFFu;
             hdmi_dc = 0xFFu;
             hdmi_settle_polls = 0u;
-            hdmi_frame_ticks = 0uL;
-            hdmi_cand_ticks = 0uL;
-            hdmi_ticks_stable = 0u;
+            hdmirx_forget_framerate();
             hdmi_last_full = 0u;
             video_set_input_colorspace(HDMI_CS_RGB, 0u);
             audio_on_hdmi_unlock();
