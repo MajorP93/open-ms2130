@@ -53,9 +53,11 @@ static void audio_asrc_configure(uint32_t in_rate_hz) {
     }
 }
 
-/* Standard rates, each used up to its limit; both in 100 Hz units */
-static const __code struct { uint16_t below, rate; } audio_rates[] = {
-    { 380u, 320u }, { 460u, 441u }, { 680u, 480u }, { 920u, 882u }, { 1360u, 960u }, { 1840u, 1764u }, { 0u, 1920u }
+/* Standard rates, each used below its limit (Hz). No smaller units: this runs in the 10 Hz poll, and one
+ * more 32-bit division made it long enough for the 2560x1440 genlock to miss output VSYNCs */
+static const __code struct { uint32_t below, rate; } audio_rates[] = {
+    { 38000uL, 32000uL }, { 46000uL, 44100uL }, { 68000uL, 48000uL }, { 92000uL, 88200uL },
+    { 136000uL, 96000uL }, { 184000uL, 176400uL }, { 0uL, 192000uL }
 };
 #define AUDIO_RATES_LAST (sizeof(audio_rates) / sizeof(audio_rates[0]) - 1u) /* anything above */
 
@@ -83,9 +85,8 @@ static uint32_t audio_detect_hdmi_rate(void) {
     cts_div16 = cts >> 4;
     fs_hz     = (((tmds_khz * 125uL) / cts_div16) * n) >> 8;
 
-    fs_hz /= 100uL;
     while (i < AUDIO_RATES_LAST && fs_hz >= audio_rates[i].below) i++;
-    return audio_rates[i].rate * 100uL;
+    return audio_rates[i].rate;
 }
 
 /* Follow the source's sample rate */

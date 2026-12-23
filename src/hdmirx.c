@@ -331,6 +331,8 @@ static __xdata uint8_t  hdmi_settle_polls = 0; /* > 0: polls until the follow-up
 static __xdata uint8_t  hdmi_stable_cnt = 0;
 static __xdata uint8_t  hdmi_unlock_cnt = 0;
 static __xdata uint16_t hdmi_poll_div = 0;
+#define HDMI_POLL_UFRAMES 832u                /* 104 ms */
+#define HDMI_POLL_PASSES 8000u                /* longer than that even with the shortest passes */
 static __xdata uint16_t hdmi_poll_uf = 0;     /* DSTS.SOFFN at the last poll */
 static __xdata uint16_t hdmi_last_w = 0;
 static __xdata uint16_t hdmi_last_h = 0;
@@ -607,13 +609,14 @@ void hdmirx_poll(void) {
     uint8_t stable;
     uint8_t has_5v;
 
-    /* Run at ~10 Hz inside main loop so USB polling stays ultra-responsive. The loop count
-     * alone stretches a lot while the CPU streams the NO SIGNAL / OUT OF RANGE screen (the
-     * 1.2 s unlock debounce took 13.5 s in YUY2, 7.4 s in MJPEG), so also poll once 100 ms of
-     * USB (micro)frames (DSTS.SOFFN, 125 us; stops in suspend, where the loop count rules). */
-    if (++hdmi_poll_div < 4000u) {
+    /* Run at ~10 Hz inside main loop so USB polling stays ultra-responsive: every 104 ms of USB
+     * (micro)frames (DSTS.SOFFN, 125 us). Not 100 ms, which is three 30 fps frames: the poll then met
+     * the output VSYNC again and again in some streams, and the genlock saw those VSYNCs late. The
+     * number of passes only decides while USB is suspended and SOFFN stands still; the length of a
+     * pass depends on the code and on what is streaming. */
+    if (++hdmi_poll_div < HDMI_POLL_PASSES) {
         if ((hdmi_poll_div & 63u) != 0u) return;
-        if (((dwc3_uframe() - hdmi_poll_uf) & 0x3FFFu) < 800u) return;
+        if (((dwc3_uframe() - hdmi_poll_uf) & 0x3FFFu) < HDMI_POLL_UFRAMES) return;
     }
     hdmi_poll_div = 0u;
     hdmi_poll_uf = dwc3_uframe();
