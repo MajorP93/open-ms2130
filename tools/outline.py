@@ -115,6 +115,8 @@ def blocks(module, keep):
 
 
 def share(modules, helpers, keep):
+    """One pass. Returns the size of the new helpers."""
+    total = 0
     copies = defaultdict(list)
     for m, module in enumerate(modules):
         for block in blocks(module, keep):
@@ -144,6 +146,7 @@ def share(modules, helpers, keep):
         # Where the module's own symbols are visible, or in the first module that uses it
         helpers[label] = (next((o for _, o in ops if o), modules[selected[0][0]].name),
                           [op for op, _ in ops])
+        total += size + (not END.match(ops[-1][0]) and not CALL.match(ops[-1][0]))
         jump = 'ljmp' if END.match(ops[-1][0]) else 'lcall'
         for m, start, end in selected:
             used[m].update(range(start, end + 1))
@@ -151,6 +154,7 @@ def share(modules, helpers, keep):
                 if modules[m].lines[j][1]:
                     modules[m].lines[j] = ['', 0]
             modules[m].lines[start] = [f'\t{jump}\t{label}', 3]
+    return total
 
 
 def instructions(lines):
@@ -361,10 +365,13 @@ def main():
     modules = [Module(path) for path in args.asm]
     keep = {'_' + f for f in args.keep.split()}
 
+    def code_size():
+        return sum(size for module in modules for _, size in module.lines)
+
+    before = code_size()
     original = [instructions(module.lines) for module in modules]
     helpers = {}
-    for _ in range(PASSES):
-        share(modules, helpers, keep)
+    shared = sum(share(modules, helpers, keep) for _ in range(PASSES))
     for module, ops in zip(modules, original):
         if list(expand(instructions(module.lines), helpers)) != ops:
             raise ValueError('Outlining changed the instruction stream of ' + module.name)
@@ -382,6 +389,7 @@ def main():
                 ops = [*ops, 'ret']
             lines += [f'\t.globl {label}', f'{label}:', *('\t' + op for op in ops)]
         (args.out / f'{module.name}.asm').write_text('\n'.join(lines) + '\n')
+    print(f'outline.py: {before:,} -> {code_size() + shared:,} B of code, {len(helpers)} shared runs')
 
 
 if __name__ == '__main__':

@@ -16,7 +16,7 @@ endif
 CFLAGS = -mmcs51 --model-large --opt-code-size --std-c99 -Isrc -I$(B) $(BOARD_FLAGS)
 LDFLAGS = -mmcs51 --model-large --code-loc 0x0000 --code-size 0xFC00 --xram-loc 0x1000 --xram-size 0x1000
 
-SRCS = src/main.c src/hw.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
+SRCS = src/main.c src/hw.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/video_clock.c src/video_timing.c src/genlock.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
 ifeq ($(BOARD),ms2131)
 SRCS += src/hdmitx.c src/codec.c
 endif
@@ -31,6 +31,7 @@ NOOPT_hw        = --nogcse
 NOOPT_nosig     = --noinvariant
 NOOPT_spi_flash = --noinvariant
 NOOPT_uvc       = --noinvariant --noinduction
+NOOPT_video_timing = --noinvariant --noinduction --nogcse
 
 # Functions that run on every main-loop pass while streaming (or every frame, or at 10 Hz) and the register
 # accessors they call: tools/outline.py leaves their code inline, so the passes stay as short as before (the
