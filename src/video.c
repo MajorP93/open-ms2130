@@ -812,7 +812,11 @@ static void video_compute_matched_timing(uint16_t width, uint16_t height, uint8_
      * as at 60 fps (720p YUY2: 120 fps) and wait in the blanking (vtot x k). Spread over the whole
      * output period, the frame was complete 16 ms later, and the next input frame overtook the read
      * in the one buffer: every frame was torn. Not on USB 2.0: detailed MJPEG frames that just fit it
-     * at 30 fps (1 MB) took 104 ms instead of 32 when they came in half the time */
+     * at 30 fps (1 MB) took 104 ms instead of 32 when they came in half the time.
+     * div = input periods the read takes. Locked just behind the write of its frame, the next one reaches it
+     * after 1 / (div - 1) of the picture: 1 is safe, 2 with some more blanking (below), and from 3 on (120 Hz
+     * -> 10 fps) it tears. That one still reads fast: the slow read tore just as often, dropping frames
+     * didn't help in any phase, and it took 190 ms instead of 32 */
     if ((low & 0x0Bu) == 0x0Bu && match_n > 1u) {
         for (div = 1u; div < match_n; div++) {
             if (match_n % div) continue;
@@ -843,6 +847,10 @@ static void video_compute_matched_timing(uint16_t width, uint16_t height, uint8_
     match_h_min    = (uint16_t)(width + 112u);  /* hde_start(96) + width + 16 front porch */
     match_v        = (uint16_t)(height + 24u);  /* vde_start(20) + height + 4 front porch */
     if (match_n && (low & 0x0Au) == 0x0Au) match_v += GL_ROOM;   /* not at High-Speed: see above */
+    /* A read over two input periods has to end before the next frame is written: that takes one period and
+     * its picture, so the blanking has to be longer than half the input's. 120 Hz -> 1080p30 tore at line
+     * 1068 in 9 of 10 frames with 33 lines */
+    if (match_k > 1u && match_k != match_n) match_v = height + 10u + (height >> 4);
     match_v_max    = (uint16_t)(height + 100u);
     match_htot     = match_h_min;
     match_vtot     = match_v;
@@ -1022,6 +1030,7 @@ static __xdata uint32_t gl_p;             /* input period, 1/64 uframe */
 static __data int32_t  gl_e;
 static __xdata uint16_t gl_uf;            /* last DSTS.SOFFN */
 static __xdata uint16_t gl_line;          /* output line time, 1/64 uframe */
+static __xdata uint16_t gl_raw;           /* input pixel clock, hdmirx_get_pixclk_raw() */
 static __xdata uint8_t  gl_e0, gl_e1, gl_settle, gl_big;
 static __xdata uint16_t gl_goal;          /* output VSYNC after the input VSYNC (> 1080p), 1/64 uframe */
 static __bit gl_due;  /* gl_big_setup() has to run */
@@ -1641,26 +1650,31 @@ static void gl_period(void) {
 
 #pragma save
 #pragma nogcse /* needs too much internal RAM with it, see Makefile */
+/* One input line x n, 1/64 uframe: pixel clock = gl_raw x 375/64 kHz; 32768/375 ~ 437/5. (/ 4 and x 4:
+ * 2160 lines of 5500 pixels (4K24) x 437 is more than 32 bits) */
+static uint32_t gl_in_lines(uint16_t n) {
+    return ((((uint32_t)n * hdmirx_get_input_htot()) >> 2) * 437uL / gl_raw << 2) / 5uL;
+}
+
 /* What gl_on_output() needs of the input and output timing. ~10 slow divisions (~2 ms), so not at the output
  * VSYNC but late in a frame, every 64 frames and after a change (gl_due): the DWC3 event buffer overflows after
  * ~5 ms without usb_hid_poll() in a fast read */
 static void gl_big_setup(void) {
-    uint16_t iw, ih, raw;
+    uint16_t iw, ih;
     usb_hid_drain();
     gl_period();
     /* An input slower to write the frame than the output reads it (1440p30: 32.6 vs 31.6 ms)
      * needs the read to start later, else it overtakes the write. Twice the difference: with
      * 1x (0.81 ms at 1440p30 CVT-RB) the tear edge was only ~0.5 ms below the target, while
-     * targets up to half a period later were all clean (300 frames each).
-     * Write: h x htot / pixel clock (raw x 375/64 kHz); 32768/375 ~ 437/5 */
+     * targets up to half a period later were all clean (300 frames each). */
     gl_dbg_slow = 0u;
     par_dbg_ok = 0u;
     rd_dbg_ok = 0u;
     par_room = cur_vtot - cur_out_h - 24u;
     gl_goal = (uint16_t)((gl_p * gl_dbg_target) >> 8);
-    raw = hdmirx_get_pixclk_raw();
-    if (!raw || !hdmirx_get_input_size(&iw, &ih)) return;
-    gl_e = (int32_t)((uint32_t)ih * hdmirx_get_input_htot() * 437uL / raw / 5uL)
+    gl_raw = hdmirx_get_pixclk_raw();
+    if (!gl_raw || !hdmirx_get_input_size(&iw, &ih)) return;
+    gl_e = (int32_t)gl_in_lines(ih)
          - (int32_t)((uint32_t)cur_out_h * cur_htot * ((uint32_t)cur_f006 + 1uL) * 2uL / 1875uL);
     if (gl_e > 0 && gl_e < (int32_t)(gl_p >> 2)) gl_dbg_slow = (uint16_t)(gl_e << 1);
     /* Output phase (from the target) from which the last line shows input frame N + 1:
@@ -1784,13 +1798,8 @@ static void gl_on_output(void) {
  */
 __xdata uint8_t  gl_dbg_margin = 50u;     /* 1/64 uframe (0.1 ms), + 4 input lines */
 __xdata int16_t  gl_dbg_tgt = 0;          /* target, 1/64 uframe */
-static __xdata uint16_t gl_iw, gl_ih, gl_raw;
+static __xdata uint16_t gl_iw, gl_ih;
 static __xdata uint32_t gl_t;
-
-/* One input line x n, 1/64 uframe: pixel clock = raw x 375/64 kHz; 32768/375 ~ 437/5 */
-static uint32_t gl_in_lines(uint16_t n) {
-    return (uint32_t)n * hdmirx_get_input_htot() * 437uL / gl_raw / 5uL;
-}
 
 #pragma save
 #pragma nogcse /* needs too much internal RAM with it, see Makefile */
