@@ -465,6 +465,8 @@ static const __code rx_op_t rx_init_table[] = {
 /* PHY registers 0x27..0x2D */
 static const __code uint16_t rx_phy_table[7] = { 0x1394, 0x24DA, 0x1291, 0x324A, 0x0002, 0x0100, 0x0000 };
 
+#pragma save
+#pragma nogcse /* needs too much internal RAM with it, see Makefile */
 void hdmirx_init(const __xdata uint8_t *edid) {
     const __code rx_op_t *t;
     uint8_t i;
@@ -510,6 +512,7 @@ void hdmirx_init(const __xdata uint8_t *edid) {
     hdmi_dbg_hpd_raises = 0u;
     if (hdmirx_hpd_wanted()) hdmirx_set_hpd(1u);
 }
+#pragma restore
 
 /*
  * Deep colour (HDMI 1.4 10/12/16-bit, signalled in the GCP's CD field): the TMDS clock runs

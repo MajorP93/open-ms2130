@@ -572,6 +572,8 @@ static uint32_t hid_flash_addr(void) {
     return ((uint32_t)hid_cmd[2] << 16) | (uint16_t)(((uint16_t)hid_cmd[3] << 8) | hid_cmd[4]);
 }
 
+#pragma save
+#pragma nogcse /* needs too much internal RAM with it, see Makefile */
 static void hid_handle_set_report(void) {
     uint8_t op = hid_cmd[0];
     uint8_t i;
@@ -681,6 +683,8 @@ static void hid_handle_set_report(void) {
             break;
     }
 }
+
+#pragma restore
 
 static void ep0_arm_setup(void) {
     ep0_state = EP0_SETUP;
