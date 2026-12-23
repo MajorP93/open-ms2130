@@ -50,19 +50,26 @@ RELS = $(patsubst src/%.c,$(B)/%.rel,$(SRCS))
 all: $(B)/open_ms2130.bin
 
 $(B):
-	mkdir -p $(B)
+	mkdir -p $(B)/raw
 
 # Git build ID (HID status page 11); only rewritten when it changes
 $(B)/fw_version.h: FORCE | $(B)
 	$(PYTHON) tools/gen_version.py $@
 
-$(B)/usb_hid.rel: $(B)/fw_version.h
+$(B)/raw/usb_hid.rel: $(B)/fw_version.h
 
 .DELETE_ON_ERROR:
-$(B)/%.rel: src/%.c Makefile tools/outline.py $(wildcard src/*.h) | $(B)
-	$(SDCC) $(CFLAGS) $(NOOPT_$*) -S $< -o $(B)/$*.asm
-	$(SDAS) -plosgffw $@ $(B)/$*.asm
-	$(PYTHON) tools/outline.py $(B)/$*.asm --keep "$(OUTLINE_KEEP)"
+# C -> $(B)/raw/*.asm, then tools/outline.py makes all of them smaller together -> $(B)/*.asm
+RAW = $(patsubst src/%.c,$(B)/raw/%.rel,$(SRCS))
+$(B)/raw/%.rel: src/%.c Makefile $(wildcard src/*.h) | $(B)
+	$(SDCC) $(CFLAGS) $(NOOPT_$*) -S $< -o $(B)/raw/$*.asm
+	$(SDAS) -plosgffw $@ $(B)/raw/$*.asm
+
+$(B)/outline.stamp: $(RAW) tools/outline.py
+	$(PYTHON) tools/outline.py --out $(B) --keep "$(OUTLINE_KEEP)" $(RAW:.rel=.asm)
+	touch $@
+
+$(B)/%.rel: $(B)/outline.stamp
 	$(SDAS) -plosgffw $@ $(B)/$*.asm
 
 $(B)/open_ms2130.ihx: $(RELS)
