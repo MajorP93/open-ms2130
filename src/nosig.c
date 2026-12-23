@@ -251,7 +251,7 @@ static void nosig_send_next_chunk(void) {
     }
 
     dwc3_mem_write32(buf_addr, 0x0000000CuL | ((uint32_t)flags << 8));
-    dwc3_ep_bulk_in_start(DWC3_EP_BULK_IN_NUM, buf_addr, pkt_len);
+    dwc3_ep_bulk_in_start(buf_addr, pkt_len);
 }
 
 
@@ -542,7 +542,7 @@ static void nsj_send_next(void) {
     }
 
     dwc3_mem_write32(buf_addr, 0x0000000CuL | ((uint32_t)flags << 8));
-    dwc3_ep_bulk_in_start(DWC3_EP_BULK_IN_NUM, buf_addr, pkt_len);
+    dwc3_ep_bulk_in_start(buf_addr, pkt_len);
 }
 
 /* Main-loop hook: start the next MJPEG frame once its pacing period elapsed. */

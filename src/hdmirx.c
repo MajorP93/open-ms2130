@@ -79,17 +79,11 @@ static const __code uint8_t open_ms2130_edid[256] = {
 };
 
 void dwc_hdmi_write32(uint16_t addr, uint32_t val) {
-    XREG(addr + 0u) = (uint8_t)(val & 0xFFu);
-    XREG(addr + 1u) = (uint8_t)((val >> 8) & 0xFFu);
-    XREG(addr + 2u) = (uint8_t)((val >> 16) & 0xFFu);
-    XREG(addr + 3u) = (uint8_t)((val >> 24) & 0xFFu);
+    XREG32(addr) = val;     /* the last (high) byte writes the word */
 }
 
 uint32_t dwc_hdmi_read32(uint16_t addr) {
-    return ((uint32_t)XREG(addr + 0u))
-         | ((uint32_t)XREG(addr + 1u) << 8)
-         | ((uint32_t)XREG(addr + 2u) << 16)
-         | ((uint32_t)XREG(addr + 3u) << 24);
+    return XREG32(addr);    /* the first (low) byte latches the word */
 }
 
 void dwc_hdmi_mod32(uint16_t addr, uint32_t mask, uint32_t val) {

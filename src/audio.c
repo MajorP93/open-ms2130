@@ -458,7 +458,7 @@ void audio_stream_start(uint16_t cur_uframe) {
 
     /* 3. Enable hardware audio packetizer & immediately kick Isoch DEPSTRTXFER */
     XREG(REG_AUD_PKT_CTRL) = AUD_PKT_RUN;
-    dwc3_ep_isoch_in_kick_hw_ring(DWC3_EP_ISOCH_IN_NUM, cur_uframe);
+    dwc3_ep_isoch_in_kick_hw_ring(cur_uframe);
     if (!dwc3_ep_isoch_in_is_active()) {
         /* DEPSTRTXFER failed (e.g. Bus Expiry): reset state so next XFERNOTREADY retries */
         audio_streaming = 0u;
@@ -469,7 +469,7 @@ void audio_stream_start(uint16_t cur_uframe) {
 void audio_stream_stop(void) {
     audio_streaming = 0u;
     XREG(REG_AUD_PKT_CTRL) = AUD_PKT_STOP;
-    dwc3_ep_isoch_in_stop(DWC3_EP_ISOCH_IN_NUM);
+    dwc3_ep_isoch_in_stop();
 }
 
 void audio_on_xfer_complete(void) {

@@ -840,9 +840,9 @@ static void ep0_handle_setup(void) {
                 audio_alt = 0u;
                 if (usb_config_val == 1u) {
                     dwc3_ep_start_cfg();
-                    dwc3_ep_bulk_in_cfg(DWC3_EP_BULK_IN_NUM, usb_is_ss ? 1024u : 512u, usb_is_ss ? 15u : 0u);
-                    dwc3_ep_isoch_in_cfg(DWC3_EP_ISOCH_IN_NUM, 192u, 4u);
-                    dwc3_ep_intr_in_cfg(DWC3_EP_HID_IN_NUM, 64u, 16u);
+                    dwc3_ep_bulk_in_cfg(usb_is_ss ? 1024u : 512u, usb_is_ss ? 15u : 0u);
+                    dwc3_ep_isoch_in_cfg(192u, 4u);
+                    dwc3_ep_intr_in_cfg(64u, 16u);
                 }
                 ep0_state = EP0_STATUS2_IN_WAIT;
                 return;
@@ -862,7 +862,7 @@ static void ep0_handle_setup(void) {
             case USB_REQ_CLEAR_FEATURE:
                 if ((bmReq & USB_RT_RECIP_MASK) == USB_RT_RECIP_EP && wIdx == USB_EP_VIDEO_IN) {
                     uvc_stream_stop();
-                    dwc3_ep_bulk_in_clear_halt(DWC3_EP_BULK_IN_NUM);
+                    dwc3_ep_bulk_in_clear_halt();
                 } else if ((bmReq & USB_RT_RECIP_MASK) == USB_RT_RECIP_EP && wIdx == USB_EP_AUDIO_IN) {
                     audio_stream_stop();
                     /* Never issue a command while the async End Transfer is pending;
@@ -1106,7 +1106,7 @@ static void handle_dwc3_event(uint32_t ev) {
             if (ev_type == DWC3_DEPEVT_EPCMDCMPLT) {
                 uint8_t cmd_type = (uint8_t)((ev >> 24) & 0x0Fu);
                 if (cmd_type == (uint8_t)DWC3_DEPCMD_ENDTRANSFER) {
-                    dwc3_ep_bulk_in_on_cmd_complete(DWC3_EP_BULK_IN_NUM);
+                    dwc3_ep_bulk_in_on_cmd_complete();
                     uvc_on_ep7_cmd_complete();
                     if (ep7_start_pending) {
                         ep7_start_pending = 0u;

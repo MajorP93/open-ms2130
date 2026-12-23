@@ -2485,7 +2485,7 @@ void video_stream_start(uint16_t width, uint16_t height, uint32_t frame_interval
 
     video_streaming = 1u;
     XREG(REG_VID_PKT_CTRL) = VID_PKT_RUN;
-    dwc3_ep_bulk_in_kick_hw_ring(DWC3_EP_BULK_IN_NUM, vid_dbg_start_trb);
+    dwc3_ep_bulk_in_kick_hw_ring(vid_dbg_start_trb);
 }
 
 void video_stream_stop(void) {
@@ -2501,7 +2501,7 @@ void video_stream_stop(void) {
     XREG(REG_JPEG_RST)       = 0x02u;
     XREG(0xF04C) &= (uint8_t)~0x02u;
     video_bridge_reset(); /* Flush video-to-USB bridge FIFO */
-    dwc3_ep_bulk_in_stop(DWC3_EP_BULK_IN_NUM);
+    dwc3_ep_bulk_in_stop();
     if (was_live) video_pkt_flush_begin(); /* EP 7 is ending: nothing reaches the host */
     else          video_idle_power_down(); /* the flush tick gates it after a live stop */
 }
