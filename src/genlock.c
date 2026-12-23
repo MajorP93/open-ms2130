@@ -25,7 +25,7 @@ __bit low_retime;  /* the latency setting changed the timing of a running <= 108
  * ~1.2 ms later (then the next input frame never overtakes the read). The output timing is
  * locked to n input periods (video_compute_matched_timing), and this keeps the phase:
  *   - input event: an AVI InfoFrame arrives (0xEF80 bit 18), once per input frame at VSYNC
- *     (checked with an Xbox Series S: 600 in 600 frames). Without one for 100 ms (DVI):
+ *     (checked with an Xbox Series S: 600 in 600 frames). Without one for GL_AVI_MAX periods (DVI):
  *     0xE160..0xE161 (input period in 24 MHz ticks, rewritten at every input VSYNC) changes
  *     value. That marks a VSYNC too, but only when the period moves by a tick (every 1..3
  *     frames with a Pi 5, 8..17 times a second with the Xbox);

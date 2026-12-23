@@ -158,12 +158,16 @@ On Windows, CLI processes take turns using the same stick. `watch` releases it b
 
 ## Repository Layout
 - `src/main.c` — Safe-boot initialization order and non-blocking USB + HDMI poll loop
-- `src/hw.c` / `.h` — Shared hardware helpers: register sequences from tables, PLL start-up, busy wait
+- `src/hw.c` / `.h` — Shared hardware helpers: register sequences from tables, PLL start-up, waits
 - `src/spi_flash.c` / `.h` — Hardware SPI NOR flash controller (`SFR 0xC7`–`0xCA`, `P2.2`)
 - `src/dwc3.c` / `.h` — Synopsys DWC3 USB 3.0/2.0 core driver & async `DEPENDXFER` state machine
 - `src/usb_hid.c` / `.h` — USB 3.0/2.0 enumeration, EP0 control engine, HID flasher/register server
 - `src/uvc.c` / `.h` — UVC 1.10 / UAC 1.0 descriptors, `VS_PROBE`/`VS_COMMIT`, live ↔ no-signal switching
-- `src/video.c` / `.h` — PLL2/VPLL, SDRAM auto-calibration & single-buffer FRC, hardware scaler, timing generator, `0xF12x` packetizer
+- `src/video.c` / `.h` — Video streams: start, stop and watchdog, `0xF12x` packetizer, hardware MJPEG encoder, picture controls
+- `src/video_clock.c` — PLL2/VPLL, idle power gating, SDRAM auto-calibration & FRC buffers
+- `src/video_timing.c` — Output timing for an input and a UVC mode, input fit, hardware scaler
+- `src/genlock.c` — Output VSYNC locked to the input, first copy of 30 fps games, two-speed read, latency switch
+- `src/video_int.h` — What these four share
 - `src/nosig.c` / `.h` — Pre-rendered DWC3 SRAM **`NO SIGNAL`** / **`OUT OF RANGE`** screen (YUY2 rows and composed MJPEG) with animated live indicator & clean EOF handover to hardware DMA
 - `tools/nosig_jpeg.py` — Byte-exact reference model of the MJPEG `NO SIGNAL` encoder (`python3 tools/nosig_jpeg.py 1920 1080 0 out.jpg [1]`, `1` = OUT OF RANGE)
 - `src/audio.c` / `.h` — HDMI RX audio extraction, ACR sample-rate detection, `0xF84x` hardware ASRC & `0xF10x` Isoch IN audio packetizer

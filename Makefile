@@ -33,11 +33,11 @@ NOOPT_uvc       = --noinvariant --noinduction
 NOOPT_video_timing = --noinvariant --noinduction --nogcse
 NOOPT_video_clock  = --noinvariant
 
-# Functions that run on every main-loop pass while streaming (or every frame, or at 10 Hz) and the register
-# accessors they call: tools/outline.py leaves their code inline, so the passes stay as short as before (the
-# 2560x1440 genlock needs passes under 250 us; see the script). Not listed: gl_on_output and the other parts of the
-# genlock that only run once per output frame; with the flash nearly full (MS2131) their size counts more.
-OUTLINE_KEEP = aclk_t0_isr video_genlock_poll gl_time gl_avi_event gl_arm par_poll par_sample par_wait rd_poll rd_base_clock rd_long_line rd_restore \
+# Functions that run on every main-loop pass while streaming and the register accessors they call: tools/outline.py
+# leaves their code inline, so the passes stay short (the 2560x1440 genlock needs passes under 250 us; see the
+# script). Not listed: gl_on_output and the other parts of the genlock that only run once per output frame, and the
+# statistics and frame rate parts of the 10 Hz poll. delay_*: hardware relies on how long the busy wait takes.
+OUTLINE_KEEP = aclk_t0_isr evt_waiting evt_next video_genlock_poll gl_time gl_avi_event gl_arm par_poll par_sample par_wait rd_poll rd_base_clock rd_long_line rd_restore \
             video_watchdog_poll \
             hdmirx_poll audio_watchdog_poll audio_poll_rate \
             usb_hid_poll handle_dwc3_event uvc_poll nosig_poll uvc_stream_on_xfer_complete \

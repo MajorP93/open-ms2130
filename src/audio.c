@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "audio.h"
+#include "video.h"
 #include "hw.h"
 #include "hdmirx.h"
 #include "dwc3.h"
@@ -75,7 +76,9 @@ static uint32_t audio_detect_hdmi_rate(void) {
      */
     tmds_khz  = (clk_rate * 375uL) >> 6;
     cts_div16 = cts >> 4;
-    fs_hz     = (((tmds_khz * 125uL) / cts_div16) * n) >> 8;
+    fs_hz     = (tmds_khz * 125uL) / cts_div16;
+    video_genlock_poll();                    /* a 32-bit division takes ~0.3 ms */
+    fs_hz     = (fs_hz * n) >> 8;
 
     while (i < AUDIO_RATES_LAST && fs_hz >= audio_rates[i].below) i++;
     return audio_rates[i].rate;
@@ -263,7 +266,10 @@ static void aclk_poll(void) {
         aclk_t = t;
     }
     if (!aclk_valid) { aclk_valid = 1u; return; }
+    /* The interval is measured, only math is left (~0.5 ms): don't keep the genlock waiting */
+    video_genlock_poll();
     if (aclk_duf == 0u || !aclk_integrate()) { aclk_dbg_skips++; return; }
+    video_genlock_poll();
 
     i = ACLK_NOM;
     if (aclk_dbg_on == 2u) {
@@ -367,6 +373,7 @@ uint8_t audio_poll_rate(void) {
     uint16_t fill;
     uint8_t  sts;
 
+    video_genlock_poll();                    /* that took ~0.4 ms */
     if (aud_recover_holdoff) aud_recover_holdoff--;
     fill = (uint16_t)(dwc_hdmi_read32(HDMI_AUD_FIFO_FILL) & 0xFFFFuL);
     sts  = XREG(HDMI_AUD_FIFO_STS);

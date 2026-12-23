@@ -639,8 +639,9 @@ void hdmirx_poll(void) {
     /* Check video-to-USB bridge & audio Isoch EP watchdogs */
     video_watchdog_poll();
     video_stats_poll();
-    audio_watchdog_poll();
     video_genlock_poll();                    /* this poll takes ~1.5 ms: don't keep the genlock waiting */
+    audio_watchdog_poll();
+    video_genlock_poll();
 
     has_5v   = (uint8_t)((dwc_hdmi_read32(HDMI_SETUP_CTRL) >> 24) & 0x0FuL);
     ckm      = dwc_hdmi_read32(HDMI_CKM_RESULT);
