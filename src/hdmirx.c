@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "hdmirx.h"
 #include "ms2130_regs.h"
+#include "hw.h"
 #include "video.h"
 #include "audio.h"
 #include "uvc.h"
@@ -329,31 +330,31 @@ static void hdmirx_phy_tmds_lock(uint8_t band) {
     hdmirx_dmi_reset();
 }
 
-static __xdata uint8_t  hdmi_locked = 0;
+static __xdata uint8_t  hdmi_locked;
 static __xdata uint8_t  hdmi_dc = 0xFFu;      /* PHY colour depth programmed (0 = 8 .. 3 = 16-bit), 0xFF = none */
-static __xdata uint8_t  hdmi_dc_polls = 0;    /* consecutive polls with a different deep-colour mode */
-static __xdata uint16_t hdmi_lock_clk = 0;    /* CKM TMDS rate the PHY was last locked at */
-static __xdata uint8_t  hdmi_clk_polls = 0;   /* consecutive polls with the rate > 1/16 away from it */
-static __xdata uint8_t  hdmi_settle_polls = 0; /* > 0: polls until the follow-up relock (see hdmirx_poll) */
+static __xdata uint8_t  hdmi_dc_polls;    /* consecutive polls with a different deep-colour mode */
+static __xdata uint16_t hdmi_lock_clk;    /* CKM TMDS rate the PHY was last locked at */
+static __xdata uint8_t  hdmi_clk_polls;   /* consecutive polls with the rate > 1/16 away from it */
+static __xdata uint8_t  hdmi_settle_polls; /* > 0: polls until the follow-up relock (see hdmirx_poll) */
 #define HDMI_SETTLE_POLLS 25u                 /* ~2.5 s */
-static __xdata uint8_t  hdmi_stable_cnt = 0;
-static __xdata uint8_t  hdmi_unlock_cnt = 0;
-static __xdata uint16_t hdmi_poll_div = 0;
+static __xdata uint8_t  hdmi_stable_cnt;
+static __xdata uint8_t  hdmi_unlock_cnt;
+static __xdata uint16_t hdmi_poll_div;
 #define HDMI_POLL_UFRAMES 832u                /* 104 ms */
 #define HDMI_POLL_PASSES 8000u                /* longer than that even with the shortest passes */
-static __xdata uint16_t hdmi_poll_uf = 0;     /* DSTS.SOFFN at the last poll */
-static __xdata uint16_t hdmi_last_w = 0;
-static __xdata uint16_t hdmi_last_h = 0;
+static __xdata uint16_t hdmi_poll_uf;     /* DSTS.SOFFN at the last poll */
+static __xdata uint16_t hdmi_last_w;
+static __xdata uint16_t hdmi_last_h;
 static __xdata uint8_t  hdmi_last_cs = HDMI_CS_RGB;
-static __xdata uint8_t  hdmi_last_full = 0;
+static __xdata uint8_t  hdmi_last_full;
 static __xdata uint8_t  hdmi_last_band = 0xFF;
-static __xdata uint32_t hdmi_frame_ticks = 0;
-static __xdata uint32_t hdmi_cand_ticks = 0;
-static __xdata uint8_t  hdmi_ticks_stable = 0;
-static __xdata uint8_t  hdmi_has_5v = 0;      /* telemetry: last polled +5V detect */
-static __xdata uint8_t  hdmi_clk_stable = 0;  /* telemetry: last polled CKM stable bit */
-static __xdata uint16_t hdmi_clk_rate = 0;    /* telemetry: last polled CKM TMDS rate (raw) */
-__xdata uint8_t hdmi_dbg_bad_size = 0;        /* consecutive locked polls with an unsupported size */
+static __xdata uint32_t hdmi_frame_ticks;
+static __xdata uint32_t hdmi_cand_ticks;
+static __xdata uint8_t  hdmi_ticks_stable;
+static __xdata uint8_t  hdmi_has_5v;      /* telemetry: last polled +5V detect */
+static __xdata uint8_t  hdmi_clk_stable;  /* telemetry: last polled CKM stable bit */
+static __xdata uint16_t hdmi_clk_rate;    /* telemetry: last polled CKM TMDS rate (raw) */
+__xdata uint8_t hdmi_dbg_bad_size;        /* consecutive locked polls with an unsupported size */
 #define HDMI_BAD_SIZE_POLLS 5u                /* ~0.5 s: longer than a source's mode-switch blanking */
 
 static uint32_t hdmirx_read_frame_ticks(void) {
@@ -363,10 +364,6 @@ static uint32_t hdmirx_read_frame_ticks(void) {
         return 0uL;
     }
     return t;
-}
-
-static uint32_t u32_abs_diff(uint32_t a, uint32_t b) {
-    return (a >= b) ? (a - b) : (b - a);
 }
 
 /* New input mode: forget the old frame period, so an unmeasurable new one (outside 20..240 Hz)
@@ -573,7 +570,7 @@ uint16_t hdmirx_get_pixclk_raw(void) {
     return hdmirx_dc_to_px(hdmi_clk_rate);
 }
 
-uint8_t hdmirx_get_input_size(uint16_t *w, uint16_t *h) {
+uint8_t hdmirx_get_input_size(__xdata uint16_t *w, __xdata uint16_t *h) {
     uint16_t iw = hdmirx_dc_to_px(XREG16(HDMI_MD_HACT_PX));
     uint16_t ih = XREG16(HDMI_MD_VAL);
     if (!hdmi_locked || iw < 320u || iw > 4096u || ih < 240u || ih > 2160u) {
@@ -584,7 +581,7 @@ uint8_t hdmirx_get_input_size(uint16_t *w, uint16_t *h) {
     return 1u;
 }
 
-void hdmirx_get_raw_size(uint16_t *w, uint16_t *h) {
+void hdmirx_get_raw_size(__xdata uint16_t *w, __xdata uint16_t *h) {
     *w = hdmirx_dc_to_px(XREG16(HDMI_MD_HACT_PX));
     *h = XREG16(HDMI_MD_VAL);
 }

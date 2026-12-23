@@ -3,12 +3,32 @@
 #include "ms2130_regs.h"
 
 void run_table(const __code regop_t *t) {
-    uint8_t v;
-    for (; t->reg != 0u; t++) {
-        v = 0u;
-        if (t->clr != 0xFFu) v = XREG(t->reg) & (uint8_t)~t->clr;
-        XREG(t->reg) = v | t->set;
+    uint8_t op, v;
+    uint16_t reg;
+    while ((op = *t++) != 0u) {
+        reg = ((uint16_t)(op | 0xC0u) << 8) | *t++;
+        v = *t++;
+        op &= 0xC0u;
+        if (op == 0x40u) {
+            v |= XREG(reg);
+        } else if (op) {
+            v = XREG(reg) & (uint8_t)~v;
+            if (op == 0xC0u) v |= *t++;
+        }
+        XREG(reg) = v;
     }
+}
+
+uint8_t reg_wait(uint16_t reg, uint8_t bits) {
+    uint16_t t;
+    for (t = 50000u; t; t--) {
+        if ((XREG(reg) & bits) == bits) return 1u;
+    }
+    return 0u;
+}
+
+uint32_t u32_abs_diff(uint32_t a, uint32_t b) {
+    return (a >= b) ? (a - b) : (b - a);
 }
 
 void delay_loops(uint16_t n) {
@@ -42,7 +62,5 @@ void pll_start(uint16_t base, uint8_t bit, uint8_t gate, const __code uint8_t *c
     delay_loops(2000);
     REG_PLL_GATE |= gate;
 
-    for (uint16_t t = 0; t < 50000u; t++) {
-        if (XREG(base + 11u) & 0x01) break;     /* locked */
-    }
+    reg_wait(base + 11u, 0x01u);
 }
