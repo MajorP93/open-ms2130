@@ -16,7 +16,7 @@ endif
 CFLAGS = -mmcs51 --model-large --opt-code-size --std-c99 -Isrc -I$(B) $(BOARD_FLAGS)
 LDFLAGS = -mmcs51 --model-large --code-loc 0x0000 --code-size 0xFC00 --xram-loc 0x1000 --xram-size 0x1000
 
-SRCS = src/main.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
+SRCS = src/main.c src/hw.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
 ifeq ($(BOARD),ms2131)
 SRCS += src/hdmitx.c src/codec.c
 endif
@@ -57,7 +57,7 @@ $(B)/fw_version.h: FORCE | $(B)
 $(B)/usb_hid.rel: $(B)/fw_version.h
 
 .DELETE_ON_ERROR:
-$(B)/%.rel: src/%.c Makefile tools/outline.py src/ms2130_regs.h src/spi_flash.h src/dwc3.h src/uvc.h src/video.h src/audio.h src/nosig.h src/hdmirx.h src/settings.h src/edid.h src/usb_hid.h src/hdmitx.h src/codec.h | $(B)
+$(B)/%.rel: src/%.c Makefile tools/outline.py $(wildcard src/*.h) | $(B)
 	$(SDCC) $(CFLAGS) $(NOOPT_$*) -S $< -o $(B)/$*.asm
 	$(SDAS) -plosgffw $@ $(B)/$*.asm
 	$(PYTHON) tools/outline.py $(B)/$*.asm --keep "$(OUTLINE_KEEP)"
@@ -103,7 +103,7 @@ ctl-win-test: tests/ctl_win_test.c tools/open_ms2130_ctl.c | $(B)
 
 # Host-side test of the HDMI OUT hot-plug / EDID code with simulated registers
 TEST_CC = $(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= '-D__interrupt(n)=' -D__naked= -DBOARD_MS2131 -Isrc
-test: tests/hdmitx_test.c tests/codec_test.c src/hdmitx.c src/hdmitx.h src/codec.c src/codec.h | $(B)
+test: tests/hdmitx_test.c tests/codec_test.c src/hdmitx.c src/codec.c src/hw.c $(wildcard src/*.h) | $(B)
 	$(TEST_CC) tests/hdmitx_test.c -o $(B)/hdmitx_test
 	$(TEST_CC) tests/codec_test.c -o $(B)/codec_test
 	$(B)/hdmitx_test

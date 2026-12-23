@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "codec.h"
 #include "audio.h"
-#include "hdmitx.h"
+#include "hw.h"
 #include "spi_flash.h"
 #include "ms2130_regs.h"
 

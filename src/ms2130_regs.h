@@ -62,20 +62,6 @@ __xdata __at(0xF038) volatile uint8_t REG_VID_IN_FMT;  /* bit 1 = YCbCr input en
 __xdata __at(0xF039) volatile uint8_t REG_VID_ROUTE9;  /* bits 3:0 = 0x04 | CSC mode */
 __xdata __at(0xF082) volatile uint8_t REG_USB_MISC;
 
-/* PLL #1 (250 MHz USB3 system PLL, base 0xD110) */
-__xdata __at(0xD110) volatile uint8_t REG_PLL1_CTRL;
-__xdata __at(0xD111) volatile uint8_t REG_PLL1_CFG1;
-__xdata __at(0xD112) volatile uint8_t REG_PLL1_CFG2;
-__xdata __at(0xD113) volatile uint8_t REG_PLL1_CFG3;
-__xdata __at(0xD114) volatile uint8_t REG_PLL1_CFG4;
-__xdata __at(0xD115) volatile uint8_t REG_PLL1_CFG5;
-__xdata __at(0xD116) volatile uint8_t REG_PLL1_CFG6;
-__xdata __at(0xD117) volatile uint8_t REG_PLL1_CFG7;
-__xdata __at(0xD118) volatile uint8_t REG_PLL1_CFG8;
-__xdata __at(0xD119) volatile uint8_t REG_PLL1_CFG9;
-__xdata __at(0xD11A) volatile uint8_t REG_PLL1_CFGA;
-__xdata __at(0xD11B) volatile uint8_t REG_PLL1_STAT;
-
 __xdata __at(0xF12A) volatile uint8_t REG_VPLL_2A;
 
 __xdata __at(0xF209) volatile uint8_t REG_USBPHY_09;

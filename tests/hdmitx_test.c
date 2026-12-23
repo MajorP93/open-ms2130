@@ -21,6 +21,9 @@ static uint8_t *simreg(unsigned addr);
 #define HDMI_PDEC_AVI_PB  0xE3A4u
 #include "../src/hdmitx.c"
 
+/* --- stand-in for hw.c --- */
+void run_table(const regop_t *t) { for (; t->reg; t++) XREG(t->reg) = (uint8_t)((t->clr == 0xFF ? 0 : XREG(t->reg) & ~t->clr) | t->set); }
+
 /* --- stand-ins for edid.c / settings.c --- */
 static uint8_t applied[256], live_src;
 static int applies;

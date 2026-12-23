@@ -41,7 +41,7 @@ static uint8_t sda_in(void) { half_bit_sim(); return line(); }
 #define BUS_GIVE() do { CHECK(taken && SDA && SCL); taken = 0; } while (0)
 #define __asm__(x) ((void)0)
 
-/* --- stand-ins for audio.c and hdmitx.c --- */
+/* --- stand-ins for audio.c and hw.c --- */
 static uint8_t muted; static int16_t volume;
 uint8_t audio_get_mute(void) { return muted; }
 int16_t audio_get_volume(void) { return volume; }

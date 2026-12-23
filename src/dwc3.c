@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "dwc3.h"
+#include "hw.h"
 #include "ms2130_regs.h"
 #include "settings.h"
 
@@ -443,49 +444,8 @@ void dwc3_set_address(uint8_t addr) {
     dwc3_reg_write(DWC3_DCFG, dcfg);
 }
 
-static void delay_short(uint16_t loops) {
-    while (loops--) {
-        __asm nop __endasm;
-    }
-}
-
-static void ms2130_usb_pll1_init(void) {
-    /*
-     * Bring up PLL #1 (250 MHz USB3 clock, base 0xD110).
-     */
-    REG_PLL_RST  |= 0x01;
-    delay_short(2000);
-    REG_PLL_PWR0 |= 0x01;
-    delay_short(2000);
-    REG_PLL_PWR1 |= 0x01;
-    REG_PLL_RST  &= (uint8_t)~0x01;
-
-    REG_PLL1_CTRL |= 0x10;
-    REG_PLL1_CFG7  = 0x2C;
-    REG_PLL1_CFG8  = 0x90;
-
-    /* Gate output while updating dividers */
-    REG_PLL1_CTRL &= (uint8_t)~0x01;
-    REG_PLL_GATE  &= (uint8_t)~0x04;
-
-    REG_PLL1_CFG1  = 0x02;
-    REG_PLL1_CFG2  = 0x01;
-    REG_PLL1_CFG3  = 0x2E;
-    REG_PLL1_CFG4  = 0xF2;
-    REG_PLL1_CFG5  = 0x02;
-    REG_PLL1_CFG6  = 0x00;
-    REG_PLL1_CFG9  = 0x10;
-    REG_PLL1_CFGA  = 0x04;
-
-    /* Enable PLL1 output & wait for lock (D11B bit 0) */
-    REG_PLL1_CTRL |= 0x01;
-    delay_short(2000);
-    REG_PLL_GATE  |= 0x04;
-
-    for (uint16_t t = 0; t < 50000u; t++) {
-        if (REG_PLL1_STAT & 0x01) break;
-    }
-}
+/* PLL1: 250 MHz USB3 clock */
+static const __code uint8_t pll1_cfg[6] = { 0x02, 0x01, 0x2E, 0xF2, 0x02, 0x00 };
 
 static void ms2130_dwc3_sram_init(void) {
     /* Pre-stamp video UVC ping-pong headers & zero audio ping-pong buffers */
@@ -501,7 +461,7 @@ void dwc3_core_init(void) {
     uint32_t r;
 
     /* 1. Power up & lock USB3 250 MHz PLL1, enable USB3 clocks & PHY wrappers */
-    ms2130_usb_pll1_init();
+    pll_start(0xD110u, 0x01u, 0x04u, pll1_cfg);
     REG_CLK_SYS0 &= (uint8_t)~0x04;
     REG_CLK_USB0 |= 0x40;
     REG_CLK_USB1 |= 0x03;
