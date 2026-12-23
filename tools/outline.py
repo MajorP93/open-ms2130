@@ -30,6 +30,7 @@ the output tore 3 frames in a row about once per 2,000 frames.
 """
 import argparse
 from collections import defaultdict
+import heapq
 from pathlib import Path
 import re
 
@@ -131,16 +132,30 @@ def share(modules, helpers, keep):
     def saved(count, ops, size):            # each copy becomes 3 B; the helper needs a ret
         return count * (size - 3) - size - (not END.match(ops[-1][0]))
 
-    used = [set() for _ in modules]
-    order = sorted(copies.items(), key=lambda c: saved(len(c[1]), *c[0]), reverse=True)
-    for (ops, size), sites in order:
+    def free(sites):
+        """The copies that don't overlap each other or a run that has already moved."""
         selected = []
         for m, start, end in sites:
             if selected and selected[-1][0] == m and start <= selected[-1][2]:
                 continue
             if used[m].isdisjoint(range(start, end + 1)):
                 selected.append((m, start, end))
-        if saved(len(selected), ops, size) <= 0:
+        return selected
+
+    used = [set() for _ in modules]
+    # The run that saves most first. A run loses copies to the ones before it, so count again when it is
+    # its turn, and put it back if it isn't the best any more
+    heap = [(-saved(len(sites), *run), n, run, sites) for n, (run, sites) in enumerate(copies.items())
+            if saved(len(sites), *run) > 0]
+    heapq.heapify(heap)
+    while heap:
+        _, n, (ops, size), sites = heapq.heappop(heap)
+        selected = free(sites)
+        gain = saved(len(selected), ops, size)
+        if gain <= 0:
+            continue
+        if heap and gain < -heap[0][0]:
+            heapq.heappush(heap, (-gain, n, (ops, size), sites))
             continue
         label = f'{PREFIX}{len(helpers)}'
         # Where the module's own symbols are visible, or in the first module that uses it

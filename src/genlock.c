@@ -1100,6 +1100,3 @@ void video_set_first_copy(uint8_t enabled) {
     if (!enabled) par_dbg_ok = 0u;           /* on: within 64 frames */
 }
 
-uint8_t video_get_first_copy(void) {
-    return par_dbg_on;
-}

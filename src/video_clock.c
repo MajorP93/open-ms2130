@@ -172,9 +172,6 @@ void video_power_down(void) {
     video_power_down_now();
 }
 
-uint8_t video_is_gated(void) {
-    return vid_dbg_pwr_gated;
-}
 
 /*
  * Un-gating must bring the SDRAM back the way boot does: VPLL and output clock already
@@ -248,9 +245,6 @@ void video_set_fast_sdram(uint8_t enabled) {
     sdram_turbo = enabled ? 1u : 0u;
 }
 
-uint8_t video_get_fast_sdram(void) {
-    return sdram_turbo;
-}
 
 /* SDRAM clock now, + 0x40 = this boot tested the chip for 282 MHz, + 0x80 = and it passed */
 uint8_t video_get_sdram_clock(void) {

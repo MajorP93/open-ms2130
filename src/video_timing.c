@@ -24,7 +24,7 @@ static __bit aspect_pillarbox = 1;
  *   sc_v_post: the window starts and ends one line early (a window taller than the
  *     post-scaler output corrupts its second line); only the last line is lost, as before.
  */
-static __xdata uint8_t sc_h_pre, sc_v_pre, sc_v_post;      /* 1 = compensated */
+static __bit sc_h_pre, sc_v_pre, sc_v_post;      /* 1 = compensated */
 
 /* Active image window: start and end column, then start and end line twice */
 static __xdata uint16_t win_x0, win_x1, win_y0, win_y1;
@@ -627,9 +627,6 @@ uint8_t video_check_input(uint16_t out_w, uint16_t out_h, uint32_t frame_interva
 }
 
 uint8_t  video_get_input_state(void) { return hdmirx_is_locked() ? vid_dbg_in_state : VID_IN_NO_SIGNAL; }
-uint16_t video_get_mem_w(void)       { return vid_dbg_mem_w; }
-uint16_t video_get_sdram_load(void)  { return vid_dbg_load; }
-uint8_t  video_get_fit(void)         { return vid_dbg_fit; }
 
 void video_set_fit(uint8_t enabled) {
     vid_dbg_fit = enabled ? 1u : 0u;

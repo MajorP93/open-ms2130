@@ -582,7 +582,3 @@ void video_stats_poll(void) {
 uint32_t video_get_jpeg_last(void) { return js.last; }
 uint32_t video_get_jpeg_avg(void)  { return js.avg; }
 uint32_t video_get_jpeg_peak(void) { return js.peak; }
-uint8_t  video_get_pclk_div(void)  { return cur_f006; }
-uint16_t video_get_htot(void)      { return cur_htot; }
-uint16_t video_get_vtot(void)      { return cur_vtot; }
-uint8_t  video_is_live(void)       { return video_streaming; }
