@@ -5,7 +5,7 @@ Open-source 8051 C firmware and hardware register reference for MacroSilicon / U
 Also check out my related project [llmon!](https://github.com/columna1/llmon) It's a low latency preview/monitor for video devices like this. It even has special functionality to view stats and change settings for devices running open-ms2130. In combination with this project, you can get latency down to around 30ms @60fps (~3 frames). You even get extra latency benefits on stock ms2130 firmware
 
 > [!WARNING]
-> **Always back up your existing SPI flash before flashing:** `ms213x_flash -r backup.bin`. On an **MS2131**, make a full 64 KiB backup instead (see [Build & Flash](#build--flash)): the card's own serial number is stored after the code, and `-r` doesn't save it.
+> **Always back up your existing SPI flash before flashing:** `open-ms2130-flash -r backup.bin` (see [Build & Flash](#build--flash)).
 > Flashing custom firmware is at your own risk. While `open-ms2130` initializes the USB HID flasher before video/HDMI so updates stay over USB 3.0, a bad or interrupted flash requires an external SPI programmer (e.g. CH341A + SOIC8 clip) to recover.
 
 ## Correct Aspect Ratio, in Hardware: Pillarbox & Letterbox
@@ -134,14 +134,21 @@ make
 ```
 Compiles the 8051 C firmware (~57 KB of code for MS2130 and ~60 KB for MS2131; the linker allows 64,512 bytes, `--code-size 0xFC00`) with `sdcc` and packs `build/open_ms2130.bin` in the MS2130 `3C C3` flash image format with verified header and code checksums (`make verify` re-checks an existing image).
 
-Back up your existing firmware and flash over USB 3.0 using [`ms213x_flash`](https://github.com/steve-m/ms213x_flash):
+Back up your existing firmware, then flash over USB with our own tool (Linux and macOS, needs the libusb-1.0 development files):
 ```bash
-ms213x_flash -r backup.bin
-make flash   # or: ms213x_flash -w build/open_ms2130.bin
+make flash-tool
+build/open-ms2130-flash -r backup.bin   # the whole 64 KiB
+make flash                              # or: build/open-ms2130-flash build/open_ms2130.bin
 ```
-`ms213x_flash -r` reads the whole 64 KiB but saves only header + code + checksums ([steve-m/ms213x_flash#4](https://github.com/steve-m/ms213x_flash/issues/4)). On MS2130 sticks tested so far that is the whole stock firmware (the USB serial is a fixed string in the image). **MS2131** cards store their own 8-digit serial one digit per byte at flash offset `0xFC40`, after the code ([#1](https://github.com/columna1/open-ms2130/issues/1)). A `-r` backup misses it, and the first flash from stock firmware erases it (stock erases the whole chip). Once open-ms2130 runs, its erase puts the serial back, but builds before that change erase it too. Make a full 64 KiB backup *before the first flash*, e.g. with `./ms2131.py backup backup.bin` from [ms2131-tools](https://github.com/nirbhayagga/ms2131-tools). `ms213x_flash -w backup.bin` writes and verifies a 64 KiB file in full, so restoring works the same as with a `-r` backup.
+For an **MS2131**, add `BOARD=ms2131` to every `make` command; the files are then in `build-ms2131/`. The tool works with open-ms2130, the stock firmware and the ROM loader, and verifies what it wrote.
 
-ms213x_flash 0.10 exits with a non-zero code after a successful write (8 on Linux), so `make flash` reports an error such as `Error 8` although the flash is fine. The write is good when it prints `Successfully written and verified flash`.
+**It refuses an image for another board.** Every open-ms2130 and stock image seen so far contains the USB ID it enumerates with, and the tool compares that with the card's before it erases anything. Two cases need `-b ms2130`, `-b ms2131` or `-b ms2130s` to say what the card is: a card in the ROM loader, which has the same ID on both boards, and a card that already got the firmware of another board. Read the marking on the chip or the card's label first.
+
+**MS2131** cards store their own 8-digit serial one digit per byte at flash offset `0xFC40`, after the code ([#1](https://github.com/columna1/open-ms2130/issues/1)). A full backup (`-r`) includes the serial. When restoring a backup from another card, the flasher keeps the destination card's valid serial and verifies the result with that substitution. If the destination has no valid serial, the backup can restore it. A separate `-v` compares the original file byte for byte, so it reports a difference for a donor backup.
+
+On MS2130 and MS2131, both protocols write the header last. The HID path checks that the first and last firmware pages read as erased before programming. If an update fails, leave the card plugged in and retry. To select a card, use `open-ms2130-ctl list` and pass `-s SERIAL` to the flasher. The flasher omits serial numbers from its output.
+
+[`ms213x_flash`](https://github.com/steve-m/ms213x_flash) still works, on Windows too, but **does not check the board**. Its `-r` leaves out the MS2131's serial number ([steve-m/ms213x_flash#4](https://github.com/steve-m/ms213x_flash/issues/4)), and the first flash from stock firmware erases it. Version 0.10 exits with a non-zero code after a successful write; the write is good when it prints `Successfully written and verified flash`.
 
 Unplug and replug the stick to boot the new firmware.
 

@@ -252,6 +252,18 @@ Drives HDMI OUT. The DDC and PHY I2C masters are laid out like the Synopsys Desi
 ## SPI NOR Flash Unique ID
 * Read with `4B 00 00 00 <dummy>` then 16 bytes. The three bytes after `0x4B` must be `0x00`: the Zbit part on tested sticks (JEDEC `5E 60 14`, `90` → `5E 13`) treats them as an offset into its 128-bit UID area and returns all-`0x00` for `FF FF FF` (the "4 dummy bytes" form), while Winbond/GigaDevice ignore them. Example Zbit UID: `75D1421647616853 50504A3336334131` (the last 12 bytes are ASCII, apparently a lot code, so all 16 bytes are used for the serial).
 
+## Fast Flash Requests (vendor requests to interface 4)
+Used by `open-ms2130-flash`; HID reports carry only 6 or 8 bytes per control transfer. `bmRequestType` `0x41` (OUT) / `0xC1` (IN), `wIndex` = 4, page = flash address / 256. Anything else stalls. Hosts detect support by `STATUS`.
+
+| `bRequest` | Direction | Function |
+|---|---|---|
+| `1` BEGIN | OUT, no data | Erases the image area like HID `0xFE`. `wValue` = the USB product ID the image is made for (`0x2130`, `0x2131`). **Stalls without erasing when that is another board** |
+| `2` WRITE | OUT, 256 bytes | Programs page `wValue` (0..255, so never the saved settings). Only after BEGIN |
+| `3` READ | IN, 256..1024 bytes in whole pages | Reads from page `wValue` |
+| `4` STATUS | IN, 8 bytes | `'O' 'F'`, version (1), 1 after BEGIN, then zeros |
+
+The tool writes page 0 last. The image has no header until then, so an interrupted update leaves nothing that looks bootable.
+
 ## USB HID Vendor Protocol (Interface 4, Report ID 1, 8-byte feature reports)
 The interface is a standard HID interface (23-byte vendor report descriptor, one feature report) with an Interrupt IN endpoint `0x84` (MPS 64, `bInterval` 16, like stock) that never carries data. Linux `usbhid` refuses a HID interface without one ("couldn't find an input interrupt endpoint", logged again each time a libusb client released the interface), so it now binds as `hid-generic` (`/dev/hidrawN`). libusb clients (`ms213x_flash`, `open-ms2130-ctl`, `ms2130_reg`, llmon) detach it before claiming the interface.
 
