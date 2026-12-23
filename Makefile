@@ -16,7 +16,7 @@ endif
 CFLAGS = -mmcs51 --model-large --opt-code-size --std-c99 -Isrc -I$(B) $(BOARD_FLAGS)
 LDFLAGS = -mmcs51 --model-large --code-loc 0x0000 --code-size 0xFC00 --xram-loc 0x1000 --xram-size 0x1000
 
-SRCS = src/main.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
+SRCS = src/main.c src/hw.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
 ifeq ($(BOARD),ms2131)
 SRCS += src/hdmitx.c src/codec.c
 endif
@@ -27,6 +27,7 @@ endif
 # Check: the link (DSEG must fit) and tools/stack_depth.py vs. the stack space in build/open_ms2130.mem.
 NOOPT_dwc3      = --noinvariant --nogcse
 NOOPT_edid      = --noinvariant
+NOOPT_hw        = --nogcse
 NOOPT_nosig     = --noinvariant
 NOOPT_spi_flash = --noinvariant
 NOOPT_uvc       = --noinvariant --noinduction
@@ -39,8 +40,8 @@ OUTLINE_KEEP = aclk_t0_isr video_genlock_poll gl_time gl_avi_event gl_arm par_po
             video_watchdog_poll video_stats_poll \
             hdmirx_poll hdmirx_poll_framerate hdmirx_get_frame_ticks audio_watchdog_poll audio_poll_rate \
             usb_hid_poll handle_dwc3_event uvc_poll nosig_poll uvc_stream_on_xfer_complete \
-            dwc3_reg_read dwc3_reg_write dwc3_mem_read32 dwc3_mem_write32 \
-            dwc_hdmi_read32 dwc_hdmi_write32 dwc_hdmi_mod32 xdata_read xdata_write \
+            dwc3_uframe dwc3_reg_read dwc3_reg_write dwc3_mem_read32 dwc3_mem_write32 \
+            dwc_hdmi_read32 dwc_hdmi_write32 dwc_hdmi_mod32 \
             hdmirx_get_input_size hdmirx_get_pixclk_raw hdmirx_dc_to_px hdmirx_clk_band hdmirx_clk_moved \
             hdmirx_hpd_poll hdmirx_read_frame_ticks u32_abs_diff write_u16le \
             video_pkt_progress jpeg_read_frame_size hdmitx_poll hdmitx_has_monitor
@@ -58,7 +59,7 @@ $(B)/fw_version.h: FORCE | $(B)
 $(B)/usb_hid.rel: $(B)/fw_version.h
 
 .DELETE_ON_ERROR:
-$(B)/%.rel: src/%.c Makefile tools/outline.py src/ms2130_regs.h src/spi_flash.h src/dwc3.h src/uvc.h src/video.h src/audio.h src/nosig.h src/hdmirx.h src/settings.h src/edid.h src/usb_hid.h src/hdmitx.h src/codec.h | $(B)
+$(B)/%.rel: src/%.c Makefile tools/outline.py $(wildcard src/*.h) | $(B)
 	$(SDCC) $(CFLAGS) $(NOOPT_$*) -S $< -o $(B)/$*.asm
 	$(SDAS) -plosgffw $@ $(B)/$*.asm
 	$(PYTHON) tools/outline.py $(B)/$*.asm --keep "$(OUTLINE_KEEP)"
@@ -104,7 +105,7 @@ ctl-win-test: tests/ctl_win_test.c tools/open_ms2130_ctl.c | $(B)
 
 # Host-side test of the HDMI OUT hot-plug / EDID code with simulated registers
 TEST_CC = $(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= '-D__interrupt(n)=' -D__naked= -DBOARD_MS2131 -Isrc
-test: tests/hdmitx_test.c tests/codec_test.c src/hdmitx.c src/hdmitx.h src/codec.c src/codec.h | $(B)
+test: tests/hdmitx_test.c tests/codec_test.c src/hdmitx.c src/codec.c src/hw.c $(wildcard src/*.h) | $(B)
 	$(TEST_CC) tests/hdmitx_test.c -o $(B)/hdmitx_test
 	$(TEST_CC) tests/codec_test.c -o $(B)/codec_test
 	$(B)/hdmitx_test
