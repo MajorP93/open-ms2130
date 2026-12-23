@@ -154,6 +154,7 @@ On Windows, CLI processes take turns using the same stick. `watch` releases it b
 
 ## Repository Layout
 - `src/main.c` — Safe-boot initialization order and non-blocking USB + HDMI poll loop
+- `src/hw.c` / `.h` — Shared hardware helpers: register sequences from tables, PLL start-up, busy wait
 - `src/spi_flash.c` / `.h` — Hardware SPI NOR flash controller (`SFR 0xC7`–`0xCA`, `P2.2`)
 - `src/dwc3.c` / `.h` — Synopsys DWC3 USB 3.0/2.0 core driver & async `DEPENDXFER` state machine
 - `src/usb_hid.c` / `.h` — USB 3.0/2.0 enumeration, EP0 control engine, HID flasher/register server
@@ -164,7 +165,7 @@ On Windows, CLI processes take turns using the same stick. `watch` releases it b
 - `src/audio.c` / `.h` — HDMI RX audio extraction, ACR sample-rate detection, `0xF84x` hardware ASRC & `0xF10x` Isoch IN audio packetizer
 - `src/hdmirx.c` / `.h` — Built-in EDID, Synopsys DWC HDMI RX, Gen3 TMDS PHY I2C lock, hot-plug detection & live EDID reload (HPD pulse)
 - `src/edid.c` / `.h` — Live EDID upload (HID `0xA3`) and the saved boot EDID in SPI flash
-- `src/ms2130_regs.h` — MS2130 SFR & XDATA register definitions
+- `src/ms2130_regs.h` — MS2130 SFR & XDATA register definitions and access macros
 - `tools/open_ms2130_ctl.c` — Host telemetry CLI (`make ctl`: libusb-1.0 on Linux, the Windows HID driver on Windows)
 - `tools/pack_fw.py` — Packs Intel HEX into MS2130 `3C C3` flash image and verifies checksums
 - `docs/registers.md` — Hardware-verified MS2130 register map and architecture notes
