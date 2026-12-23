@@ -48,8 +48,8 @@ RELS = $(patsubst src/%.c,$(B)/%.rel,$(SRCS))
 
 all: $(B)/open_ms2130.bin
 
-$(B):
-	mkdir -p $(B)/raw
+$(B) $(B)/raw:
+	mkdir -p $@
 
 # Git build ID (HID status page 11); only rewritten when it changes
 $(B)/fw_version.h: FORCE | $(B)
@@ -60,7 +60,7 @@ $(B)/raw/usb_hid.rel: $(B)/fw_version.h
 .DELETE_ON_ERROR:
 # C -> $(B)/raw/*.asm, then tools/outline.py makes all of them smaller together -> $(B)/*.asm
 RAW = $(patsubst src/%.c,$(B)/raw/%.rel,$(SRCS))
-$(B)/raw/%.rel: src/%.c Makefile $(wildcard src/*.h) | $(B)
+$(B)/raw/%.rel: src/%.c Makefile $(wildcard src/*.h) | $(B)/raw
 	$(SDCC) $(CFLAGS) $(NOOPT_$*) -S $< -o $(B)/raw/$*.asm
 	$(SDAS) -plosgffw $@ $(B)/raw/$*.asm
 
