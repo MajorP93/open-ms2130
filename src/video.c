@@ -2363,18 +2363,19 @@ static void video_sdram_calibrate_fast(void) {
             }
         }
     }
-    video_pll2_rate(SDRAM_210);
-    video_power_up(0x02u);                   /* unless the test did */
-    video_sdram_calibrate();
+    if (video_pll2_rate(SDRAM_210)) {        /* else the sweep would say nothing: tap2 stays 0xFF */
+        video_power_up(0x02u);               /* unless the test did */
+        video_sdram_calibrate();
+        sdram_dbg_tap2 = sdram_dbg_tap;
+        sdram_dbg_win2 = sdram_dbg_win;
+        for (i = 0u; i < 4u; i++) sdram_dbg_pass2[i] = sdram_dbg_pass[i];
+    }
     sdram_cal_fast = 0u;
-    sdram_dbg_tap2 = sdram_dbg_tap;
-    sdram_dbg_win2 = sdram_dbg_win;
-    for (i = 0u; i < 4u; i++) sdram_dbg_pass2[i] = sdram_dbg_pass[i];
     sdram_dbg_tap = tap;
     sdram_dbg_win = win;
     sdram_dbg_pass[0] = p0; sdram_dbg_pass[1] = p1; sdram_dbg_pass[2] = p2; sdram_dbg_pass[3] = p3;
-    video_power_down_now();
-    video_pll2_rate(SDRAM_180);
+    if (!vid_dbg_pwr_gated) video_power_down_now();   /* gated already: it would save 0xF003 as 0 */
+    video_pll2_rate(SDRAM_180);              /* not locked: the next stream start sees it and tries again */
 }
 
 /* After a PLL2 rate change: the read tap calibrated for that clock (the 180 MHz one if no
@@ -2726,7 +2727,7 @@ static __xdata uint16_t pkt_fill1;
 __xdata uint8_t vid_dbg_start_trb = 0u;      /* DWC3 start TRB chosen by the last video_stream_start */
 __xdata uint8_t vid_dbg_start_cnt[2] = {0u, 0u}; /* starts at TRB0 / TRB1 (wrap-around) */
 
-void video_stream_start(uint16_t width, uint16_t height, uint32_t frame_interval_100ns, uint8_t is_mjpeg) {
+uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_interval_100ns, uint8_t is_mjpeg) {
     uint8_t is_120hz = (!is_mjpeg && width == 1280u && height == 720u
                         && frame_interval_100ns <= 100000uL) ? 1u : 0u;
     uint8_t gated;
@@ -2753,6 +2754,11 @@ void video_stream_start(uint16_t width, uint16_t height, uint32_t frame_interval
             video_pll2_rate(sd_level);
             video_compute_matched_timing(width, height, is_120hz);
         }
+        if (vid_dbg_pll2_fast != sd_level) { /* not locked: leave the SDRAM off and start no DMA */
+            video_streaming = 0u;            /* still set when a running stream is started again */
+            video_stream_stop();
+            return 0u;
+        }
         gated = 1u;
     }
     video_power_up(match_f006);
@@ -2770,7 +2776,7 @@ void video_stream_start(uint16_t width, uint16_t height, uint32_t frame_interval
 
     /* 1. Apply frame-rate matched VPLL/pixel clock (0xF006) & Timing Gen */
     video_timing_configure(width, height, is_120hz);
-    if (video_aborted) return;
+    if (video_aborted) return 1u;
 
     /* 2. Release bridge reset, select MJPEG vs YUY2 mode (0xF04C bit 1), init JPEG if
      *    needed, and enable bridge output right at VBLANK BEFORE arming 0xF120 + DWC3
@@ -2819,6 +2825,7 @@ void video_stream_start(uint16_t width, uint16_t height, uint32_t frame_interval
     video_streaming = 1u;
     XREG(REG_VID_PKT_CTRL) = VID_PKT_RUN;
     dwc3_ep_bulk_in_kick_hw_ring(vid_dbg_start_trb);
+    return 1u;
 }
 
 void video_stream_stop(void) {

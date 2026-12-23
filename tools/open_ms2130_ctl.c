@@ -78,7 +78,7 @@ typedef struct {
     int uid_len; /* 8 before protocol 3, then 16 */
     /* protocol >= 2 */
     uint32_t jpeg_last, jpeg_avg, jpeg_peak;
-    uint8_t sdram_clock;      /* protocol >= 16: 0/1/2 = 180/210/282 MHz, b6 = tested for 282 at boot, b7 = passed */
+    uint8_t sdram_clock;      /* protocol >= 16: b1..0 = 180/210/282 MHz/unknown, b6 = tested for 282 at boot, b7 = passed */
     uint8_t pclk_div, hw_live;
     uint16_t htot, vtot;
     /* protocol >= 4 */
@@ -1025,8 +1025,8 @@ static void print_json(const status_t *s) {
                s->low_latency ? "true" : "false", s->git_hash, s->git_count,
                (s->build_flags & 1) ? "true" : "false", (s->build_flags & 2) ? "true" : "false");
     if (s->proto >= 16)
-        printf("\"sdram_mhz\":%u,\"sdram_282_tested\":%s,\"sdram_282_ok\":%s,",
-               (s->sdram_clock & 3u) == 2u ? 282u : (s->sdram_clock & 3u) ? 210u : 180u,
+        printf("\"sdram_mhz\":%s,\"sdram_282_tested\":%s,\"sdram_282_ok\":%s,",
+               (const char *[]){ "180", "210", "282", "null" }[s->sdram_clock & 3u],   /* null: PLL2 not locked */
                (s->sdram_clock & 0x40u) ? "true" : "false",
                (s->sdram_clock & 0x80u) ? "true" : "false");
     if (s->proto >= 6)

@@ -12,8 +12,9 @@
 /* Initialize PLL2, video clocks/routing, and default 0xF6xx timing/pattern */
 void video_init(void);
 
-/* Configure output timing + VPLL (and optional MJPEG encoder) and start DMA streaming on EP 0x83 */
-void video_stream_start(uint16_t width, uint16_t height, uint32_t frame_interval_100ns, uint8_t is_mjpeg);
+/* Configure output timing + VPLL (and optional MJPEG encoder) and start DMA streaming on EP 0x83.
+ * 0 = the SDRAM clock (PLL2) didn't lock: nothing was started, show the CPU-drawn screen instead */
+uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_interval_100ns, uint8_t is_mjpeg);
 
 /* Stop hardware video packetizer */
 void video_stream_stop(void);
@@ -47,7 +48,7 @@ uint8_t video_get_first_copy(void);
  * Off by default; the test only runs with SETTING_FAST_SDRAM saved as 1 */
 void video_set_fast_sdram(uint8_t enabled);
 uint8_t video_get_fast_sdram(void);
-uint8_t video_get_sdram_clock(void);   /* 0 = 180, 1 = 210, 2 = 282 MHz, + 0x40 = tested for 282, + 0x80 = passed */
+uint8_t video_get_sdram_clock(void);   /* 0 = 180, 1 = 210, 2 = 282 MHz, 3 = unknown (not locked), + 0x40 = tested for 282, + 0x80 = passed */
 
 /* Configure MS2130 input color-space converter (HDMI_CS_RGB / YCBCR422 / YCBCR444 / YCBCR420);
  * rgb_full_range = RGB input uses 0..255 (scaled to limited-range YCbCr output) */
