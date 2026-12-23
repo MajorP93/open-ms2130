@@ -49,8 +49,13 @@ static uint8_t video_pll2_rate(uint8_t fast) {
 }
 
 __xdata uint8_t sdram_turbo;         /* setting: 1 = 282 MHz allowed, 0 (default) = never above 210 MHz */
-__xdata uint8_t sdram_dbg_tap3 = 0xFFu;   /* read tap at 282 MHz; 0xFF = not tested, or this chip isn't fit for it */
-__xdata uint8_t sdram_dbg_win3 = 0xFFu;   /* taps in a row that passed at 282 MHz; 0xFF = not tested */
+/* Result of the read tap sweep (video_sdram_calibrate) at 180, 210 and 282 MHz: index SDRAM_* */
+typedef struct {
+    uint8_t tap;                         /* chosen tap; 0xFF = not tested, or none is good enough */
+    uint8_t win;                         /* length of the passing run it was centred in; 0xFF = not tested */
+    uint8_t pass[4];                     /* tap n passed = bit (n & 7) of [n >> 3] */
+} sdram_cal_t;
+__xdata sdram_cal_t sdram_dbg_cal[3];
 static __xdata uint8_t frc_low_latency;   /* see video_frc_apply_buffers */
 /* SDRAM clock of the stream (SDRAM_*). Fixed while it runs, also when the latency setting changes */
 static __xdata uint8_t sd_level = SDRAM_180;
@@ -59,7 +64,7 @@ static void video_want_fast(uint16_t out_w) {
     sd_level = SDRAM_180;
     if (vid_dbg_pll2_mode == 1u) return;
     if (vid_dbg_pll2_mode == 2u || out_w > 1920u) sd_level = SDRAM_210;
-    if (out_w > 1920u && frc_low_latency && sdram_turbo && sdram_dbg_tap3 != 0xFFu) sd_level = SDRAM_282;
+    if (out_w > 1920u && frc_low_latency && sdram_turbo && sdram_dbg_cal[SDRAM_282].tap != 0xFFu) sd_level = SDRAM_282;
 }
 
 /*
@@ -272,24 +277,15 @@ void video_set_bcsh(int8_t brightness, uint8_t contrast, uint8_t saturation, int
  *                 the JFIF convention every MJPEG decoder assumes, and what VS_COLORFORMAT says).
  */
 void video_set_input_colorspace(uint8_t cs, uint8_t rgb_full_range) {
-    uint8_t mode;
-    if (cs == HDMI_CS_YCBCR444) {
-        mode = 0x01u;
-    } else if (cs == HDMI_CS_YCBCR422) {
-        mode = 0x02u;
-    } else if (cs == HDMI_CS_YCBCR420) {
-        mode = 0x03u;
-    } else {
-        mode = 0x00u; /* RGB -> YUY2 CSC active */
-        if (rgb_full_range) mode = 0x10u;
-    }
-
-    if ((mode & 0x0Fu) == 0x00u) {
+    static const __code uint8_t csc_mode[4] = { 0x00u, 0x02u, 0x01u, 0x03u };   /* HDMI_CS_* */
+    uint8_t mode = csc_mode[cs];
+    if (cs == HDMI_CS_RGB) {
         REG_VID_IN_FMT &= (uint8_t)~0x02u;
+        if (rgb_full_range) mode = 0x10u;
     } else {
         REG_VID_IN_FMT |= 0x02u;
     }
-    REG_VID_ROUTE9 = (uint8_t)((REG_VID_ROUTE9 & (uint8_t)~0x3Fu) | 0x04u | mode);
+    REG_VID_ROUTE9 = (REG_VID_ROUTE9 & 0xC0u) | 0x04u | mode;
 }
 
 static __bit aspect_pillarbox = 1;
@@ -1977,17 +1973,14 @@ static const __code regop_t bridge_stop_table[] = {
  * ITU-T T.81 Annex K.1/K.2 zig-zag quantization tables scaled to IJG Quality 75
  * (64 B luma + 64 B chroma = 128 bytes written to 0xF826/0xF827).
  */
-static const __code uint8_t jpeg_qtab_q75[128] = {
+static const __code uint8_t jpeg_qtab_q75[64 + 14] = {
     /* Luma (K.1 * 0.50, zig-zag order) */
     0x08, 0x06, 0x06, 0x07, 0x06, 0x05, 0x08, 0x07, 0x07, 0x07, 0x09, 0x09, 0x08, 0x0A, 0x0C, 0x14,
     0x0D, 0x0C, 0x0B, 0x0B, 0x0C, 0x19, 0x12, 0x13, 0x0F, 0x14, 0x1D, 0x1A, 0x1F, 0x1E, 0x1D, 0x1A,
     0x1C, 0x1C, 0x20, 0x24, 0x2E, 0x27, 0x20, 0x22, 0x2C, 0x23, 0x1C, 0x1C, 0x28, 0x37, 0x29, 0x2C,
     0x30, 0x31, 0x34, 0x34, 0x34, 0x1F, 0x27, 0x39, 0x3D, 0x38, 0x32, 0x3C, 0x2E, 0x33, 0x34, 0x32,
     /* Chroma (K.2 * 0.50, zig-zag order; hardware inserts DQT table ID 0x01 automatically) */
-    0x09, 0x09, 0x09, 0x0C, 0x0B, 0x0C, 0x18, 0x0D, 0x0D, 0x18, 0x32, 0x21, 0x1C, 0x21, 0x32, 0x32,
-    0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32,
-    0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32,
-    0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32
+    0x09, 0x09, 0x09, 0x0C, 0x0B, 0x0C, 0x18, 0x0D, 0x0D, 0x18, 0x32, 0x21, 0x1C, 0x21      /* the rest is 0x32 */
 };
 
 /* 0xF80E..0xF81F: YUV 4:2:2 component sampling factors (Y = 2x1, Cb = 1x1, Cr = 1x1) */
@@ -1998,7 +1991,7 @@ static const __code uint8_t jpeg_sampling[18] = {
 static void video_mjpeg_load_qtables(void) {
     XREG(REG_JPEG_QTAB_ADDR) = 0x00u;
     for (uint8_t i = 0; i < 128u; i++) {
-        XREG(REG_JPEG_QTAB_DATA) = jpeg_qtab_q75[i];
+        XREG(REG_JPEG_QTAB_DATA) = (i < sizeof(jpeg_qtab_q75)) ? jpeg_qtab_q75[i] : 0x32u;
     }
 }
 
@@ -2024,7 +2017,7 @@ static void video_mjpeg_configure(uint16_t width, uint16_t height) {
     /* Frame height (BE), encoder mode/flags, MCU count - 1 (BE), frame width (BE) */
     write_u16be(REG_JPEG_HEIGHT_BE, height);
     XREG32(0xF806) = 0x0000E201uL;
-    write_u16be(REG_JPEG_MCU_M1_BE, (uint16_t)(((uint32_t)width * height) >> 7) - 1u);
+    write_u16be(REG_JPEG_MCU_M1_BE, (width >> 4) * (height >> 3) - 1u);
     write_u16be(REG_JPEG_WIDTH_BE, width);
     for (i = 0u; i < sizeof(jpeg_sampling); i++) XREG(0xF80Eu + i) = jpeg_sampling[i];
 
@@ -2213,8 +2206,8 @@ uint8_t video_get_fast_sdram(void) {
 /* SDRAM clock now, + 0x40 = this boot tested the chip for 282 MHz, + 0x80 = and it passed */
 uint8_t video_get_sdram_clock(void) {
     uint8_t v = vid_dbg_pll2_fast;
-    if (sdram_dbg_win3 != 0xFFu) v |= 0x40u;
-    if (sdram_dbg_tap3 != 0xFFu) v |= 0x80u;
+    if (sdram_dbg_cal[SDRAM_282].win != 0xFFu) v |= 0x40u;
+    if (sdram_dbg_cal[SDRAM_282].tap != 0xFFu) v |= 0x80u;
     return v;
 }
 
@@ -2231,15 +2224,7 @@ uint8_t video_get_sdram_clock(void) {
  * without FRC traffic (it is noise while streaming), so it runs at boot before the FRC
  * starts. Blocks ~0.4 s at boot.
  */
-__xdata uint8_t sdram_dbg_tap = 0xFFu;   /* chosen tap; 0xFF = no tap passed (defaults) */
-__xdata uint8_t sdram_dbg_win;      /* length of the passing run it was centred in */
-__xdata uint8_t sdram_dbg_pass[4];       /* test result per tap: tap n = bit (n & 7) of [n >> 3] */
-/* The same at the fast SDRAM clock (210 MHz), measured at boot after video_init */
-__xdata uint8_t sdram_dbg_tap2 = 0xFFu;
-__xdata uint8_t sdram_dbg_win2;
-__xdata uint8_t sdram_dbg_pass2[4];
-static __bit sdram_cal_fast;  /* calibrating above 180 MHz: no stock fallback */
-#define SDRAM_WIN3_MIN  7u               /* fewer passing taps there: not fit for it */
+#define SDRAM_WIN3_MIN  7u               /* fewer passing taps at 282 MHz: not fit for it */
 
 static void sdram_tap_load(uint8_t tap) {
     XREG(0xF5C1) = (XREG(0xF5C1) & 0xE0u) | (tap & 0x1Fu);
@@ -2250,97 +2235,91 @@ static void sdram_tap_load(uint8_t tap) {
 
 /* Test one tap: 1 = pass. The result is there within 0.5 ms; stock waits ~12 ms, kept at its clock */
 static uint8_t sdram_tap_test(uint8_t tap) {
-    uint8_t d;
     sdram_tap_load(tap);
     XREG(0xF5C0) |= 0x01u;
-    for (d = sdram_cal_fast ? 2u : 6u; d; d--) delay_loops(2000);
+    delay_loops(vid_dbg_pll2_fast ? 4000u : 12000u);
     return XREG(0xF5C0) & 0x01u;
 }
 
+/* Stock's fallback at 180 MHz: defaults, tap 0 */
+static const __code regop_t sdram_default_table[] = {
+    REG_CLR(0xF5E0, 0x70),
+    REG_WR (0xF5C2, 0x20),
+    REG_CLR(0xF5C3, 0x0F),
+    REG_WR (0xF5D6, 0x03),
+    REG_MOD(0xF5CF, 0x0F, 0x02),
+    REG_END
+};
+
+/* Sweep at the SDRAM clock that is set now (vid_dbg_pll2_fast) */
 static void video_sdram_calibrate(void) {
-    uint8_t tap, pass, lead = 0u, cur_start = 0u, cur_len = 0u, best_start = 0u, best_len = 0u;
+    uint8_t tap, pass = 0u, lead = 0u, start = 0u, len = 0u, best_start = 0u, best_len = 0u;
+    __xdata sdram_cal_t *cal = &sdram_dbg_cal[vid_dbg_pll2_fast];
 
     for (tap = 0u; tap < 32u; tap++) {
-        pass = sdram_tap_test(tap);
-        if (pass) {
-            sdram_dbg_pass[tap >> 3] |= (uint8_t)(1u << (tap & 7u));
-            if (cur_start == 0u) lead++;           /* run that starts at tap 0 */
-            cur_len++;
+        pass >>= 1;
+        if (sdram_tap_test(tap)) {
+            pass |= 0x80u;
+            if (start == 0u) lead++;               /* run that starts at tap 0 */
+            len++;
         } else {
-            sdram_dbg_pass[tap >> 3] &= (uint8_t)~(1u << (tap & 7u));
-            if (cur_len > best_len) { best_start = cur_start; best_len = cur_len; }
-            cur_start = tap + 1u;
-            cur_len = 0u;
+            if (len > best_len) { best_start = start; best_len = len; }
+            start = tap + 1u;
+            len = 0u;
         }
+        if ((tap & 7u) == 7u) cal->pass[tap >> 3] = pass;
     }
     /* A run that reaches tap 31 continues at tap 0 */
-    if (cur_len != 0u && (uint8_t)(cur_len + lead) > best_len) {
-        best_start = cur_start;
-        best_len = cur_len + lead;
-    }
+    len += lead;
+    if (len > best_len) { best_start = start; best_len = len; }
     if (best_len > 32u) best_len = 32u;            /* every tap passed */
+    cal->win = best_len;
 
-    if (best_len == 0u && sdram_cal_fast) {
-        sdram_dbg_tap = 0xFFu;
-    } else if (best_len == 0u) {
-        /* Stock's fallback: defaults, tap 0 */
-        XREG(0xF5E0) &= (uint8_t)~0x70u;
-        XREG(0xF5C2)  = 0x20u;
-        XREG(0xF5C3) &= 0xF0u;
-        XREG(0xF5D6)  = 0x03u;
-        XREG(0xF5CF)  = (XREG(0xF5CF) & 0xF0u) | 0x02u;
-        sdram_tap_load(0u);
-        sdram_dbg_tap = 0xFFu;
-    } else {
+    tap = 0xFFu;
+    if (best_len) {
         tap = (best_start + (best_len >> 1)) & 0x1Fu;
         sdram_tap_load(tap);
-        sdram_dbg_tap = tap;
+    } else if (vid_dbg_pll2_fast == SDRAM_180) {
+        run_table(sdram_default_table);
+        sdram_tap_load(0u);
     }
-    sdram_dbg_win = best_len;
+    cal->tap = tap;
 }
 
 /*
- * Which tap at 210 MHz (tap2), and with the fast-sdram setting saved, is this chip fit for 282 MHz (tap3)?
+ * Which tap at 210 MHz, and with the fast-sdram setting saved, is this chip fit for 282 MHz?
  * Without the setting the SDRAM never runs above 210 MHz, not even for the test. (A later "on" can't make up
  * for it: with an HDMI input the test is noise.) Chips differ, so 282 MHz has to be earned: at least SDRAM_WIN3_MIN taps in a row pass there, and the middle one and two to each side of
  * it still do at 306 MHz. On the UltraSemi stick 20 of 32 taps pass at 210 MHz, 10 at 282, 9 at 306
  * and the last ones fail at ~335; the picture agreed with the test within one tap at 282 MHz.
  * Tap map at 210 MHz, in the state every stream runs in (gated pipeline brought back by
- * video_power_up, VPLL running, FRC set up but no HDMI input yet, so no FRC traffic). The
- * 180 MHz results stay in sdram_dbg_tap/win/pass. Changing PLL2 with the SDRAM up but idle gives the same
+ * video_power_up, VPLL running, FRC set up but no HDMI input yet, so no FRC traffic). Changing PLL2 with the SDRAM up but idle gives the same
  * map as a new power-up. Blocks ~0.4 s at boot.
  */
 static void video_sdram_calibrate_fast(void) {
-    uint8_t i, tap = sdram_dbg_tap, win = sdram_dbg_win;
-    uint8_t p0 = sdram_dbg_pass[0], p1 = sdram_dbg_pass[1], p2 = sdram_dbg_pass[2], p3 = sdram_dbg_pass[3];
+    __xdata sdram_cal_t *cal = &sdram_dbg_cal[SDRAM_282];
+    uint8_t i, tap;
 
-    sdram_cal_fast = 1u;
     if (settings_get(SETTING_FAST_SDRAM) == 1u) {
         sdram_turbo = 1u;
-        sdram_dbg_win3 = 0u;
+        cal->win = 0u;                       /* tested */
         if (video_pll2_rate(SDRAM_282)) {
             video_power_up(0x02u);
             video_sdram_calibrate();
-            sdram_dbg_win3 = sdram_dbg_win;
-            if (sdram_dbg_win >= SDRAM_WIN3_MIN && video_pll2_rate(SDRAM_306)) {
-                sdram_dbg_tap3 = sdram_dbg_tap;
+            tap = cal->tap;
+            cal->tap = 0xFFu;
+            if (cal->win >= SDRAM_WIN3_MIN && video_pll2_rate(SDRAM_306)) {
+                cal->tap = tap;
                 for (i = 0u; i < 15u; i++) { /* three times each */
-                    if (!sdram_tap_test(sdram_dbg_tap - 2u + i % 5u)) sdram_dbg_tap3 = 0xFFu;
+                    if (!sdram_tap_test(tap - 2u + i % 5u)) cal->tap = 0xFFu;
                 }
             }
         }
     }
-    if (video_pll2_rate(SDRAM_210)) {        /* else the sweep would say nothing: tap2 stays 0xFF */
+    if (video_pll2_rate(SDRAM_210)) {        /* else the sweep would say nothing: the tap stays 0xFF */
         video_power_up(0x02u);               /* unless the test did */
         video_sdram_calibrate();
-        sdram_dbg_tap2 = sdram_dbg_tap;
-        sdram_dbg_win2 = sdram_dbg_win;
-        for (i = 0u; i < 4u; i++) sdram_dbg_pass2[i] = sdram_dbg_pass[i];
     }
-    sdram_cal_fast = 0u;
-    sdram_dbg_tap = tap;
-    sdram_dbg_win = win;
-    sdram_dbg_pass[0] = p0; sdram_dbg_pass[1] = p1; sdram_dbg_pass[2] = p2; sdram_dbg_pass[3] = p3;
     if (!vid_dbg_pwr_gated) video_power_down_now();   /* gated already: it would save 0xF003 as 0 */
     video_pll2_rate(SDRAM_180);              /* not locked: the next stream start sees it and tries again */
 }
@@ -2348,8 +2327,8 @@ static void video_sdram_calibrate_fast(void) {
 /* After a PLL2 rate change: the read tap calibrated for that clock (the 180 MHz one if no
  * tap passed at 210 MHz) */
 static void video_sdram_tap_for_clock(void) {
-    uint8_t tap = (vid_dbg_pll2_fast && sdram_dbg_tap2 != 0xFFu) ? sdram_dbg_tap2 : sdram_dbg_tap;
-    if (vid_dbg_pll2_fast == SDRAM_282) tap = sdram_dbg_tap3;
+    uint8_t tap = sdram_dbg_cal[vid_dbg_pll2_fast].tap;
+    if (tap == 0xFFu) tap = sdram_dbg_cal[SDRAM_180].tap;
     sdram_tap_load((tap == 0xFFu) ? 0u : tap);   /* 0xFF: stock's fallback tap 0 */
 }
 
@@ -2468,6 +2447,9 @@ static const __code regop_t video_init_table[] = {
 };
 
 void video_init(void) {
+    uint8_t i;
+    for (i = 0u; i < sizeof(sdram_dbg_cal); i++) ((__xdata uint8_t *)sdram_dbg_cal)[i] = 0xFFu;   /* not tested */
+
     /* 1. Bring up PLL2 (video/SDRAM clock) and VPLL (320 MHz for default 1080p60) */
     pll_start(0xD120u, 0x02u, 0x02u, pll2_cfg);
     REG_PLL_PWR0 |= 0x04;
@@ -2523,14 +2505,18 @@ static void video_pkt_flush_begin(void) {
     vid_dbg_flushes++;
 }
 
+static void pkt_flush_done(void) {
+    pkt_flush_ticks = 0u;
+    XREG(REG_VID_PKT_MODE) = 0x00u;
+    XREG(REG_VID_PKT_CTRL) = VID_PKT_STOP;
+}
+
 void video_pkt_flush_end(void) {
     uint8_t ms;
     if (!pkt_flush_ticks) return;
     /* A stream restarted right away: hold the reset a little longer (~1 ms per step) */
     for (ms = vid_dbg_flush_ms; ms; ms--) delay_loops(450);
-    pkt_flush_ticks = 0u;
-    XREG(REG_VID_PKT_MODE) = 0x00u;
-    XREG(REG_VID_PKT_CTRL) = VID_PKT_STOP;
+    pkt_flush_done();
 }
 
 static __xdata uint32_t wd_last_sig = 0xFFFFFFFFuL;
@@ -2548,11 +2534,19 @@ __xdata uint8_t wd_dbg_force;      /* 1 = force phase 0, 2 = force phase 1 on ne
  * ticks since the stream started, then 0xF006, 0xD156, 0xF58E, 0xF04C, 0xF050, 0xF007,
  * 0xF04D, 0xF00B, 0xF00C and 0xF120..0xF137 as they were before the bridge reset. */
 __xdata uint8_t wd_dbg_snap_n;
+static const __code uint16_t snap_regs[9] = { 0xF006, 0xD156, 0xF58E, 0xF04C, 0xF050, 0xF007, 0xF04D, 0xF00B, 0xF00C };
 __xdata uint8_t wd_dbg_snap[34];
 static __xdata uint8_t wd_ticks;   /* watchdog ticks since the stream started (saturates) */
 
 static __xdata uint8_t  wd_grace;
 static __xdata uint8_t  wd_vs_div;
+
+static void wd_reset(void) {
+    wd_stall_cnt = 0u;
+    wd_good_cnt = 0u;
+    wd_f12a_pulse = 0u;
+    wd_recover_phase = 0u;
+}
 
 static uint32_t video_pkt_progress(void) {
     /* BUF0's 12-byte UVC header (BFH/PTS/SCR) is re-stamped by 0xF120 every time
@@ -2589,19 +2583,11 @@ void video_watchdog_poll(void) {
      * stages (see video_wd_escalate). The escalation phase is only reset after
      * sustained progress, so a phase-0 pulse that does not help escalates to phase 1. */
     if (!video_streaming) {
-        if (pkt_flush_ticks && --pkt_flush_ticks == 0u) {
-            XREG(REG_VID_PKT_MODE) = 0x00u;
-            XREG(REG_VID_PKT_CTRL) = VID_PKT_STOP;
-        }
+        if (pkt_flush_ticks && --pkt_flush_ticks == 0u) pkt_flush_done();
         if (!pkt_flush_ticks) video_power_down(); /* idle (also re-gates after a HID toggle) */
-        wd_stall_cnt = 0u;
-        wd_good_cnt = 0u;
-        wd_recover_phase = 0u;
+        if (wd_f12a_pulse) XREG(REG_VID_PKT_MODE) = 0x00u;
+        wd_reset();
         wd_dbg_force = 0u;
-        if (wd_f12a_pulse) {
-            wd_f12a_pulse = 0u;
-            XREG(REG_VID_PKT_MODE) = 0x00u;
-        }
         return;
     }
     if (wd_ticks != 0xFFu) wd_ticks++;
@@ -2634,15 +2620,7 @@ void video_watchdog_poll(void) {
         if (!wd_dbg_snap_n) {
             uint8_t i;
             wd_dbg_snap[0] = wd_ticks;
-            wd_dbg_snap[1] = XREG(0xF006);
-            wd_dbg_snap[2] = XREG(0xD156);
-            wd_dbg_snap[3] = XREG(0xF58E);
-            wd_dbg_snap[4] = XREG(0xF04C);
-            wd_dbg_snap[5] = XREG(0xF050);
-            wd_dbg_snap[6] = XREG(0xF007);
-            wd_dbg_snap[7] = XREG(0xF04D);
-            wd_dbg_snap[8] = XREG(0xF00B);
-            wd_dbg_snap[9] = XREG(0xF00C);
+            for (i = 0u; i < sizeof(snap_regs) / 2u; i++) wd_dbg_snap[1u + i] = XREG(snap_regs[i]);
             for (i = 0u; i < 24u; i++) wd_dbg_snap[10u + i] = XREG(0xF120u + i);
             wd_dbg_snap_n = 1u;
         }
@@ -2700,9 +2678,7 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
     video_set_mode(width, height, frame_interval_100ns, is_mjpeg);
     video_pkt_flush_end();
     video_aborted = 0u;
-    wd_stall_cnt = 0u;
-    wd_f12a_pulse = 0u;
-    wd_recover_phase = 0u;
+    wd_reset();
     cur_is_mjpeg = is_mjpeg;
 
     /* 0. Pre-compute frame-rate matched timing (pure computation; gives cur_f006 for
@@ -2715,7 +2691,7 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
         /* SDRAM clock change: only with the SDRAM powered down (as boot calibrated it) */
         if (!gated) video_power_down_now();
         if (!video_pll2_rate(sd_level) && sd_level == SDRAM_282) {
-            sdram_dbg_tap3 = 0xFFu;          /* not fit after all: 210 MHz until the next boot */
+            sdram_dbg_cal[SDRAM_282].tap = 0xFFu;    /* not fit after all: 210 MHz until the next boot */
             video_want_fast(width);
             video_pll2_rate(sd_level);
             video_compute_matched_timing();
@@ -2793,9 +2769,7 @@ void video_stream_stop(void) {
     uint8_t was_live = video_streaming;
     video_streaming = 0u;
     video_aborted = 1u;
-    wd_stall_cnt = 0u;
-    wd_f12a_pulse = 0u;
-    wd_recover_phase = 0u;
+    wd_reset();
     run_table(bridge_stop_table);
     dwc3_ep_bulk_in_stop();
     if (was_live) video_pkt_flush_begin(); /* EP 7 is ending: nothing reaches the host */
@@ -2806,49 +2780,47 @@ void video_stream_stop(void) {
 
 #define JPEG_STATS_WINDOW 10u /* samples per average/peak window (~1 s) */
 
-static __xdata uint32_t js_last;
-static __xdata uint32_t js_sum;
-static __xdata uint32_t js_win_max;
-static __xdata uint32_t js_avg;
-static __xdata uint32_t js_peak;
-static __xdata uint8_t  js_n;
+static __xdata struct {
+    uint32_t last, avg, peak;    /* reported */
+    uint32_t sum, win_max;       /* of the window so far */
+    uint8_t  n;                  /* samples in it */
+} js;
 
 static uint32_t jpeg_read_frame_size(void) {
-    static __xdata uint32_t a;
-    static __xdata uint32_t b;
+    static __xdata uint32_t a, b;
     uint8_t tries = 3u;
     /* The encoder updates the 3 bytes once per frame; re-read to avoid a torn value */
+    b = XREG32(REG_JPEG_FRAME_SIZE);
     do {
-        a = XREG16(REG_JPEG_FRAME_SIZE);
-        a |= (uint32_t)XREG(REG_JPEG_FRAME_SIZE + 2u) << 16;
-        b = XREG16(REG_JPEG_FRAME_SIZE);
-        b |= (uint32_t)XREG(REG_JPEG_FRAME_SIZE + 2u) << 16;
+        a = b;
+        b = XREG32(REG_JPEG_FRAME_SIZE);
     } while (a != b && --tries);
-    return b;
+    return b & 0x00FFFFFFuL;
 }
 
 void video_stats_poll(void) {
+    uint8_t i;
     if (!video_streaming || !cur_is_mjpeg) {
-        js_last = 0uL; js_sum = 0uL; js_win_max = 0uL; js_avg = 0uL; js_peak = 0uL; js_n = 0u;
+        for (i = 0u; i < sizeof(js); i++) ((__xdata uint8_t *)&js)[i] = 0u;
         return;
     }
-    js_last = jpeg_read_frame_size();
-    js_sum += js_last;
-    if (js_last > js_win_max) js_win_max = js_last;
-    if (++js_n >= JPEG_STATS_WINDOW) {
-        js_avg = js_sum / JPEG_STATS_WINDOW;
-        js_peak = js_win_max;
-        js_sum = 0uL;
-        js_win_max = 0uL;
-        js_n = 0u;
+    js.last = jpeg_read_frame_size();
+    js.sum += js.last;
+    if (js.last > js.win_max) js.win_max = js.last;
+    if (++js.n >= JPEG_STATS_WINDOW) {
+        js.avg = js.sum / JPEG_STATS_WINDOW;
+        js.peak = js.win_max;
+        js.sum = 0uL;
+        js.win_max = 0uL;
+        js.n = 0u;
     }
-    if (js_avg == 0uL) js_avg = js_last; /* first window not complete yet */
-    if (js_peak < js_last) js_peak = js_last;
+    if (js.avg == 0uL) js.avg = js.last; /* first window not complete yet */
+    if (js.peak < js.last) js.peak = js.last;
 }
 
-uint32_t video_get_jpeg_last(void) { return js_last; }
-uint32_t video_get_jpeg_avg(void)  { return js_avg; }
-uint32_t video_get_jpeg_peak(void) { return js_peak; }
+uint32_t video_get_jpeg_last(void) { return js.last; }
+uint32_t video_get_jpeg_avg(void)  { return js.avg; }
+uint32_t video_get_jpeg_peak(void) { return js.peak; }
 uint8_t  video_get_pclk_div(void)  { return cur_f006; }
 uint16_t video_get_htot(void)      { return cur_htot; }
 uint16_t video_get_vtot(void)      { return cur_vtot; }
