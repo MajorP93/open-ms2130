@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "audio.h"
+#include "hw.h"
 #include "hdmirx.h"
 #include "dwc3.h"
 #include "usb_hid.h"
@@ -31,28 +32,32 @@ static void delay_ms_approx(uint8_t ms) {
     }
 }
 
+#define ASRC_OUT_RATE 192000uL
+
 /*
  * Program MS2130 hardware audio resampler (0xF841..0xF847).
  * Writes input rate (e.g. 48,000 Hz = 0x00BB80) to 0xF842..0xF844 and
  * 192,000 (0x02EE00 = 48 kHz * 4 B/frame) to 0xF845..0xF847.
  */
 static void audio_asrc_configure(uint32_t in_rate_hz) {
-    const uint32_t out_rate = 192000uL; /* 0x02EE00 = 48 kHz * 4 B/frame */
+    XREG16(REG_ASRC_IN_RATE)    = (uint16_t)in_rate_hz;
+    XREG(REG_ASRC_IN_RATE + 2u) = (uint8_t)(in_rate_hz >> 16);
 
-    XREG(REG_ASRC_IN_RATE + 0u) = (uint8_t)(in_rate_hz & 0xFFu);
-    XREG(REG_ASRC_IN_RATE + 1u) = (uint8_t)((in_rate_hz >> 8) & 0xFFu);
-    XREG(REG_ASRC_IN_RATE + 2u) = (uint8_t)((in_rate_hz >> 16) & 0xFFu);
+    XREG16(REG_ASRC_OUT_RATE)    = (uint16_t)ASRC_OUT_RATE;
+    XREG(REG_ASRC_OUT_RATE + 2u) = (uint8_t)(ASRC_OUT_RATE >> 16);
 
-    XREG(REG_ASRC_OUT_RATE + 0u) = (uint8_t)(out_rate & 0xFFu);
-    XREG(REG_ASRC_OUT_RATE + 1u) = (uint8_t)((out_rate >> 8) & 0xFFu);
-    XREG(REG_ASRC_OUT_RATE + 2u) = (uint8_t)((out_rate >> 16) & 0xFFu);
-
-    if (in_rate_hz == out_rate) {
+    if (in_rate_hz == ASRC_OUT_RATE) {
         XREG(REG_ASRC_CTRL) |= 0x08u; /* bypass */
     } else {
         XREG(REG_ASRC_CTRL) = (XREG(REG_ASRC_CTRL) | 0x01u) & (uint8_t)~0x08u; /* ASRC active */
     }
 }
+
+/* Standard rates, each used up to its limit; both in 100 Hz units */
+static const __code struct { uint16_t below, rate; } audio_rates[] = {
+    { 380u, 320u }, { 460u, 441u }, { 680u, 480u }, { 920u, 882u }, { 1360u, 960u }, { 1840u, 1764u }, { 0u, 1920u }
+};
+#define AUDIO_RATES_LAST (sizeof(audio_rates) / sizeof(audio_rates[0]) - 1u) /* anything above */
 
 static uint32_t audio_detect_hdmi_rate(void) {
     uint32_t cts = dwc_hdmi_read32(HDMI_PDEC_ACR_CTS) & 0x000FFFFFuL;
@@ -62,6 +67,7 @@ static uint32_t audio_detect_hdmi_rate(void) {
     uint32_t tmds_khz;
     uint32_t cts_div16;
     uint32_t fs_hz;
+    uint8_t  i = 0u;
 
     if (cts < 1000uL || n < 100uL || clk_rate < 800uL) {
         return 48000uL;
@@ -77,13 +83,19 @@ static uint32_t audio_detect_hdmi_rate(void) {
     cts_div16 = cts >> 4;
     fs_hz     = (((tmds_khz * 125uL) / cts_div16) * n) >> 8;
 
-    if (fs_hz < 38000uL)       return 32000uL;
-    else if (fs_hz < 46000uL)  return 44100uL;
-    else if (fs_hz < 68000uL)  return 48000uL;
-    else if (fs_hz < 92000uL)  return 88200uL;
-    else if (fs_hz < 136000uL) return 96000uL;
-    else if (fs_hz < 184000uL) return 176400uL;
-    else                       return 192000uL;
+    fs_hz /= 100uL;
+    while (i < AUDIO_RATES_LAST && fs_hz >= audio_rates[i].below) i++;
+    return audio_rates[i].rate * 100uL;
+}
+
+/* Follow the source's sample rate */
+static uint32_t audio_update_rate(void) {
+    uint32_t rate = audio_detect_hdmi_rate();
+    if (rate != audio_last_rate) {
+        audio_last_rate = rate;
+        audio_asrc_configure(rate);
+    }
+    return rate;
 }
 
 /*
@@ -242,9 +254,9 @@ static void aclk_poll(void) {
     uint8_t  i;
 
     /* Timestamp the next SOFFN change (<= 125 us) */
-    uf = (uint16_t)(dwc3_reg_read(DWC3_DSTS) >> 3) & 0x3FFFu;
+    uf = dwc3_uframe();
     for (i = 0u; i < 200u; i++) {
-        if (((uint16_t)(dwc3_reg_read(DWC3_DSTS) >> 3) & 0x3FFFu) != uf) break;
+        if (dwc3_uframe() != uf) break;
     }
     aclk_dt = aclk_now();
     aclk_dbg_edge = i;
@@ -271,34 +283,38 @@ static void aclk_poll(void) {
 }
 
 
+static const __code regop_t audio_init_table[] = {
+    /* 1. Initialize MS2130 audio I2S/FIFO bridge (0xF0A0..0xF0B6) */
+    REG_SET(0xF0B1, 0xF3),
+    REG_WR (0xF0B2, 0x0F),
+    REG_WR (0xF0B3, 0x00),
+    REG_WR (0xF0B4, 0xFF),
+    REG_WR (0xF0B5, 0x1F),
+    REG_WR (0xF0B6, 0xDF),
+    REG_CLR(0xF0B1, 0x02),
+    REG_SET(0xF0B0, 0x01),
+
+    REG_WR (0xF0A0, 0x09),
+    REG_WR (0xF0A1, 0x80),
+    REG_WR (0xF0A2, 0x08),         /* bit 3 must stay set (0 = silent) */
+    REG_WR (REG_AUD_GAIN, 0xFF),   /* 0 dB */
+    REG_WR (0xF0A4, 0x08),
+    REG_WR (0xF0A5, 0x00),
+
+    /* 2. Enable audio clocks & HDMI->USB audio routing */
+    REG_SET(0xF00D, 0x04),
+    REG_SET(0xF061, 0x40),
+    REG_SET(0xF098, 0x11),
+    REG_WR (0xF084, 0x40),
+    REG_WR (0xF085, 0x71),
+    REG_WR (0xF086, 0x02),
+    REG_END
+};
+
 void audio_init(void) {
     audio_muted = 0u;
     audio_streaming = 0u;
-
-    /* 1. Initialize MS2130 audio I2S/FIFO bridge (0xF0A0..0xF0B6) */
-    XREG(0xF0B1) |= 0xF3;
-    XREG(0xF0B2)  = 0x0F;
-    XREG(0xF0B3)  = 0x00;
-    XREG(0xF0B4)  = 0xFF;
-    XREG(0xF0B5)  = 0x1F;
-    XREG(0xF0B6)  = 0xDF;
-    XREG(0xF0B1) &= (uint8_t)~0x02;
-    XREG(0xF0B0) |= 0x01;
-
-    XREG(0xF0A0)  = 0x09;
-    XREG(0xF0A1)  = 0x80;
-    XREG(0xF0A2)  = 0x08;  /* bit 3 must stay set (0 = silent) */
-    XREG(REG_AUD_GAIN) = audio_vol_gain[audio_vol_db]; /* 0xFF = unity, 0 = silent */
-    XREG(0xF0A4)  = 0x08;
-    XREG(0xF0A5)  = 0x00;
-
-    /* 2. Enable audio clocks & HDMI->USB audio routing */
-    XREG(0xF00D) |= 0x04;
-    XREG(0xF061) |= 0x40;
-    XREG(0xF098) |= 0x11;
-    XREG(0xF084)  = 0x40;
-    XREG(0xF085)  = 0x71;
-    XREG(0xF086)  = 0x02;
+    run_table(audio_init_table);
 
     /* 3. Stop hardware audio packetizer and zero ping-pong SRAM 0xF000..0xF3FF */
     XREG(REG_AUD_PKT_CTRL) = AUD_PKT_STOP;
@@ -322,8 +338,6 @@ void audio_init(void) {
 }
 
 void audio_on_hdmi_lock(void) {
-    uint32_t rate;
-
     /* Mute HDMI RX audio during FIFO reset pulse to prevent clicks/pops on mode switches.
      * Keep the MS2130 ASRC (0xF841), I2S bridge (0xF0B1), and 0xF100 packetizer running
      * continuously so DWC3 Isoch IN EP 5 never starves or loses TRB ring phase. */
@@ -337,11 +351,7 @@ void audio_on_hdmi_lock(void) {
     XREG(0xFC3B) |= 0x01;
 
     /* Detect HDMI ACR sample rate & update ASRC only if the rate actually changed */
-    rate = audio_detect_hdmi_rate();
-    if (rate != audio_last_rate) {
-        audio_last_rate = rate;
-        audio_asrc_configure(rate);
-    }
+    audio_update_rate();
 
     /* Cleanly tear down EP 5 + 0xF100 so DWC3 re-arms with a fresh TRB ring & uframe
      * on the next XFERNOTREADY (~1 ms later), preventing silent 0-byte Isoch stalls
@@ -360,14 +370,10 @@ void audio_on_hdmi_unlock(void) {
 }
 
 uint8_t audio_poll_rate(void) {
-    uint32_t rate = audio_detect_hdmi_rate();
+    uint32_t rate = audio_update_rate();
     uint16_t fill;
     uint8_t  sts;
 
-    if (rate != audio_last_rate) {
-        audio_last_rate = rate;
-        audio_asrc_configure(rate);
-    }
     if (aud_recover_holdoff) aud_recover_holdoff--;
     fill = (uint16_t)(dwc_hdmi_read32(HDMI_AUD_FIFO_FILL) & 0xFFFFuL);
     sts  = XREG(HDMI_AUD_FIFO_STS);
@@ -440,18 +446,13 @@ void audio_stream_start(uint16_t cur_uframe) {
     aclk_restart();
 
     /* 1. Reset & configure Hardware Audio Packetizer (0xF100..0xF109) */
-    XREG(REG_PKT_EVT_BASE_L) = (uint8_t)(DWC3_DMA_EVT_BUF & 0xFFu);
-    XREG(REG_PKT_EVT_BASE_H) = (uint8_t)(DWC3_DMA_EVT_BUF >> 8);
-    XREG(REG_AUD_PKT_CTRL)   = AUD_PKT_STOP;
+    XREG16(REG_PKT_EVT_BASE_L) = DWC3_DMA_EVT_BUF;
+    XREG(REG_AUD_PKT_CTRL)     = AUD_PKT_STOP;
 
-    XREG(REG_AUD_PKT_BASE_L) = (uint8_t)(DWC3_DMA_AUDIO_BUF & 0xFFu);
-    XREG(REG_AUD_PKT_BASE_H) = (uint8_t)(DWC3_DMA_AUDIO_BUF >> 8);
-    XREG(REG_AUD_PKT_SIZE_L) = 0x00; /* Total ping-pong size = 0x0400 (1024 B) */
-    XREG(REG_AUD_PKT_SIZE_H) = 0x04;
-    XREG(REG_AUD_PKT_LEN_L)  = 0xC0; /* Isoch packet size = 0x00C0 (192 B = 1 ms @ 48 kHz 16b 2ch) */
-    XREG(REG_AUD_PKT_LEN_H)  = 0x00;
-    XREG(REG_AUD_PKT_TRB_L)  = (uint8_t)(DWC3_DMA_AUDIO_TRB & 0xFFu);
-    XREG(REG_AUD_PKT_TRB_H)  = (uint8_t)(DWC3_DMA_AUDIO_TRB >> 8);
+    XREG16(REG_AUD_PKT_BASE_L) = DWC3_DMA_AUDIO_BUF;
+    XREG16(REG_AUD_PKT_SIZE_L) = 0x0400u; /* Total ping-pong size (1024 B) */
+    XREG16(REG_AUD_PKT_LEN_L)  = 0x00C0u; /* Isoch packet size (192 B = 1 ms @ 48 kHz 16b 2ch) */
+    XREG16(REG_AUD_PKT_TRB_L)  = DWC3_DMA_AUDIO_TRB;
 
     /* 2. Pre-populate circular 3-TRB Isochronous ring in DWC3 SRAM while 0xF100=0 */
     dwc3_ep_isoch_in_prepare_hw_ring();

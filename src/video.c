@@ -292,6 +292,16 @@ static __xdata uint32_t sc_rhs;
 #define SC_V_PRE  0x02u
 #define SC_V_POST 0x04u
 
+/* Start and end column, then start and end line twice */
+static void write_window(uint16_t reg, uint16_t x0, uint16_t x1, uint16_t y0, uint16_t y1) {
+    write_u16le(reg, x0);
+    write_u16le(reg + 2u, x1);
+    write_u16le(reg + 4u, y0);
+    write_u16le(reg + 6u, y1);
+    write_u16le(reg + 8u, y0);
+    write_u16le(reg + 10u, y1);
+}
+
 #pragma save
 #pragma nogcse /* needs too much internal RAM with it, see Makefile */
 static void video_write_active_windows(uint16_t out_w, uint16_t out_h,
@@ -309,28 +319,11 @@ static void video_write_active_windows(uint16_t out_w, uint16_t out_h,
     if (comp & (SC_V_PRE | SC_V_POST)) y0--;
     if (comp & SC_V_POST) y1--;
 
-    /* Window 0 (0xF62E) & Window 2 (0xF646): centered active image window */
-    write_u16le(REG_TG_WIN0 + 0u,  x0);
-    write_u16le(REG_TG_WIN0 + 2u,  x1);
-    write_u16le(REG_TG_WIN0 + 4u,  y0);
-    write_u16le(REG_TG_WIN0 + 6u,  y1);
-    write_u16le(REG_TG_WIN0 + 8u,  y0);
-    write_u16le(REG_TG_WIN0 + 10u, y1);
-
-    write_u16le(REG_TG_WIN0 + 24u, x0);
-    write_u16le(REG_TG_WIN0 + 26u, x1);
-    write_u16le(REG_TG_WIN0 + 28u, y0);
-    write_u16le(REG_TG_WIN0 + 30u, y1);
-    write_u16le(REG_TG_WIN0 + 32u, y0);
-    write_u16le(REG_TG_WIN0 + 34u, y1);
-
-    /* Window 1 (0xF63A): full UVC output frame window (black outside Win 0/2) */
-    write_u16le(REG_TG_WIN0 + 12u, hde_start);
-    write_u16le(REG_TG_WIN0 + 14u, hde_start + out_w);
-    write_u16le(REG_TG_WIN0 + 16u, vde_start);
-    write_u16le(REG_TG_WIN0 + 18u, vde_start + out_h);
-    write_u16le(REG_TG_WIN0 + 20u, vde_start);
-    write_u16le(REG_TG_WIN0 + 22u, vde_start + out_h);
+    /* Windows 0 (0xF62E) and 2 (0xF646): centered active image window. Window 1 (0xF63A): full UVC
+     * output frame window (black outside Win 0/2) */
+    write_window(REG_TG_WIN0, x0, x1, y0, y1);
+    write_window(REG_TG_WIN0 + 24u, x0, x1, y0, y1);
+    write_window(REG_TG_WIN0 + 12u, hde_start, hde_start + out_w, vde_start, vde_start + out_h);
 }
 #pragma restore
 
@@ -2460,10 +2453,10 @@ static uint32_t jpeg_read_frame_size(void) {
     uint8_t tries = 3u;
     /* The encoder updates the 3 bytes once per frame; re-read to avoid a torn value */
     do {
-        a = (uint32_t)XREG(REG_JPEG_FRAME_SIZE) | ((uint32_t)XREG(REG_JPEG_FRAME_SIZE + 1u) << 8)
-          | ((uint32_t)XREG(REG_JPEG_FRAME_SIZE + 2u) << 16);
-        b = (uint32_t)XREG(REG_JPEG_FRAME_SIZE) | ((uint32_t)XREG(REG_JPEG_FRAME_SIZE + 1u) << 8)
-          | ((uint32_t)XREG(REG_JPEG_FRAME_SIZE + 2u) << 16);
+        a = XREG16(REG_JPEG_FRAME_SIZE);
+        a |= (uint32_t)XREG(REG_JPEG_FRAME_SIZE + 2u) << 16;
+        b = XREG16(REG_JPEG_FRAME_SIZE);
+        b |= (uint32_t)XREG(REG_JPEG_FRAME_SIZE + 2u) << 16;
     } while (a != b && --tries);
     return b;
 }

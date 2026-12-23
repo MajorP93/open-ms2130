@@ -95,7 +95,9 @@ void     dwc3_reg_write(uint16_t addr, uint32_t val);
 
 uint32_t dwc3_mem_read32(uint16_t addr);
 void     dwc3_mem_write32(uint16_t addr, uint32_t val);
-void     dwc3_mem_read_bytes(uint16_t addr, __xdata uint8_t *dst, uint16_t len);
+void     dwc3_mem_read_bytes(uint16_t addr, __xdata uint8_t *dst, uint8_t len);
+
+uint16_t dwc3_uframe(void);          /* USB time, 125 us units, wraps at 0x4000 */
 
 /* High-level DWC3 device helpers */
 void     dwc3_ep_cmd(uint8_t ep, uint32_t cmd, uint32_t p0, uint32_t p1, uint32_t p2);

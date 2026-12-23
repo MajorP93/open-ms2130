@@ -442,7 +442,34 @@ static void hdmirx_update_colorspace(uint8_t force) {
     }
 }
 
+/* Set-up of the controller: the bits in mask of each 32-bit register get the value */
+typedef struct { uint16_t reg; uint32_t mask, val; } rx_op_t;
+static const __code rx_op_t rx_init_table[] = {
+    { HDMI_MODE_RECOVER,   0xFFFFFFFFuL,       0x0112FFF0uL },
+    { HDMI_CKM_EVLTM,      0xFFFFFFFFuL,       0xFFFF0800uL },
+    { HDMI_SYNC_CTRL,      0xFFFFFFFFuL,       0x30110000uL },
+    { HDMI_VM_CFG_CH2,     0xFF000000uL,       0x11000000uL },
+    { HDMI_PDEC_CTRL,      0xFFFFFFFFuL,       0x0000223AuL },
+    { HDMI_PDEC_ASP_CTRL,  0xFFFFFFFFuL,       0x00000A92uL },
+    { HDMI_MD_HCTRL1,      0x0000001CuL,       0x00000014uL },
+    { HDMI_AUD_SAO_CTRL,   0x00000060uL,       0x00000000uL },
+    { HDMI_AUD_MUTE_CTRL,  HDMI_AUD_MUTE_MASK, 0x00000000uL },
+    { HDMI_CKM_F,          0x0000003CuL,       0x00000008uL },
+    { HDMI_MD_VCTRL,       0x00000FFFuL,       0x00000FFFuL },
+    { HDMI_DMI_SW_RST,     0x00000001uL,       0x00000001uL },
+    /* enable DMI clocks & keep active-high disable bits 0..4 cleared */
+    { HDMI_DMI_DISABLE_IF, 0x00005F1FuL,       HDMI_DMI_RUN },
+    { 0u, 0uL, 0uL }
+};
+
+/* PHY registers 0x27..0x2D */
+static const __code uint16_t rx_phy_table[7] = { 0x1394, 0x24DA, 0x1291, 0x324A, 0x0002, 0x0100, 0x0000 };
+
 void hdmirx_init(const __xdata uint8_t *edid) {
+    const __code rx_op_t *t;
+    uint8_t i;
+
+
     hdmi_locked = 0u;
     hdmi_dbg_hpd_hold = 0u;
     hdmi_dbg_edid_loads = 0u;
@@ -462,20 +489,7 @@ void hdmirx_init(const __xdata uint8_t *edid) {
     XREG(0xF065) |= 0x08;
 
     /* 2. Synopsys DWC HDMI RX controller init */
-    dwc_hdmi_write32(HDMI_MODE_RECOVER, 0x0112FFF0uL);
-    dwc_hdmi_write32(HDMI_CKM_EVLTM, 0xFFFF0800uL);
-    dwc_hdmi_write32(HDMI_SYNC_CTRL, 0x30110000uL);
-    dwc_hdmi_mod32(HDMI_VM_CFG_CH2, 0xFF000000uL, 0x11000000uL);
-    dwc_hdmi_write32(HDMI_PDEC_CTRL, 0x0000223AuL);
-    dwc_hdmi_write32(HDMI_PDEC_ASP_CTRL, 0x00000A92uL);
-    dwc_hdmi_mod32(HDMI_MD_HCTRL1, 0x0000001CuL, 0x00000014uL);
-    dwc_hdmi_mod32(HDMI_AUD_SAO_CTRL, 0x00000060uL, 0x00000000uL);
-    dwc_hdmi_mod32(HDMI_AUD_MUTE_CTRL, HDMI_AUD_MUTE_MASK, 0x00000000uL);
-    dwc_hdmi_mod32(HDMI_CKM_F, 0x0000003CuL, 0x00000008uL);
-    dwc_hdmi_mod32(HDMI_MD_VCTRL, 0x00000FFFuL, 0x00000FFFuL);
-    dwc_hdmi_mod32(HDMI_DMI_SW_RST, 0x00000001uL, 0x00000001uL);
-    /* HDMI_DMI_DISABLE_IF: enable DMI clocks & keep active-high disable bits 0..4 cleared */
-    dwc_hdmi_mod32(HDMI_DMI_DISABLE_IF, 0x00005F1FuL, HDMI_DMI_RUN);
+    for (t = rx_init_table; t->reg != 0u; t++) dwc_hdmi_mod32(t->reg, t->mask, t->val);
 
     /* 3. Synopsys HDMI RX PHY Gen3 I2C init */
     XREG(0xE2E0) = 0x28;
@@ -484,13 +498,7 @@ void hdmirx_init(const __xdata uint8_t *edid) {
     delay_ms_approx(2u);
     dwc_phy_i2c_mod(0x0Du, 0x0002u, 0x0002u);
     dwc_phy_i2c_write(0x02u, 0x2260u);
-    dwc_phy_i2c_write(0x27u, 0x1394u);
-    dwc_phy_i2c_write(0x28u, 0x24DAu);
-    dwc_phy_i2c_write(0x29u, 0x1291u);
-    dwc_phy_i2c_write(0x2Au, 0x324Au);
-    dwc_phy_i2c_write(0x2Bu, 0x0002u);
-    dwc_phy_i2c_write(0x2Cu, 0x0100u);
-    dwc_phy_i2c_write(0x2Du, 0x0000u);
+    for (i = 0u; i < 7u; i++) dwc_phy_i2c_write(0x27u + i, rx_phy_table[i]);
     dwc_hdmi_write32(HDMI_PHY_I2C_CTRL, 0x00000040uL);
 
     /* 4. Upload the EDID (saved custom one or built-in) and assert HPD high so source transmits */
@@ -602,10 +610,10 @@ void hdmirx_poll(void) {
      * USB (micro)frames (DSTS.SOFFN, 125 us; stops in suspend, where the loop count rules). */
     if (++hdmi_poll_div < 4000u) {
         if ((hdmi_poll_div & 63u) != 0u) return;
-        if ((uint16_t)(((uint16_t)(dwc3_reg_read(DWC3_DSTS) >> 3) - hdmi_poll_uf) & 0x3FFFu) < 800u) return;
+        if (((dwc3_uframe() - hdmi_poll_uf) & 0x3FFFu) < 800u) return;
     }
     hdmi_poll_div = 0u;
-    hdmi_poll_uf = (uint16_t)(dwc3_reg_read(DWC3_DSTS) >> 3);
+    hdmi_poll_uf = dwc3_uframe();
 
     hdmirx_hpd_poll();
 #ifdef BOARD_MS2131

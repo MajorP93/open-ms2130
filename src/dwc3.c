@@ -97,14 +97,20 @@ void dwc3_mem_write32(uint16_t addr, uint32_t val) __naked {
     __endasm;
 }
 
-void dwc3_mem_read_bytes(uint16_t addr, __xdata uint8_t *dst, uint16_t len) {
-    uint16_t i = 0;
-    while (i < len) {
-        uint32_t w = dwc3_mem_read32((uint16_t)(addr + i));
-        for (uint8_t b = 0; b < 4 && i < len; b++, i++) {
-            dst[i] = (uint8_t)(w & 0xFFu);
-            w >>= 8;
+/* DSTS.SOFFN: the USB time in 125 us microframes, 14 bits */
+uint16_t dwc3_uframe(void) {
+    return (uint16_t)(dwc3_reg_read(DWC3_DSTS) >> 3) & 0x3FFFu;
+}
+
+void dwc3_mem_read_bytes(uint16_t addr, __xdata uint8_t *dst, uint8_t len) {
+    static __xdata uint8_t word[4];
+    uint8_t i;
+    for (i = 0u; i < len; i++) {
+        if ((i & 3u) == 0u) {
+            LE32(word) = dwc3_mem_read32(addr);
+            addr += 4u;
         }
+        *dst++ = word[i & 3u];
     }
 }
 
