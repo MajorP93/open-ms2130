@@ -92,11 +92,18 @@ void dwc_hdmi_mod32(uint16_t addr, uint32_t mask, uint32_t val) {
     dwc_hdmi_write32(addr, r);
 }
 
-static void delay_ms_approx(uint8_t ms) {
+/* A step is ~4 ms (as the HDMI PHY sequences were tuned with). With one poll per step the event buffer
+ * overflowed during a PHY relock, see usb_hid_drain() */
+void delay_ms_approx(uint8_t ms) {
+    uint8_t k;
+    uint16_t i;
+    usb_hid_poll();
     while (ms--) {
-        usb_hid_poll();
-        for (uint16_t i = 0; i < 4000u; i++) {
-            __asm nop __endasm;
+        for (k = 4u; k; k--) {
+            for (i = 0u; i < 2000u; i++) {
+                __asm nop __endasm;
+            }
+            usb_hid_poll();
         }
     }
 }
@@ -240,6 +247,7 @@ static void dwc_phy_i2c_write(uint8_t reg, uint16_t val) {
     for (uint16_t i = 0; i < 600u; i++) {
         __asm nop __endasm;
     }
+    usb_hid_drain();                         /* ~0.8 ms each, and up to six in a row. Not after a read: see below */
 }
 
 /* BROKEN (found 2026-12-09): the write after the read never reaches the PHY (regs 0x0D and
