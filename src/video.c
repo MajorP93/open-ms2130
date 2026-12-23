@@ -6,6 +6,7 @@
 #include "uvc.h"
 #include "audio.h"
 #include "usb_hid.h"
+#include "settings.h"
 
 /* Helper to write XDATA registers directly */
 #define XREG(addr) (*((volatile __xdata uint8_t *)(addr)))
@@ -70,22 +71,28 @@ static void video_pll2_init(void) {
 #define SDRAM_180    0u
 #define SDRAM_210    1u
 #define SDRAM_282    2u
-#define SDRAM_306    3u                   /* test only */
+#define SDRAM_306    3u                   /* test only, also: PLL2 didn't lock */
 static const __code uint8_t pll2_n[4] = { 0x4Au, 0x45u, 0x5Du, 0x65u };   /* 0xD123, N is even */
 __xdata uint8_t vid_dbg_pll2_fast = 0u;   /* PLL2 (SDRAM clock) now, SDRAM_* */
 __xdata uint8_t vid_dbg_pll2_mode = 0u;   /* 0 = fast only for outputs > 1920 wide, 1 = never, 2 = always */
 
-static void video_pll2_rate(uint8_t fast) {
+/* 1 = locked at that rate. 0 = not: the clock is unknown, and the next stream start sets it again */
+static uint8_t video_pll2_rate(uint8_t fast) {
+    uint16_t t;
     XREG(0xD123) = pll2_n[fast];
     XREG(0xD124) = (uint8_t)((XREG(0xD124) & 0xF8u) | (fast ? 0x03u : 0x04u));
-    for (uint16_t t = 0; t < 50000u; t++) {
-        if (XREG(0xD12B) & 0x01) break;
-    }
     vid_dbg_pll2_fast = fast;
+    delay_loops(200);                        /* the lock bit may still be the one of the old rate */
+    for (t = 50000u; t; t--) {
+        if (XREG(0xD12B) & 0x01) return 1u;
+    }
+    vid_dbg_pll2_fast = SDRAM_306;
+    return 0u;
 }
 
-__xdata uint8_t sdram_turbo = 1u;         /* setting: 0 = never above 210 MHz */
-__xdata uint8_t sdram_dbg_tap3 = 0xFFu;   /* read tap at 282 MHz; 0xFF = this chip isn't fit for it */
+__xdata uint8_t sdram_turbo = 0u;         /* setting: 1 = 282 MHz allowed, 0 (default) = never above 210 MHz */
+__xdata uint8_t sdram_dbg_tap3 = 0xFFu;   /* read tap at 282 MHz; 0xFF = not tested, or this chip isn't fit for it */
+__xdata uint8_t sdram_dbg_win3 = 0xFFu;   /* taps in a row that passed at 282 MHz; 0xFF = not tested */
 static __xdata uint8_t frc_low_latency = 0u;   /* see video_frc_apply_buffers */
 /* SDRAM clock of the stream (SDRAM_*). Fixed while it runs, also when the latency setting changes */
 static __xdata uint8_t sd_level = SDRAM_180;
@@ -1615,6 +1622,7 @@ static void rd_check(int16_t l) {
     rd_dbg_slow = 0u;
     if (cur_f006 == 1u) {
         big_slow = 1u;
+        rd_dbg_now = 2u;                     /* nor a faster second part */
         video_big_calc();
         low_next = 0x80u | frc_low_latency;  /* new timing at the next VSYNC */
         return;
@@ -1642,9 +1650,13 @@ static void rd_start_late(void) {
 #pragma restore
 
 /* P: 24 MHz ticks / 3000 = uframes, x 64. Line: htot x (div + 1) / 480 MHz, same units */
+static uint32_t gl_out_lines(uint16_t n) {
+    return (uint32_t)n * cur_htot * (uint16_t)((cur_f006 + 1u) << 1) / 1875uL;
+}
+
 static void gl_period(void) {
     gl_p = (match_tin << 3) / 375uL;
-    gl_line = (uint16_t)(((uint32_t)cur_htot * ((uint32_t)cur_f006 + 1uL) * 2uL) / 1875uL);
+    gl_line = (uint16_t)gl_out_lines(1u);
     if (gl_line == 0u) gl_line = 1u;
 }
 
@@ -1674,8 +1686,8 @@ static void gl_big_setup(void) {
     gl_goal = (uint16_t)((gl_p * gl_dbg_target) >> 8);
     gl_raw = hdmirx_get_pixclk_raw();
     if (!gl_raw || !hdmirx_get_input_size(&iw, &ih)) return;
-    gl_e = (int32_t)gl_in_lines(ih)
-         - (int32_t)((uint32_t)cur_out_h * cur_htot * ((uint32_t)cur_f006 + 1uL) * 2uL / 1875uL);
+    gl_e = (int32_t)gl_in_lines(ih);
+    gl_e -= (int32_t)gl_out_lines(cur_out_h);
     if (gl_e > 0 && gl_e < (int32_t)(gl_p >> 2)) gl_dbg_slow = (uint16_t)(gl_e << 1);
     /* Output phase (from the target) from which the last line shows input frame N + 1:
      * P + (write time - read time). Positive = N is complete before the read ends */
@@ -1689,7 +1701,7 @@ static void gl_big_setup(void) {
         par_sw = (cur_out_h + 28u) * 2u - cur_vtot - PAR_LATE / gl_line;
         if (par_dbg_on && match_n == 2u && !cur_is_mjpeg && gl_p < 9000uL
             && par_sw < cur_out_h) par_dbg_ok = 1u;
-        par_t = (uint32_t)par_sw * cur_htot * (uint8_t)((cur_f006 + 1u) << 1) / 1875uL;
+        par_t = gl_out_lines(par_sw);
     }
 }
 
@@ -1820,12 +1832,7 @@ static void gl_small_setup(void) {
     gl_t *= gl_line;
     gl_e -= (int32_t)gl_t;
     /* The picture at the output. Not gl_line: it is rounded down (1 in ~30) */
-    match_tmp = g_disp_h;
-    match_tmp *= cur_htot;
-    match_tmp /= 1875uL;
-    gl_t = cur_f006 + 1u;
-    gl_t <<= 1;
-    match_tmp *= gl_t;
+    match_tmp = gl_out_lines(g_disp_h);
     gl_t = gl_in_lines(gl_ih);
     if (gl_t > match_tmp) {
         gl_t -= match_tmp;
@@ -1903,7 +1910,7 @@ void video_genlock_poll(void) {
         rd_restore();
         rd_fast = 0u;
         rd_dbg_slow = 0u;
-        rd_dbg_now = cur_is_mjpeg ? 2u : rd_dbg_div;
+        rd_dbg_now = (cur_is_mjpeg || big_slow) ? 2u : rd_dbg_div;
         (void)gl_avi_event();                /* forget the ones from before the stream */
         gl_t_avi = gl_now - GL_AVI_TIMEOUT - 1uL;
         gl_e0 = XREG(0xE160); gl_e1 = XREG(0xE161);
@@ -2285,7 +2292,8 @@ uint8_t video_get_first_copy(void) {
     return par_dbg_on;
 }
 
-/* SDRAM clock setting: takes effect at the next stream start */
+/* SDRAM clock setting: takes effect at the next stream start. On needs a chip that passed the test, and that
+ * only runs at boot with the setting saved (video_sdram_calibrate_fast) */
 void video_set_fast_sdram(uint8_t enabled) {
     sdram_turbo = enabled ? 1u : 0u;
 }
@@ -2294,9 +2302,12 @@ uint8_t video_get_fast_sdram(void) {
     return sdram_turbo;
 }
 
-/* SDRAM clock now, + 0x80 = this chip passed the test for 282 MHz */
+/* SDRAM clock now, + 0x40 = this boot tested the chip for 282 MHz, + 0x80 = and it passed */
 uint8_t video_get_sdram_clock(void) {
-    return vid_dbg_pll2_fast | ((sdram_dbg_tap3 != 0xFFu) ? 0x80u : 0u);
+    uint8_t v = vid_dbg_pll2_fast;
+    if (sdram_dbg_win3 != 0xFFu) v |= 0x40u;
+    if (sdram_dbg_tap3 != 0xFFu) v |= 0x80u;
+    return v;
 }
 
 /*
@@ -2320,7 +2331,6 @@ __xdata uint8_t sdram_dbg_tap2 = 0xFFu;
 __xdata uint8_t sdram_dbg_win2 = 0u;
 __xdata uint8_t sdram_dbg_pass2[4];
 static __bit sdram_cal_fast = 0u;  /* calibrating above 180 MHz: no stock fallback */
-__xdata uint8_t sdram_dbg_win3 = 0u;     /* the same at 282 MHz, see sdram_dbg_tap3 */
 #define SDRAM_WIN3_MIN  7u               /* fewer passing taps there: not fit for it */
 
 static void sdram_tap_load(uint8_t tap) {
@@ -2382,8 +2392,9 @@ static void video_sdram_calibrate(void) {
 }
 
 /*
- * Is this chip fit for 282 MHz (tap3), and which tap at 210 MHz (tap2)? Chips differ, so 282 MHz has to
- * be earned: at least SDRAM_WIN3_MIN taps in a row pass there, and the middle one and two to each side of
+ * Which tap at 210 MHz (tap2), and with the fast-sdram setting saved, is this chip fit for 282 MHz (tap3)?
+ * Without the setting the SDRAM never runs above 210 MHz, not even for the test. (A later "on" can't make up
+ * for it: with an HDMI input the test is noise.) Chips differ, so 282 MHz has to be earned: at least SDRAM_WIN3_MIN taps in a row pass there, and the middle one and two to each side of
  * it still do at 306 MHz. On the UltraSemi stick 20 of 32 taps pass at 210 MHz, 10 at 282, 9 at 306
  * and the last ones fail at ~335; the picture agreed with the test within one tap at 282 MHz.
  * Tap map at 210 MHz, in the state every stream runs in (gated pipeline brought back by
@@ -2395,20 +2406,24 @@ static void video_sdram_calibrate_fast(void) {
     uint8_t i, tap = sdram_dbg_tap, win = sdram_dbg_win;
     uint8_t p0 = sdram_dbg_pass[0], p1 = sdram_dbg_pass[1], p2 = sdram_dbg_pass[2], p3 = sdram_dbg_pass[3];
 
-    video_pll2_rate(SDRAM_282);
-    video_power_up(0x02u);
     sdram_cal_fast = 1u;
-    video_sdram_calibrate();
-    sdram_dbg_win3 = sdram_dbg_win;
-    sdram_dbg_tap3 = 0xFFu;
-    if (sdram_dbg_win >= SDRAM_WIN3_MIN) {
-        sdram_dbg_tap3 = sdram_dbg_tap;
-        video_pll2_rate(SDRAM_306);
-        for (i = 0u; i < 15u; i++) {         /* three times each */
-            if (!sdram_tap_test(sdram_dbg_tap - 2u + i % 5u)) sdram_dbg_tap3 = 0xFFu;
+    if (settings_get(SETTING_FAST_SDRAM) == 1u) {
+        sdram_turbo = 1u;
+        sdram_dbg_win3 = 0u;
+        if (video_pll2_rate(SDRAM_282)) {
+            video_power_up(0x02u);
+            video_sdram_calibrate();
+            sdram_dbg_win3 = sdram_dbg_win;
+            if (sdram_dbg_win >= SDRAM_WIN3_MIN && video_pll2_rate(SDRAM_306)) {
+                sdram_dbg_tap3 = sdram_dbg_tap;
+                for (i = 0u; i < 15u; i++) { /* three times each */
+                    if (!sdram_tap_test(sdram_dbg_tap - 2u + i % 5u)) sdram_dbg_tap3 = 0xFFu;
+                }
+            }
         }
     }
     video_pll2_rate(SDRAM_210);
+    video_power_up(0x02u);                   /* unless the test did */
     video_sdram_calibrate();
     sdram_cal_fast = 0u;
     sdram_dbg_tap2 = sdram_dbg_tap;
@@ -2788,7 +2803,12 @@ void video_stream_start(uint16_t width, uint16_t height, uint32_t frame_interval
     if (sd_level != vid_dbg_pll2_fast) {
         /* SDRAM clock change: only with the SDRAM powered down (as boot calibrated it) */
         if (!gated) video_power_down_now();
-        video_pll2_rate(sd_level);
+        if (!video_pll2_rate(sd_level) && sd_level == SDRAM_282) {
+            sdram_dbg_tap3 = 0xFFu;          /* not fit after all: 210 MHz until the next boot */
+            video_want_fast(width);
+            video_pll2_rate(sd_level);
+            video_compute_matched_timing(width, height, is_120hz);
+        }
         gated = 1u;
     }
     video_power_up(match_f006);

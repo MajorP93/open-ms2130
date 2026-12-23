@@ -43,10 +43,11 @@ uint8_t video_get_low_latency(void);
 /* First-copy search at > 1080p with the low-latency setting (default on) */
 void    video_set_first_copy(uint8_t enabled);
 uint8_t video_get_first_copy(void);
-/* 282 MHz SDRAM clock for 2560x1440 with low latency, if the chip passed the boot test (HID_CFG_FAST_SDRAM) */
+/* 282 MHz SDRAM clock for 2560x1440 with low latency, if the chip passed the boot test (HID_CFG_FAST_SDRAM).
+ * Off by default; the test only runs with SETTING_FAST_SDRAM saved as 1 */
 void video_set_fast_sdram(uint8_t enabled);
 uint8_t video_get_fast_sdram(void);
-uint8_t video_get_sdram_clock(void);   /* 0 = 180, 1 = 210, 2 = 282 MHz, + 0x80 = 282 MHz qualified */
+uint8_t video_get_sdram_clock(void);   /* 0 = 180, 1 = 210, 2 = 282 MHz, + 0x40 = tested for 282, + 0x80 = passed */
 
 /* Configure MS2130 input color-space converter (HDMI_CS_RGB / YCBCR422 / YCBCR444 / YCBCR420);
  * rgb_full_range = RGB input uses 0..255 (scaled to limited-range YCbCr output) */

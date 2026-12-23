@@ -78,7 +78,7 @@ typedef struct {
     int uid_len; /* 8 before protocol 3, then 16 */
     /* protocol >= 2 */
     uint32_t jpeg_last, jpeg_avg, jpeg_peak;
-    uint8_t sdram_clock;      /* protocol >= 16: 0/1/2 = 180/210/282 MHz, b7 = the chip is fit for 282 */
+    uint8_t sdram_clock;      /* protocol >= 16: 0/1/2 = 180/210/282 MHz, b6 = tested for 282 at boot, b7 = passed */
     uint8_t pclk_div, hw_live;
     uint16_t htot, vtot;
     /* protocol >= 4 */
@@ -957,8 +957,10 @@ static void print_status(const status_t *s) {
     printf("FRC mode   : %s\n", latency_name(s));
     if (s->proto >= 16) {
         static const char *const mhz[4] = { "180", "210", "282", "?" };
-        printf("SDRAM      : %s MHz, 282 MHz test at boot %s\n", mhz[s->sdram_clock & 3u],
-               (s->sdram_clock & 0x80u) ? "passed" : "failed");
+        printf("SDRAM      : %s MHz, %s\n", mhz[s->sdram_clock & 3u],
+               (s->sdram_clock & 0x80u) ? "282 MHz test at boot passed"
+               : (s->sdram_clock & 0x40u) ? "282 MHz test at boot failed (stays at 210)"
+                                          : "not tested for 282 MHz (fast-sdram off at boot)");
     }
     if (s->proto >= 6)
         printf("EDID       : %s%s%s\n", edid_src_name(s->edid_flags & 3),
@@ -1023,8 +1025,9 @@ static void print_json(const status_t *s) {
                s->low_latency ? "true" : "false", s->git_hash, s->git_count,
                (s->build_flags & 1) ? "true" : "false", (s->build_flags & 2) ? "true" : "false");
     if (s->proto >= 16)
-        printf("\"sdram_mhz\":%u,\"sdram_282_ok\":%s,",
+        printf("\"sdram_mhz\":%u,\"sdram_282_tested\":%s,\"sdram_282_ok\":%s,",
                (s->sdram_clock & 3u) == 2u ? 282u : (s->sdram_clock & 3u) ? 210u : 180u,
+               (s->sdram_clock & 0x40u) ? "true" : "false",
                (s->sdram_clock & 0x80u) ? "true" : "false");
     if (s->proto >= 6)
         printf("\"edid\":{\"live\":\"%s\",\"saved\":%s,\"hpd_pulse\":%s},",
@@ -1432,8 +1435,9 @@ static void usage(const char *p) {
         "                be one input frame newer with 60 fps content\n"
         "  fast-sdram [on|off] [--save]\n"
         "                At 2560x1440 with latency low: run the SDRAM at 282 MHz instead of 210, for\n"
-        "                ~6 ms less latency (built-in default: on, but only if this chip passed the\n"
-        "                test at boot, see 'status'). Takes effect at the next stream start\n"
+        "                ~6 ms less latency. An overclock (stock: 180), so off by default. To turn it\n"
+        "                on, save it and replug: the stick then tests its chip at every boot, and only\n"
+        "                uses 282 MHz if that passes (see 'status'). off works from the next stream start\n"
         "  hdr [on|off] [--save]\n"
         "                MS2131: on = the source sees the HDR support of the monitor on HDMI OUT and\n"
         "                can send HDR, which the monitor then gets with its metadata; the capture\n"
@@ -1540,6 +1544,9 @@ int main(int argc, char **argv) {
             r = 3;
         } else if (r == 0) {
             r = setting_cmd(CFG_FAST_SDRAM, "on", "off", FS_ON_DESC, FS_OFF_DESC, argc, argv, argi + 1);
+            uint8_t v = 0;
+            if (r == 0 && !(s.sdram_clock & 0x40u) && config_op(CFG_FAST_SDRAM, 0, 0, &v) == 0 && v)
+                printf("Not tested for 282 MHz yet, so it stays at 210. The test runs at boot: use --save and replug.\n");
         }
     } else if (strcmp(cmd, "hdr") == 0) {
         r = setting_cmd(CFG_HDR, "on", "off", HDR_ON_DESC, HDR_OFF_DESC, argc, argv, argi + 1);
