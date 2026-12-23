@@ -3,7 +3,7 @@
 """Share repeated straight-line 8051 code in one SDCC assembly module.
 
 Runs on the .asm SDCC wrote, after all of SDCC's own optimization, and needs the listing
-of a first assembly (Makefile): a run of plain instructions that occurs often enough moves
+of a first assembly (Makefile): a run of plain instructions and calls that occurs often enough moves
 into a helper that ends in `ret`, and each copy becomes an `lcall` to it. Three passes, so
 helpers can call earlier ones: up to 6 B of stack, counted by tools/stack_depth.py. Before
 writing, it expands the calls again and checks the result against SDCC's output.
@@ -24,7 +24,8 @@ from pathlib import Path
 import re
 import sys
 
-# Only instructions independent of PC and stack. LCALL/RET add two bytes
+# Only instructions independent of PC and stack, and calls of functions by name (CALL): they return
+# into the helper, and no function here looks at its return address. LCALL/RET add two bytes
 # of stack per pass. A helper can only call helpers from earlier passes.
 SAFE = set("mov movx inc dec clr setb cpl add addc subb anl orl xrl swap "
            "rl rlc rr rrc mul div xch".split())
@@ -59,7 +60,7 @@ def blocks(lines, sizes):
             continue
         if op.startswith('.area'):
             code = op.split()[1] == 'CSEG'
-        if (code and i in sizes and func not in KEEP and (op.split()[0] in SAFE or op.startswith('lcall\t' + PREFIX))
+        if (code and i in sizes and func not in KEEP and (op.split()[0] in SAFE or CALL.match(op))
                 and not re.search(r'[.$]|\b_?sp\b|@r[01]', op, re.I)):
             block.append((i, op, sizes[i]))
         elif block:
@@ -70,6 +71,7 @@ def blocks(lines, sizes):
 
 
 PREFIX = '__outline_'
+CALL = re.compile(r'lcall\t_\w+$')       # a function by name; it returns into the helper
 
 
 def share(lines, sizes, helpers):
@@ -139,7 +141,7 @@ def outline(lines, listing):
     for label, ops in helpers.items():
         lines.append(f'{label}:\n')
         # A final helper can return directly to our caller.
-        if ops[-1].startswith('lcall\t__outline_'):
+        if CALL.match(ops[-1]):
             ops = (*ops[:-1], 'ljmp\t' + ops[-1].split()[1])
         else:
             ops = (*ops, 'ret')

@@ -28,7 +28,7 @@ void run_table(const __code regop_t *t);
  */
 void pll_start(uint16_t base, uint8_t bit, uint8_t gate, const __code uint8_t *cfg);
 
-/* Busy wait without serving USB, ~1 us per loop */
+/* Busy wait without serving USB, ~2.2 us per loop */
 void delay_loops(uint16_t n);
 
 #endif /* HW_H */
