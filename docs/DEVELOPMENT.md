@@ -7,7 +7,7 @@ This guide documents the complete workflow, tools, live-register debugging techn
 ## 1. Prerequisites & Tools
 
 ### Required Toolchain
-- **SDCC 4.2.0 or newer** — 8051 C compiler (`--model-large`); the build also runs its `sdas8051` assembler directly (`SDAS=` to override). Code size of the MS2130 / MS2131 build: 53,387 / 57,156 B with 4.6.0 and 54,426 / 58,353 B with 4.2.0, of the 64,512-byte limit; releases are built with 4.6.0.
+- **SDCC 4.2.0 or newer** — 8051 C compiler (`--model-large`); the build also runs its `sdas8051` assembler directly (`SDAS=` to override). Code size of the MS2130 / MS2131 build: 53,391 / 57,160 B with 4.6.0 and 54,430 / 58,357 B with 4.2.0, of the 64,512-byte limit; releases are built with 4.6.0.
 - **Python 3** — used by `tools/pack_fw.py` and test scripts
 - **[`ms213x_flash`](https://github.com/steve-m/ms213x_flash)** — USB HID SPI NOR flasher (`ms213x_flash -r` / `-w`)
 
@@ -61,7 +61,7 @@ SDCC optimizes little across statements, so how the C is written decides much of
 - **No `static inline` in headers:** SDCC emits the function in every module that includes it, used or not. Use a macro or a normal function.
 - **Direct access beats a pointer:** a static XDATA buffer is cheaper to index than one passed in, and needs no spill locations in internal RAM.
 - **Don't count loop passes to measure time:** the length of a main loop pass changes with the code and with what is streaming. Use `dwc3_uframe()` (125 us units), and a pass count only as a fallback for USB suspend, where it stands still.
-- **The 10 Hz poll has a time budget:** the genlock can't use an output VSYNC it sees after a gap of more than 250 us (`gl_dbg_late_out`), so `hdmirx_poll()` lets it run in between. Keep the stretches between two `video_genlock_poll()` calls short. A 32-bit division costs ~5,000 cycles: one more in the audio rate detection tripled the late events (23 instead of 8 per 270 frames, measured on an MS2130).
+- **The 10 Hz poll has a time budget:** the genlock can't use an output VSYNC it sees after a gap of more than 250 us (`gl_dbg_late_out`), so `hdmirx_poll()` lets it run in between. Keep the stretches between two `video_genlock_poll()` calls short. A 32-bit division costs ~5,000 cycles: one more in the audio rate detection tripled the late events (23 instead of 8 per 270 frames, measured on an MS2130; 1.5 without it).
 - **Locals are static:** `usb_hid_poll()` runs inside long waits (`delay_ms_approx()`, the NO SIGNAL renderer) and calls the USB event handlers from there. A helper that both sides use must not hold parameters or locals across such a wait.
 
 ### Checking the 8051 Memory Map (`build/open_ms2130.mem`)
