@@ -1224,9 +1224,10 @@ void usb_hid_drain(void) {
     uint8_t n;
     if (!uvc_is_streaming() || dwc3_ep_bulk_in_is_ending()) return;
     for (n = evt_waiting(); n; n--) {
-        /* Low byte of the event: EP 7, XFERNOTREADY */
-        if ((uint8_t)dwc3_mem_read32((uint16_t)(DWC3_DMA_EVT_BUF + evt_pos))
-            != ((DWC3_EP_BULK_IN_PHYS << 1) | ((DWC3_DEPEVT_XFERNOTREADY & 0x03u) << 6))) return;
+        /* Endpoint event (bit 0 = 0), EP 7 (bits 5..1), XFERNOTREADY (bits 9..6). The low byte alone is the
+         * same for EPCMDCMPLT */
+        if (((uint16_t)dwc3_mem_read32((uint16_t)(DWC3_DMA_EVT_BUF + evt_pos)) & 0x03FFu)
+            != ((DWC3_EP_BULK_IN_PHYS << 1) | (DWC3_DEPEVT_XFERNOTREADY << 6))) return;
         evt_next();
         evt_drained++;
     }
