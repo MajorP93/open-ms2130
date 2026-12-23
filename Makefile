@@ -36,7 +36,7 @@ NOOPT_uvc       = --noinvariant --noinduction
 # accessors they call: tools/outline.py leaves their code inline, so the passes stay as short as before (the
 # 2560x1440 genlock needs passes under 250 us; see the script). Not listed: gl_on_output and the other parts of the
 # genlock that only run once per output frame; with the flash nearly full (MS2131) their size counts more.
-OUTLINE_KEEP = aclk_t0_isr video_genlock_poll gl_time gl_avi_event gl_arm par_poll par_sample rd_poll rd_base_clock rd_long_line rd_restore \
+OUTLINE_KEEP = aclk_t0_isr video_genlock_poll gl_time gl_avi_event gl_arm par_poll par_sample par_wait rd_poll rd_base_clock rd_long_line rd_restore \
             video_watchdog_poll video_stats_poll \
             hdmirx_poll hdmirx_poll_framerate hdmirx_get_frame_ticks audio_watchdog_poll audio_poll_rate \
             usb_hid_poll handle_dwc3_event uvc_poll nosig_poll uvc_stream_on_xfer_complete \

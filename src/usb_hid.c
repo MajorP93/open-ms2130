@@ -216,8 +216,9 @@ static __xdata uint8_t setup_pkt[8];
  * 11: input fit / OUT OF RANGE (HID_CFG_FIT, pages 15/16, page 0 b4 also = OUT OF RANGE screen)
  * 12: page 3 bFrameIndex 12..14 = 640x360, 384x216, 320x240 (small sizes after stock's 11)
  * 14: page 3 bFrameIndex 15 = 2560x1440
- * 15: first-copy search (HID_CFG_FIRST_COPY) */
-#define HID_STATUS_PROTO_VER    15u
+ * 15: first-copy search (HID_CFG_FIRST_COPY)
+ * 16: fast SDRAM clock (HID_CFG_FAST_SDRAM; page 9 d3) */
+#define HID_STATUS_PROTO_VER    16u
 #define HID_STATUS_NUM_PAGES    17u
 
 /*
@@ -234,6 +235,8 @@ static __xdata uint8_t setup_pkt[8];
 #define HID_CFG_FIRST_COPY      0x06u  /* 1 = search for the first copy of a 30 fps game (2560x1440, low latency), 0 = don't */
 #define HID_CFG_HDR             0x07u  /* MS2131: 1 = pass the monitor's HDR support on to the source */
 #define HID_CFG_OUT_LEVEL       0x08u  /* MS2131 with a codec: output jack level (codec.h), unknown otherwise */
+#define HID_CFG_FAST_SDRAM      0x09u  /* 1 = 282 MHz SDRAM clock for 2560x1440 with low latency, if the chip passed the test at boot
+                                        * (which needs the saved key 0x89 = 1), 0 = 210 */
 #define HID_CFG_SAVED           0x80u
 #define HID_CFG_RESET_SAVED     0xFEu  /* set: clear every saved default; value = settings store state */
 
@@ -346,6 +349,7 @@ static void hid_fill_status(uint8_t page) {
             break;
         case 9u:
             put_le24(&d[0], video_get_jpeg_peak());
+            d[3] = video_get_sdram_clock();
             break;
         case 11u:
             LE32(&d[0]) = FW_GIT_HASH;
@@ -470,6 +474,10 @@ static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
             if (set) video_set_first_copy(val);
             hid_resp_buf[2] = video_get_first_copy();
             return;
+        case HID_CFG_FAST_SDRAM:
+            if (set) video_set_fast_sdram(val);
+            hid_resp_buf[2] = video_get_fast_sdram();
+            return;
 #ifdef BOARD_MS2131
         case HID_CFG_OUT_LEVEL:
             if (set) codec_set_out_level(val);
@@ -487,6 +495,7 @@ static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
         case HID_CFG_SAVED | HID_CFG_HPD_ON_STREAM: field = SETTING_HPD_ON_STREAM; break;
         case HID_CFG_SAVED | HID_CFG_FIT:           field = SETTING_FIT;           break;
         case HID_CFG_SAVED | HID_CFG_FIRST_COPY:    field = SETTING_FIRST_COPY;    break;
+        case HID_CFG_SAVED | HID_CFG_FAST_SDRAM:    field = SETTING_FAST_SDRAM;    break;
 #ifdef BOARD_MS2131
         case HID_CFG_HDR:
             if (set) hdmitx_set_hdr(val);

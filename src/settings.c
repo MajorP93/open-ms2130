@@ -79,6 +79,7 @@ void settings_apply(void) {
     hdmirx_set_hpd_policy(cur[SETTING_HPD_ON_STREAM] == 1u ? HDMI_HPD_ON_STREAM : HDMI_HPD_ALWAYS);
     if (cur[SETTING_FIT] != SETTINGS_UNSET) video_set_fit(cur[SETTING_FIT]);
     if (cur[SETTING_FIRST_COPY] != SETTINGS_UNSET) video_set_first_copy(cur[SETTING_FIRST_COPY]);
+    /* SETTING_FAST_SDRAM: video_init() has read it, the boot test needs it */
 #ifdef BOARD_MS2131
     if (cur[SETTING_HDR] != SETTINGS_UNSET) hdmitx_set_hdr(cur[SETTING_HDR]);
     if (cur[SETTING_OUT_LEVEL] != SETTINGS_UNSET) codec_set_out_level(cur[SETTING_OUT_LEVEL]);

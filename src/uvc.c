@@ -480,17 +480,22 @@ static uint8_t uvc_input_live(void) {
     return (st == VID_IN_LIVE || st == VID_IN_FITTED) ? 1u : 0u;
 }
 
-/* Start live hardware video or the CPU-drawn screen, whichever uvc_input_live() picks */
-static void uvc_start_path(void) {
+/* Start live hardware video, or with live = 0 the CPU-drawn screen. The screen doesn't need the SDRAM, so it
+ * is also shown when the SDRAM clock didn't lock; the next input change or stream start tries that again. */
+static void uvc_start_as(uint8_t live) {
     uint16_t w, h;
     uint8_t is_mjpeg = (uvc_state.format_index == 2u) ? 1u : 0u;
     uvc_cur_dims(&w, &h);
-    if (uvc_input_live()) {
+    if (live) {
         nosig_invalidate_sram();
-        video_stream_start(w, h, uvc_state.frame_interval, is_mjpeg);
-    } else {
-        nosig_stream_start(w, h, is_mjpeg, uvc_state.frame_interval);
+        if (video_stream_start(w, h, uvc_state.frame_interval, is_mjpeg)) return;
     }
+    nosig_stream_start(w, h, is_mjpeg, uvc_state.frame_interval);
+}
+
+/* Whichever uvc_input_live() picks */
+static void uvc_start_path(void) {
+    uvc_start_as(uvc_input_live());
 }
 
 /* Live -> CPU-drawn screen: stop the 0xF120 DMA, then start the screen at DEPENDXFER
@@ -524,11 +529,8 @@ void uvc_stream_stop(void) {
 }
 
 void uvc_stream_on_xfer_complete(void) {
-    uint16_t w, h;
-    uint8_t is_mjpeg;
     dwc3_ep_bulk_in_on_xfer_complete();
     if (!stream_active) return;
-    is_mjpeg = (uvc_state.format_index == 2u) ? 1u : 0u;
     if (nosig_is_active()) {
         if (nosig_on_xfer_complete()) {
             /* Clean EOF handover from the screen -> live HDMI hardware DMA (or the screen
@@ -538,8 +540,7 @@ void uvc_stream_on_xfer_complete(void) {
     } else if (hdmirx_is_locked() && !switch_to_nosig) {
         /* Unexpected XFERCOMPLETE on infinite HW ring (e.g. ZLP race on live restart):
          * re-arm 0xF120 + EP 7 circular TRB ring immediately. */
-        uvc_cur_dims(&w, &h);
-        video_stream_start(w, h, uvc_state.frame_interval, is_mjpeg);
+        uvc_start_as(1u);
     }
 }
 
