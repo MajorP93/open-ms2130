@@ -25,11 +25,12 @@ endif
 # direct-addressed internal RAM allows: SDCC's spill locations (sloc) for gcse / loop invariants go in DSEG
 # (0x08..0x7F, ~110 B left after bits/overlay), which the linker must fit. Picked by trying all 16 combinations
 # of these four flags per file; functions that would need too much RAM have a "#pragma nogcse".
+# Exception: --noinduction would save 80 B in spi_flash, but every byte read or written takes over 20 % longer with it.
 # Check: the link (DSEG must fit) and tools/stack_depth.py vs. the stack space in build/open_ms2130.mem.
 NOOPT_dwc3      = --noinvariant --nogcse
 NOOPT_edid      = --noinvariant --nogcse
 NOOPT_nosig     = --noinvariant
-NOOPT_spi_flash = --noinvariant --noinduction
+NOOPT_spi_flash = --noinvariant
 NOOPT_uvc       = --noinvariant --noinduction
 NOOPT_video_timing = --noinvariant --noinduction --nogcse
 NOOPT_video_clock  = --noinvariant
@@ -38,11 +39,13 @@ NOOPT_video_clock  = --noinvariant
 # leaves their code inline, so the passes stay short (the 2560x1440 genlock needs passes under 250 us; see the
 # script). Not listed: gl_on_output and the other parts of the genlock that only run once per output frame, and the
 # statistics and frame rate parts of the 10 Hz poll.
+# The line with spi_xfer: the loops that run for every byte of a firmware update.
 OUTLINE_KEEP = aclk_t0_isr evt_waiting evt_next video_genlock_poll gl_time gl_avi_event gl_arm par_poll par_sample par_wait rd_poll rd_base_clock rd_long_line rd_restore \
             video_watchdog_poll \
             hdmirx_poll audio_watchdog_poll audio_poll_rate \
             usb_hid_poll handle_dwc3_event uvc_poll nosig_poll uvc_stream_on_xfer_complete \
             dwc3_uframe dwc3_reg_read dwc3_reg_write dwc3_mem_read32 dwc3_mem_write32 \
+            spi_xfer spi_read_end spi_flash_write_page dwc3_mem_read_bytes ep0_put ep0_flush \
             dwc_hdmi_read32 dwc_hdmi_write32 dwc_hdmi_mod32 \
             hdmirx_get_pixclk_raw video_pkt_progress hdmitx_poll hdmitx_has_monitor
 RELS = $(patsubst src/%.c,$(B)/%.rel,$(SRCS))
