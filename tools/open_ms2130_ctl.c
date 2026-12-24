@@ -627,6 +627,24 @@ static int usb2_cmd(int argc, char **argv, int argi) {
     return 0;
 }
 
+/*
+ * restart: 0xFFFF = 1 resets the 8051, written through the XDATA op (0xB6), so it works with any
+ * firmware version. The firmware that is already in code memory starts again and reads the saved
+ * settings; the flash image is not loaded again (only a power-on does that).
+ */
+static int restart_cmd(void) {
+    uint8_t cmd[8] = { 0xB6, 0xFF, 0xFF, 0x01 }, resp[8], d[6];
+    (void)hid_xfer(cmd, resp, 500); /* the card leaves USB: the answer never comes */
+    sleep_ms(500);
+    if (read_page(0, d) == 0) {
+        fprintf(stderr, "The card still answers: it did not restart\n");
+        return 3;
+    }
+    printf("Restarting: the card is back in a few seconds, with its saved settings.\n"
+           "It runs the firmware it already had in memory: after a flash, replug it instead.\n");
+    return 0;
+}
+
 #define FIT_ON_DESC "on (over-budget inputs are stored narrower: softer, but shown)"
 #define FIT_OFF_DESC "off (over-budget inputs show OUT OF RANGE)"
 #define FS_ON_DESC "on (282 MHz SDRAM clock at 2560x1440 with latency low, if the chip passed the boot test)"
@@ -1450,6 +1468,7 @@ static void usage(const char *p) {
         "                Show or set the HPD policy: always = source always sees a display (built-in\n"
         "                default); on-stream = like stock, HPD only while a UVC/UAC stream is open\n"
         "                (lowest idle power; the source re-modesets at each stream start)\n"
+        "  restart       Restart the firmware without a replug (not after a flash: that needs a replug)\n"
         "  settings [reset]\n"
         "                Show the saved boot defaults (and saved EDID), or clear them all\n"
         "  edid [info]   Show the live EDID source and preferred mode\n"
@@ -1477,7 +1496,8 @@ int main(int argc, char **argv) {
         && strcmp(cmd, "flash") && strcmp(cmd, "version") && strcmp(cmd, "latency")
         && strcmp(cmd, "flashread") && strcmp(cmd, "pillarbox") && strcmp(cmd, "settings")
         && strcmp(cmd, "edid") && strcmp(cmd, "usb2") && strcmp(cmd, "hpd") && strcmp(cmd, "fit")
-        && strcmp(cmd, "first-copy") && strcmp(cmd, "fast-sdram") && strcmp(cmd, "hdr") && strcmp(cmd, "jack-level")) {
+        && strcmp(cmd, "first-copy") && strcmp(cmd, "fast-sdram") && strcmp(cmd, "hdr") && strcmp(cmd, "jack-level")
+        && strcmp(cmd, "restart")) {
         usage(argv[0]);
         return 1;
     }
@@ -1556,6 +1576,8 @@ int main(int argc, char **argv) {
         }
     } else if (strcmp(cmd, "jack-level") == 0) {
         r = jack_level_cmd(argc, argv, argi + 1);
+    } else if (strcmp(cmd, "restart") == 0) {
+        r = argi + 1 < argc ? 2 : restart_cmd();
     } else if (strcmp(cmd, "usb2") == 0) {
         r = usb2_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "edid") == 0) {
