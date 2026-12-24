@@ -276,7 +276,7 @@ static void put_le24(__xdata uint8_t *p, uint32_t v) {
  *              d4 FIFO wedge recoveries, d5 raw 0xE27C RX audio FIFO status
  *  15 fit    : (protocol >= 11) d0 input state for the committed mode (VID_IN_*: 0 no signal,
  *              1 live, 2 live fitted, 3 OUT OF RANGE size, 4 OUT OF RANGE bandwidth), d1 b0 fit
- *              policy on, b1 OUT OF RANGE screen shown, d2..3 stored SDRAM width, d4..5 unfitted
+ *              policy on, b1 OUT OF RANGE screen shown, b2 clock but no frames, d2..3 stored SDRAM width, d4..5 unfitted
  *              SDRAM load (Mpx/s, 0 = unknown). Computed when the input or stream changes.
  *  16 rawin  : (protocol >= 11) d0..1 / d2..3 raw detected active width / height (also when
  *              unsupported), d4..5 input htot (protocol >= 13: in pixels with deep colour too)
@@ -382,7 +382,8 @@ static void hid_fill_status(uint8_t page) {
         case 15u:
             d[0] = video_get_input_state();
             d[1] = (uint8_t)(video_get_fit()
-                   | ((nosig_is_active() && nosig_shown_message() == NOSIG_MSG_OUT_OF_RANGE) ? 0x02u : 0u));
+                   | ((nosig_is_active() && nosig_shown_message() == NOSIG_MSG_OUT_OF_RANGE) ? 0x02u : 0u)
+                   | (hdmi_dbg_no_frames ? 0x04u : 0u));
             LE16(&d[2]) = video_get_mem_w();
             LE16(&d[4]) = video_get_sdram_load();
             break;

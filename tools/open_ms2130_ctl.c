@@ -902,7 +902,10 @@ static const char *in_state_name(uint8_t st) {
 static void print_status(const status_t *s) {
     unsigned ow, oh;
     frame_dims(s, &ow, &oh);
-    if (s->flags & 0x01) {
+    if ((s->flags & 0x01) && (s->fit_flags & 4)) {
+        printf("HDMI input : a %.2f MHz clock but no picture: a bad cable or connection, or a source above\n"
+               "             340 MHz (e.g. 4K60), whose clock is a quarter of the link rate\n", tmds_mhz(s));
+    } else if (s->flags & 0x01) {
         unsigned iw = s->in_w, ih = s->in_h;
         if (s->proto >= 11 && !iw) { iw = s->raw_w; ih = s->raw_h; } /* unsupported size */
         printf("HDMI input : %ux%u @ %.3f Hz, %s, ", iw, ih, in_fps(s), cs_desc(s));
@@ -924,7 +927,7 @@ static void print_status(const status_t *s) {
                                                                          : "streaming NO SIGNAL screen")
                                                   : "streaming live") : "idle",
            (s->flags & 0x80) ? ", pillarbox" : ", stretch");
-    if (s->proto >= 11 && (s->flags & 0x01)) {
+    if (s->proto >= 11 && (s->flags & 0x01) && !(s->fit_flags & 4)) {
         char load[48] = "";
         if (s->sdram_load) snprintf(load, sizeof load, ", SDRAM load %u Mpx/s", s->sdram_load);
         switch (s->in_state) {
@@ -1037,10 +1040,11 @@ static void print_json(const status_t *s) {
         printf("\"hpd\":{\"policy\":\"%s\",\"high\":%s},",
                (s->edid_flags & 0x10) ? "on-stream" : "always", (s->edid_flags & 0x20) ? "true" : "false");
     if (s->proto >= 11)
-        printf("\"fit\":{\"state\":\"%s\",\"policy\":\"%s\",\"oor_screen\":%s,\"stored_width\":%u,"
+        printf("\"fit\":{\"state\":\"%s\",\"policy\":\"%s\",\"oor_screen\":%s,\"no_frames\":%s,\"stored_width\":%u,"
                "\"sdram_load_mpx_s\":%u,\"raw_width\":%u,\"raw_height\":%u,\"input_htot\":%u},",
                in_state_name(s->in_state), (s->fit_flags & 1) ? "fit" : "strict",
-               (s->fit_flags & 2) ? "true" : "false", s->mem_w, s->sdram_load, s->raw_w, s->raw_h,
+               (s->fit_flags & 2) ? "true" : "false", (s->fit_flags & 4) ? "true" : "false",
+               s->mem_w, s->sdram_load, s->raw_w, s->raw_h,
                s->in_htot);
     printf("\"uid\":");
     if (s->uid_valid) {

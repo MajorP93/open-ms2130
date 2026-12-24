@@ -56,8 +56,9 @@ void     hdmirx_get_raw_size(__xdata uint16_t *w, __xdata uint16_t *h);
 uint16_t hdmirx_get_input_htot(void);
 /* Detected total lines per frame (0xE170), active + blanking */
 uint16_t hdmirx_get_input_vtot(void);
-/* 1 when locked with a size hdmirx_get_input_size() rejects for ~0.5 s (OUT OF RANGE) */
+/* 1 when locked with a size hdmirx_get_input_size() rejects for ~0.5 s, or without frames (OUT OF RANGE) */
 uint8_t  hdmirx_input_unsupported(void);
+extern __xdata uint8_t hdmi_dbg_no_frames; /* 1 = a TMDS clock but no frames (e.g. a source above 340 MHz) */
 
 /* Returns last detected CEA-861 AVI color space (HDMI_CS_RGB / YCBCR422 / YCBCR444 / YCBCR420) */
 uint8_t hdmirx_get_colorspace(void);
