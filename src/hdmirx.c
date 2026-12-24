@@ -231,34 +231,22 @@ static void hdmirx_phy_init(void) {
     XREG(0xF061)  = (XREG(0xF061) & (uint8_t)~0x03) | 0x01;
 }
 
-static uint16_t dwc_phy_i2c_read(uint8_t reg) {
-    dwc_hdmi_write32(HDMI_PHY_I2C_ADDR, (uint32_t)reg);
-    dwc_hdmi_write32(HDMI_PHY_I2C_OP, 0x00000002uL); /* RD_OPERATION */
-    for (uint16_t i = 0; i < 600u; i++) {
-        __asm nop __endasm;
-    }
-    return (uint16_t)(dwc_hdmi_read32(HDMI_PHY_I2C_DATAO) & 0xFFFFuL);
-}
+/* Write a PHY register and wait until the transfer is over, as stock does (~1 ms; the limit is
+ * several times that). A fixed wait that was a little too short lost or mixed up writes that
+ * followed each other directly (issue #48). */
+#define PHY_I2C_POLLS 8192u
 
 static void dwc_phy_i2c_write(uint8_t reg, uint16_t val) {
+    uint16_t n = PHY_I2C_POLLS;
+
     dwc_hdmi_write32(HDMI_PHY_I2C_ADDR, (uint32_t)reg);
     dwc_hdmi_write32(HDMI_PHY_I2C_DATAI, (uint32_t)val);
+    dwc_hdmi_write32(HDMI_ICLR, (uint32_t)HDMI_ISTS3_I2CMP << 24);
     dwc_hdmi_write32(HDMI_PHY_I2C_OP, 0x00000001uL); /* WR_OPERATION */
-    for (uint16_t i = 0; i < 600u; i++) {
-        __asm nop __endasm;
-    }
-    usb_hid_drain();                         /* ~0.8 ms each, and up to six in a row. Not after a read: see below */
-}
-
-/* BROKEN (found 2026-12-09): the write after the read never reaches the PHY (regs 0x0D and
- * 0x32/0x52/0x72 still read their reset values, 0x0000 / 0x4440), probably because the read
- * is still running after the 600-NOP wait and the write op is ignored. Plain writes in a row
- * land. Left as is: making it work would change the PHY setup every build so far ran with
- * (see ROADMAP "PHY read-modify-writes"). */
-static void dwc_phy_i2c_mod(uint8_t reg, uint16_t mask, uint16_t val) {
-    uint16_t cur = dwc_phy_i2c_read(reg);
-    cur = (uint16_t)((cur & (uint16_t)~mask) | (val & mask));
-    dwc_phy_i2c_write(reg, cur);
+    do {
+        (void)XREG(HDMI_ISTS);               /* byte 0 latches the word */
+    } while (!(XREG(HDMI_ISTS + 3u) & HDMI_ISTS3_I2CMP) && --n);
+    usb_hid_drain();                         /* up to nine writes in a row */
 }
 
 static void dwc_phy_i2c_write_rst(uint8_t reg, uint16_t val) {
@@ -282,9 +270,6 @@ static void hdmirx_phy_cdr_init(void) {
     dwc_phy_i2c_write_rst(0x31u, 0x001Fu);
     dwc_phy_i2c_write_rst(0x51u, 0x001Fu);
     dwc_phy_i2c_write_rst(0x71u, 0x001Fu);
-    dwc_phy_i2c_mod(0x32u, 0x0007u, 0x0004u);
-    dwc_phy_i2c_mod(0x52u, 0x0007u, 0x0004u);
-    dwc_phy_i2c_mod(0x72u, 0x0007u, 0x0004u);
     delay_ms_approx(20u);
 }
 
@@ -508,7 +493,9 @@ void hdmirx_init(const __xdata uint8_t *edid) {
     XREG(0xE2E1) = 0x2F;
     dwc_hdmi_write32(HDMI_PHY_I2C_CTRL, 0x00000042uL);
     delay_ms_approx(2u);
-    dwc_phy_i2c_mod(0x0Du, 0x0002u, 0x0002u);
+    /* Without bit 1 the PHY often finds no clock below ~50 MHz (480p) when
+     * hdmirx_phy_cdr_init() restarts it (issue #48) */
+    dwc_phy_i2c_write(0x0Du, 0x0002u);
     dwc_phy_i2c_write(0x02u, 0x2260u);
     for (i = 0u; i < 7u; i++) dwc_phy_i2c_write(0x27u + i, rx_phy_table[i]);
     dwc_hdmi_write32(HDMI_PHY_I2C_CTRL, 0x00000040uL);
@@ -545,8 +532,7 @@ static uint8_t hdmirx_read_dc(void) {
 static void hdmirx_dc_apply(void) {
     hdmi_dc = hdmirx_read_dc();
     hdmi_dc_polls = 0u;
-    /* Plain write, not dwc_phy_i2c_mod(): a write issued right after a PHY read is dropped
-     * (see there). 0x03 reads 0x0100 after reset in every mode seen (bit 8 only). */
+    /* 0x03 reads 0x0100 after reset in every mode seen (bit 8 only) */
     dwc_phy_i2c_write(0x03u, (uint16_t)(0x0100u | ((uint16_t)hdmi_dc << 5)));
 }
 
