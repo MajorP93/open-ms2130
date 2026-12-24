@@ -555,15 +555,13 @@ void video_compute_matched_timing(void) {
  * the phase at stream start, every output frame was torn between two input frames. It must
  * stay clear otherwise: with it set, 60 Hz -> 720p120 repeated one frame forever.
  * (Measured with a Pi 5 page-flipping a frame counter; bit 5 of stock's 0x22 had no effect.)
- * One buffer (> 1080p) doesn't need it, the genlock keeps the read behind the write. There the
- * frame the FRC drops is the one the output is about to read, so it shows the one before it:
- * 36 ms from the source's page flip to the UVC frame instead of 19 without dropping (1440p60 ->
- * 30). Dropping does hide the ~2.5 ms output stalls that happen every few seconds on some hosts
- * (without: 2..4 frames torn near the bottom each time; 0 of 3000 frames against 31), so the
- * latency setting decides: low = no dropping. The same goes for a fast read up to 1080p (match_k).
+ * Not with one buffer (> 1080p): the frame the FRC drops there is the one the output is about to read,
+ * so it shows the one before it, one input period older, and has only ~0.6 ms until the frame after
+ * overtakes it. The genlock picks the frames itself (see rd_hold). With low latency it is also off for
+ * a fast read up to 1080p (match_k).
  */
 void video_apply_frc_drop(void) {
-    if (match_frc_drop && !(frc_low_latency && (vid_dbg_frc_big || match_k > 1u))) XREG(0xF58E) |= 0x02u;
+    if (match_frc_drop && !vid_dbg_frc_big && !(frc_low_latency && match_k > 1u)) XREG(0xF58E) |= 0x02u;
     else XREG(0xF58E) &= (uint8_t)~0x02u;
     /* Watchdog ticks (~10 Hz, but loop-count based: allow 2x) per output frame */
     wd_frame_ticks = (uint8_t)(match_tout / 1200000uL + 1uL);
