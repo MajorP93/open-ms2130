@@ -140,8 +140,13 @@ __xdata __at(0xF6BF) volatile uint8_t REG_CHROMA_PROC;
 #define HDMI_VIDEO_AVMUTE       0x20000000uL
 #define HDMI_VIDEO_MUTE_MASK    0x30000000uL
 #define HDMI_AUD_MUTE_MASK      0x000007FEuL
-#define HDMI_DMI_RUN            0x00005F00uL
-#define HDMI_DMI_RESET          0x0000DF00uL
+/* Bit 4 set and bit 12 clear, as the vendor firmware has them: that runs the error counters below */
+#define HDMI_DMI_RUN            0x00004F10uL
+#define HDMI_DMI_RESET          0x0000CF10uL
+/* TMDS error counters: 16 bits per channel, bit 15 = valid, bits 14:0 = errors since the last DMI reset
+ * pulse (they stop at 0x7FFF) */
+#define HDMI_ERR_CH0            0xE824u  /* channel 0 in bits 31:16 */
+#define HDMI_ERR_CH12           0xE828u  /* channel 1 in bits 15:0, channel 2 in bits 31:16 */
 
 /* MS2130 Hardware Audio & Video Packetizers (0xF100..0xF12A) */
 #define REG_AUD_PKT_CTRL        0xF100u  /* 0x00 = stop, 0x05 = run Isoch IN */

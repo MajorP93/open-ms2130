@@ -222,8 +222,8 @@ static __xdata uint8_t setup_pkt[8];
  * 14: page 3 bFrameIndex 15 = 2560x1440
  * 15: first-copy search (HID_CFG_FIRST_COPY)
  * 16: fast SDRAM clock (HID_CFG_FAST_SDRAM; page 9 d3) */
-#define HID_STATUS_PROTO_VER    16u
-#define HID_STATUS_NUM_PAGES    17u
+#define HID_STATUS_PROTO_VER    17u
+#define HID_STATUS_NUM_PAGES    18u
 
 /*
  * HID_OP_CONFIG keys. 0x01..0x7F act on the live setting (RAM only); key | 0x80 is the saved
@@ -391,6 +391,9 @@ static void hid_fill_status(uint8_t page) {
             LE16(&d[0]) = w;
             LE16(&d[2]) = h;
             LE16(&d[4]) = hdmirx_get_input_htot();
+            break;
+        case 17u:
+            hdmirx_get_link_errors((__xdata uint16_t *)d);
             break;
         default:
             break;
