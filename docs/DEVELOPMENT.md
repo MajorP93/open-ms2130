@@ -105,6 +105,7 @@ build/open-ms2130-ctl latency [low|tearfree] [--save]   # show/set the FRC buffe
 build/open-ms2130-ctl pillarbox [on|off] [--save]       # same for pillarbox/letterbox vs stretch
 build/open-ms2130-ctl usb2 [on|off]         # force USB 2.0 High-Speed at the next boot (test the HS path on a USB 3.0 port)
 build/open-ms2130-ctl settings [reset]  # saved boot defaults (status page 12) / clear them (also the saved EDID)
+build/open-ms2130-ctl restart           # restart the firmware without a replug (the image in code RAM, not a new flash)
 build/open-ms2130-ctl edid              # live EDID source + preferred mode (HID 0xA3)
 build/open-ms2130-ctl edid get e.bin    # save the live EDID RAM; check it with edid-decode e.bin
 build/open-ms2130-ctl edid set 1080p60  # load a preset (edid presets) or a .bin live, pulse HPD; --save = boot EDID
