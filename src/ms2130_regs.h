@@ -116,6 +116,9 @@ __xdata __at(0xF6BF) volatile uint8_t REG_CHROMA_PROC;
 #define HDMI_PHY_I2C_DATAI      0xE2CCu
 #define HDMI_PHY_I2C_DATAO      0xE2D0u
 #define HDMI_PHY_I2C_OP         0xE2D4u  /* 1 = WR_OPERATION, 2 = RD_OPERATION */
+#define HDMI_ISTS               0xEFE0u  /* interrupt status; byte 3 & HDMI_ISTS3_I2CMP: PHY I2C transfer over */
+#define HDMI_ICLR               0xEFE8u  /* write 1 to clear bits of HDMI_ISTS */
+#define HDMI_ISTS3_I2CMP        0x70u    /* bits 30:28 = arbitration lost, no ACK, done */
 #define HDMI_MD_HCTRL1          0xE330u
 #define HDMI_MD_VCTRL           0xE33Cu
 #define HDMI_PDEC_AUD_STS       0xE364u  /* bit 7 = audio sample packets arriving */
