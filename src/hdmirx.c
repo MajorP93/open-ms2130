@@ -342,6 +342,15 @@ static __xdata uint16_t hdmi_clk_rate;    /* telemetry: last polled CKM TMDS rat
 __xdata uint8_t hdmi_dbg_bad_size;        /* consecutive locked polls with an unsupported size */
 #define HDMI_BAD_SIZE_POLLS 5u                /* ~0.5 s: longer than a source's mode-switch blanking */
 
+/* Link watchdog: see hdmirx_link_stalled() */
+#define HDMI_AVI_POLLS 10u                    /* ~1 s without an AVI InfoFrame */
+#define HDMI_AVI_TRIES 3u
+__xdata uint8_t hdmi_avi_seen;
+__xdata uint8_t hdmi_dbg_stalls;
+static __xdata uint8_t  hdmi_avi_ok;      /* the source has sent AVI InfoFrames since the lock */
+static __xdata uint8_t  hdmi_avi_polls;   /* polls without one */
+static __xdata uint8_t  hdmi_avi_tries;   /* relocks since the last one */
+
 static uint32_t hdmirx_read_frame_ticks(void) {
     uint32_t t = dwc_hdmi_read32(HDMI_MD_FRAME_TICKS);
     /* Valid range: 20 Hz (1,200,000 ticks) .. 240 Hz (100,000 ticks) @ 24 MHz */
@@ -598,6 +607,42 @@ static uint8_t hdmirx_clk_moved(uint16_t clk_rate) {
     return (++hdmi_clk_polls >= 2u) ? 1u : 0u;
 }
 
+/* 1 = relock: InfoFrames came in, and now none has for ~1 s although the clock is there.
+ * A source that interrupts its signal and comes back at the same TMDS clock in less than the
+ * unlock debounce (Pi 5 at 4K24, RGB <-> 4:2:2: half of the switches) can leave the PHY without
+ * data: the clock counter says stable, the packet and timing registers keep their last values, and
+ * it stays so until the clock goes away. A relock brings it back. Not without an end: a source
+ * may have switched to DVI, which has no InfoFrames.
+ * The genlock clears the same flag (0xEF80 bit 18) while it runs and tells us through
+ * hdmi_avi_seen. It looks far more often than this does, so the flag is only cleared here when
+ * the genlock isn't running. */
+static uint8_t hdmirx_link_stalled(void) {
+    uint8_t seen = hdmi_avi_seen;
+
+    hdmi_avi_seen = 0u;
+    if (!seen) {
+        (void)XREG(0xEF80);                   /* byte 0 latches the word */
+        if (XREG(0xEF82) & 0x04u) {
+            XREG(0xEF88) = 0u;
+            XREG(0xEF89) = 0u;
+            XREG(0xEF8A) = 0x04u;
+            XREG(0xEF8B) = 0u;                /* the last byte writes the word */
+            seen = 1u;
+        }
+    }
+    if (seen) {
+        hdmi_avi_ok = 1u;
+        hdmi_avi_polls = 0u;
+        hdmi_avi_tries = 0u;
+        return 0u;
+    }
+    if (!hdmi_avi_ok || hdmi_avi_tries >= HDMI_AVI_TRIES || ++hdmi_avi_polls < HDMI_AVI_POLLS) return 0u;
+    hdmi_avi_polls = 0u;
+    hdmi_avi_tries++;
+    hdmi_dbg_stalls++;
+    return 1u;
+}
+
 void hdmirx_poll(void) {
     uint32_t ckm;
     uint16_t clk_rate;
@@ -651,6 +696,9 @@ void hdmirx_poll(void) {
             hdmi_clk_polls = 0u;
             hdmi_settle_polls = 0u;
             hdmi_locked = 1u;
+            hdmi_avi_ok = 0u;
+            hdmi_avi_polls = 0u;
+            hdmi_avi_tries = 0u;
             hdmi_last_w = 0u;
             hdmi_last_h = 0u;
             hdmi_dbg_bad_size = 0u;
@@ -693,6 +741,7 @@ void hdmirx_poll(void) {
             if (hdmi_settle_polls != 0u && --hdmi_settle_polls == 0u) {
                 hdmi_last_band = 0xFFu; /* follow-up relock on the next poll */
             }
+            if (hdmirx_link_stalled()) hdmi_last_band = 0xFFu; /* the same */
             size_ok = hdmirx_get_input_size(&iw, &ih);
             /* Unsupported size (e.g. 5120x1440, 256x240): OUT OF RANGE once it persists */
             if (!size_ok) {
