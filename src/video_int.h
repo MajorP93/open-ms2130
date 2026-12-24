@@ -66,7 +66,7 @@ extern __xdata uint32_t match_num;
 extern __xdata uint8_t  vid_dbg_big_div;
 extern __xdata uint16_t vid_dbg_big_htot;
 extern __xdata uint8_t  big_slow;
-extern __xdata uint8_t  vid_dbg_frc_big;    /* 1 = one SDRAM buffer (> 1080p) */
+extern __xdata uint8_t  vid_dbg_frc_big;    /* 1 = one SDRAM buffer (> 1080p outputs) */
 extern __xdata uint16_t g_disp_h;           /* height of the image in the output frame */
 uint32_t div_round(uint32_t a, uint32_t b);
 void    video_set_mode(uint16_t width, uint16_t height, uint32_t frame_interval_100ns, uint8_t is_mjpeg);
