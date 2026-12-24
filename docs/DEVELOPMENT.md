@@ -9,7 +9,8 @@ This guide documents the complete workflow, tools, live-register debugging techn
 ### Required Toolchain
 - **SDCC 4.2.0 or newer** — 8051 C compiler (`--model-large`); the build also runs its `sdas8051` assembler directly (`SDAS=` to override). Code size of the MS2130 / MS2131 build: 48,302 / 51,910 B with 4.6.0 and 49,349 / 53,086 B with 4.2.0, of the 64,512-byte limit; releases are built with 4.6.0.
 - **Python 3** — used by `tools/pack_fw.py` and test scripts
-- **[`ms213x_flash`](https://github.com/steve-m/ms213x_flash)** — USB HID SPI NOR flasher (`ms213x_flash -r` / `-w`)
+- **libusb-1.0** development files, for our flasher (`make flash-tool`) and `open-ms2130-ctl`
+- **[`ms213x_flash`](https://github.com/steve-m/ms213x_flash)** — USB HID SPI NOR flasher (`ms213x_flash -r` / `-w`), an alternative without a board check
 
 ### Recommended Linux Testing & Debug Tools
 - **`v4l2-ctl`** (`v4l-utils`) — UVC format/control inspection, frame-rate & `bytesused` verification
@@ -80,13 +81,9 @@ Always inspect `build/open_ms2130.mem` after significant changes:
 - **SDCC 8051 Non-Reentrancy:** Functions in SDCC are **not reentrant** by default. Never call `usb_hid_poll()` recursively from inside a DWC3 event callback (guarded by `in_usb_poll`), and mask interrupts (`EA = 0`) around 4-byte DWC3 SFR bridge accesses and `0xF800`–`0xF827` JPEG encoder programming.
 
 ### Safe Flashing Rules
-1. **Always keep a clean stock backup:** `ms213x_flash -r stock_backup.bin` before your first flash.
-2. **Close all video/audio capture apps** (`llmon`, OBS, `ffplay`, `v4l2-ctl`, etc.) before running `ms213x_flash`. Active bulk/isoch traffic can cause SPI erase/write timeouts.
-3. **Flash & replug:**
-   ```bash
-   ms213x_flash -w build/open_ms2130.bin
-   ```
-   *(Note: `ms213x_flash` prints `Successfully written and verified flash` and exits with status `8` on success in some versions.)* Unplug and replug the stick to boot the new SPI image.
+1. **Always keep a clean stock backup:** `build/open-ms2130-flash -r stock_backup.bin` before your first flash.
+2. **Close all video/audio capture apps** (`llmon`, OBS, `ffplay`, `v4l2-ctl`, etc.) before flashing. Active bulk/isoch traffic can cause SPI erase/write timeouts.
+3. **Flash & replug:** `make flash`, or `make flash BOARD=ms2131` (`FLASH_ARGS='-s SERIAL'` picks one of several sticks). Then unplug and replug the stick to boot the new SPI image. The tool writes nothing when the image is for another board than the card; `ms213x_flash` has no such check.
 4. **Keep HID alive first:** `main.c` initializes `spi_flash_init()` and `usb_hid_init()` *before* video/HDMI so USB reflashing always survives video/HDMI bugs. If a flash is interrupted mid-erase, replugging drops the chip into the MS2130 mask ROM bootloader, which `ms213x_flash` can still reflash. Keep a CH341A + SOIC8 clip only as a last-resort backup.
 
 ---
