@@ -1,19 +1,20 @@
 /* SPDX-License-Identifier: MIT */
 #include "audio.h"
+#include "video.h"
 #include "hw.h"
 #include "hdmirx.h"
 #include "dwc3.h"
 #include "usb_hid.h"
 #include "ms2130_regs.h"
 
-static __xdata uint8_t  audio_muted = 0;
-static __xdata uint8_t  audio_streaming = 0;
+static __xdata uint8_t  audio_muted;
+static __xdata uint8_t  audio_streaming;
 static __xdata uint32_t audio_last_rate = 48000uL;
-static __xdata uint8_t  audio_vol_db = 0u;      /* attenuation in dB, 0..40 */
-static __xdata uint8_t  aud_wedge_ticks = 0u;
-static __xdata uint8_t  aud_recover_holdoff = 0u;
-static __xdata uint8_t  aud_health = 0u;
-__xdata uint8_t aud_dbg_recovers = 0u;          /* RX audio FIFO wedge recoveries */
+static __xdata uint8_t  audio_vol_db;      /* attenuation in dB, 0..40 */
+static __xdata uint8_t  aud_wedge_ticks;
+static __xdata uint8_t  aud_recover_holdoff;
+static __xdata uint8_t  aud_health;
+__xdata uint8_t aud_dbg_recovers;          /* RX audio FIFO wedge recoveries */
 
 /* 0xF0A3 gain for 0..40 dB attenuation: round(256 * 10^(-dB/20)), 0 dB = 0xFF (unity) */
 static const __code uint8_t audio_vol_gain[41] = {
@@ -75,7 +76,9 @@ static uint32_t audio_detect_hdmi_rate(void) {
      */
     tmds_khz  = (clk_rate * 375uL) >> 6;
     cts_div16 = cts >> 4;
-    fs_hz     = (((tmds_khz * 125uL) / cts_div16) * n) >> 8;
+    fs_hz     = (tmds_khz * 125uL) / cts_div16;
+    video_genlock_poll();                    /* a 32-bit division takes ~0.3 ms */
+    fs_hz     = (fs_hz * n) >> 8;
 
     while (i < AUDIO_RATES_LAST && fs_hz >= audio_rates[i].below) i++;
     return audio_rates[i].rate;
@@ -159,14 +162,14 @@ __xdata uint8_t  aclk_dbg_idx = ACLK_NOM; /* current / manual table index */
 __xdata uint16_t aclk_dbg_per = ACLK_PER; /* tick period, crystal clocks (0 = no servo math) */
 __xdata uint8_t  aclk_dbg_shift = 12u;  /* gain: target = -(errf >> shift) q (~1.05 ppm); ~2 ppm/sample */
 __xdata uint8_t  aclk_dbg_fshift = 4u;  /* error low-pass: 1 / 2^fshift per poll */
-__xdata int32_t  aclk_dbg_errf = 0;     /* filtered aclk_dbg_err */
-__xdata int32_t  aclk_dbg_err = 0;      /* device - host, crystal clocks x 16 (8000 = 1 sample, + = FIFO filling) */
-__xdata int32_t  aclk_dbg_d = 0;        /* last interval: crystal - host time, clocks */
-__xdata uint32_t aclk_dbg_uf = 0uL;     /* sum of measured intervals: uframes (write 0 to reset) */
-__xdata uint32_t aclk_dbg_tk = 0uL;     /*   ... and timer ticks */
-__xdata uint8_t  aclk_dbg_skips = 0u;   /* intervals rejected (no SOF, wrap) */
-__xdata uint8_t  aclk_dbg_edge = 0u;    /* polls spent waiting for the SOFFN edge (last) */
-static __xdata uint8_t  aclk_valid = 0u;
+__xdata int32_t  aclk_dbg_errf;     /* filtered aclk_dbg_err */
+__xdata int32_t  aclk_dbg_err;      /* device - host, crystal clocks x 16 (8000 = 1 sample, + = FIFO filling) */
+__xdata int32_t  aclk_dbg_d;        /* last interval: crystal - host time, clocks */
+__xdata uint32_t aclk_dbg_uf;     /* sum of measured intervals: uframes (write 0 to reset) */
+__xdata uint32_t aclk_dbg_tk;     /*   ... and timer ticks */
+__xdata uint8_t  aclk_dbg_skips;   /* intervals rejected (no SOF, wrap) */
+__xdata uint8_t  aclk_dbg_edge;    /* polls spent waiting for the SOFFN edge (last) */
+static __xdata uint8_t  aclk_valid;
 static __xdata uint16_t aclk_uf;
 static __xdata uint32_t aclk_t;
 static __xdata int32_t  aclk_rem;
@@ -263,7 +266,10 @@ static void aclk_poll(void) {
         aclk_t = t;
     }
     if (!aclk_valid) { aclk_valid = 1u; return; }
+    /* The interval is measured, only math is left (~0.5 ms): don't keep the genlock waiting */
+    video_genlock_poll();
     if (aclk_duf == 0u || !aclk_integrate()) { aclk_dbg_skips++; return; }
+    video_genlock_poll();
 
     i = ACLK_NOM;
     if (aclk_dbg_on == 2u) {
@@ -367,6 +373,7 @@ uint8_t audio_poll_rate(void) {
     uint16_t fill;
     uint8_t  sts;
 
+    video_genlock_poll();                    /* that took ~0.4 ms */
     if (aud_recover_holdoff) aud_recover_holdoff--;
     fill = (uint16_t)(dwc_hdmi_read32(HDMI_AUD_FIFO_FILL) & 0xFFFFuL);
     sts  = XREG(HDMI_AUD_FIFO_STS);
@@ -404,8 +411,8 @@ uint8_t audio_poll_rate(void) {
 }
 
 
-__xdata uint8_t aud_dbg_end_timeouts = 0u; /* EP 5 End Transfers that never completed */
-static __xdata uint8_t aud_ending_ticks = 0u;
+__xdata uint8_t aud_dbg_end_timeouts; /* EP 5 End Transfers that never completed */
+static __xdata uint8_t aud_ending_ticks;
 
 void audio_watchdog_poll(void) {
     aclk_poll();

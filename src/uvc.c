@@ -309,8 +309,8 @@ static void uvc_cur_dims(uint16_t *w, uint16_t *h) {
     uvc_get_frame_dims(uvc_state.format_index, uvc_state.frame_index, w, h);
 }
 
-static __xdata uint8_t  stream_active = 0;
-static __xdata uint8_t  switch_to_nosig = 0;
+static __xdata uint8_t  stream_active;
+static __xdata uint8_t  switch_to_nosig;
 
 /*
  * Processing Unit controls. Brightness and hue are signed (-128..127), contrast and saturation
@@ -546,7 +546,7 @@ void uvc_stream_on_xfer_complete(void) {
 
 /* Re-check the input (size, rate, fit setting) against the committed mode and switch between
  * live video, OUT OF RANGE and NO SIGNAL at a clean boundary when the answer changed. */
-static __xdata uint8_t input_recheck = 0u;
+static __xdata uint8_t input_recheck;
 
 static void uvc_input_recheck(void) {
     uint8_t live;

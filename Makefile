@@ -17,7 +17,7 @@ endif
 CFLAGS = -mmcs51 --model-large --opt-code-size --std-c99 -Isrc -I$(B) $(BOARD_FLAGS)
 LDFLAGS = -mmcs51 --model-large --code-loc 0x0000 --code-size 0xFC00 --xram-loc 0x1000 --xram-size 0x1000
 
-SRCS = src/main.c src/hw.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
+SRCS = src/main.c src/hw.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/video_clock.c src/video_timing.c src/genlock.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
 ifeq ($(BOARD),ms2131)
 SRCS += src/hdmitx.c src/codec.c
 endif
@@ -25,45 +25,54 @@ endif
 # direct-addressed internal RAM allows: SDCC's spill locations (sloc) for gcse / loop invariants go in DSEG
 # (0x08..0x7F, ~110 B left after bits/overlay), which the linker must fit. Picked by trying all 16 combinations
 # of these four flags per file; functions that would need too much RAM have a "#pragma nogcse".
+# Exception: --noinduction would save 80 B in spi_flash, but every byte read or written takes over 20 % longer with it.
 # Check: the link (DSEG must fit) and tools/stack_depth.py vs. the stack space in build/open_ms2130.mem.
 NOOPT_dwc3      = --noinvariant --nogcse
-NOOPT_edid      = --noinvariant
-NOOPT_hw        = --nogcse
+NOOPT_edid      = --noinvariant --nogcse
 NOOPT_nosig     = --noinvariant
 NOOPT_spi_flash = --noinvariant
 NOOPT_uvc       = --noinvariant --noinduction
+NOOPT_video_timing = --noinvariant --noinduction --nogcse
+NOOPT_video_clock  = --noinvariant
 
-# Functions that run on every main-loop pass while streaming (or every frame, or at 10 Hz) and the register
-# accessors they call: tools/outline.py leaves their code inline, so the passes stay as short as before (the
-# 2560x1440 genlock needs passes under 250 us; see the script). Not listed: gl_on_output and the other parts of the
-# genlock that only run once per output frame; with the flash nearly full (MS2131) their size counts more.
-OUTLINE_KEEP = aclk_t0_isr video_genlock_poll gl_time gl_avi_event gl_arm par_poll par_sample par_wait rd_poll rd_base_clock rd_long_line rd_restore \
-            video_watchdog_poll video_stats_poll \
-            hdmirx_poll hdmirx_poll_framerate hdmirx_get_frame_ticks audio_watchdog_poll audio_poll_rate \
+# Functions that run on every main-loop pass while streaming and the register accessors they call: tools/outline.py
+# leaves their code inline, so the passes stay short (the 2560x1440 genlock needs passes under 250 us; see the
+# script). Not listed: gl_on_output and the other parts of the genlock that only run once per output frame, and the
+# statistics and frame rate parts of the 10 Hz poll.
+# The line with spi_xfer: the loops that run for every byte of a firmware update.
+OUTLINE_KEEP = aclk_t0_isr evt_waiting evt_next video_genlock_poll gl_time gl_avi_event gl_arm par_poll par_sample par_wait rd_poll rd_base_clock rd_long_line rd_restore \
+            video_watchdog_poll \
+            hdmirx_poll audio_watchdog_poll audio_poll_rate \
             usb_hid_poll handle_dwc3_event uvc_poll nosig_poll uvc_stream_on_xfer_complete \
             dwc3_uframe dwc3_reg_read dwc3_reg_write dwc3_mem_read32 dwc3_mem_write32 \
+            spi_xfer spi_read_end spi_flash_write_page dwc3_mem_read_bytes ep0_put ep0_flush \
             dwc_hdmi_read32 dwc_hdmi_write32 dwc_hdmi_mod32 \
-            hdmirx_get_input_size hdmirx_get_pixclk_raw hdmirx_dc_to_px hdmirx_clk_band hdmirx_clk_moved \
-            hdmirx_hpd_poll hdmirx_read_frame_ticks u32_abs_diff write_u16le \
-            video_pkt_progress jpeg_read_frame_size hdmitx_poll hdmitx_has_monitor
+            hdmirx_get_pixclk_raw video_pkt_progress hdmitx_poll hdmitx_has_monitor
 RELS = $(patsubst src/%.c,$(B)/%.rel,$(SRCS))
 
 all: $(B)/open_ms2130.bin
 
-$(B):
-	mkdir -p $(B)
+$(B) $(B)/raw:
+	mkdir -p $@
 
 # Git build ID (HID status page 11); only rewritten when it changes
 $(B)/fw_version.h: FORCE | $(B)
 	$(PYTHON) tools/gen_version.py $@
 
-$(B)/usb_hid.rel: $(B)/fw_version.h
+$(B)/raw/usb_hid.rel: $(B)/fw_version.h
 
 .DELETE_ON_ERROR:
-$(B)/%.rel: src/%.c Makefile tools/outline.py $(wildcard src/*.h) | $(B)
-	$(SDCC) $(CFLAGS) $(NOOPT_$*) -S $< -o $(B)/$*.asm
-	$(SDAS) -plosgffw $@ $(B)/$*.asm
-	$(PYTHON) tools/outline.py $(B)/$*.asm --keep "$(OUTLINE_KEEP)"
+# C -> $(B)/raw/*.asm, then tools/outline.py makes all of them smaller together -> $(B)/*.asm
+RAW = $(patsubst src/%.c,$(B)/raw/%.rel,$(SRCS))
+$(B)/raw/%.rel: src/%.c Makefile $(wildcard src/*.h) | $(B)/raw
+	$(SDCC) $(CFLAGS) $(NOOPT_$*) -S $< -o $(B)/raw/$*.asm
+	$(SDAS) -plosgffw $@ $(B)/raw/$*.asm
+
+$(B)/outline.stamp: $(RAW) tools/outline.py
+	$(PYTHON) tools/outline.py --out $(B) --keep "$(OUTLINE_KEEP)" $(RAW:.rel=.asm)
+	touch $@
+
+$(B)/%.rel: $(B)/outline.stamp
 	$(SDAS) -plosgffw $@ $(B)/$*.asm
 
 $(B)/open_ms2130.ihx: $(RELS)
@@ -116,7 +125,7 @@ ctl-win-test: tests/ctl_win_test.c tools/open_ms2130_ctl.c | $(B)
 	$(WINE) $(B)/ctl_win_test.exe
 
 # Host-side test of the HDMI OUT hot-plug / EDID code with simulated registers
-TEST_CC = $(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= '-D__interrupt(n)=' -D__naked= -DBOARD_MS2131 -Isrc
+TEST_CC = $(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= -D__data= '-D__interrupt(n)=' -D__naked= -DBOARD_MS2131 -Isrc
 test: tests/hdmitx_test.c tests/codec_test.c tests/nosig_test.c tests/nosig_check.py tools/nosig_jpeg.py src/hdmitx.c src/codec.c src/hw.c src/nosig.c $(wildcard src/*.h) | $(B)
 	$(TEST_CC) tests/hdmitx_test.c -o $(B)/hdmitx_test
 	$(TEST_CC) tests/codec_test.c -o $(B)/codec_test

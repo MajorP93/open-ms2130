@@ -170,10 +170,10 @@ static __xdata uint8_t flash_uid[SPI_UID_LEN];
 static __xdata uint8_t flash_uid_valid;
 /* USB serial number: the SPI flash's 128-bit unique ID as 32 hex digits, or "00000001" without one */
 static __xdata char serial[SPI_UID_LEN * 2u + 1u];
-static __xdata uint32_t flash_write_addr = 0;
-static __xdata uint16_t flash_write_len = 0;
-static __xdata uint16_t flash_write_pos = 0;
-static __xdata uint8_t  flash_update_on = 0; /* FLASH_REQ_BEGIN came, pages may be written */
+static __xdata uint32_t flash_write_addr;
+static __xdata uint16_t flash_write_len;
+static __xdata uint16_t flash_write_pos;
+static __xdata uint8_t flash_update_on;   /* FLASH_REQ_BEGIN came, pages may be written */
 
 /* --- DWC3 Event Ring & EP0 State --- */
 
@@ -198,21 +198,21 @@ enum {
     OUT_FLASH_PAGE
 };
 
-static __xdata uint8_t evt_pos = 0;
+static __xdata uint8_t evt_pos;
 static __xdata uint8_t ep0_state = EP0_SETUP;
-static __xdata uint8_t ep0_setup_armed = 0;
+static __xdata uint8_t ep0_setup_armed;
 static __xdata uint8_t ep0_pending_out = OUT_NONE;
-static __xdata uint8_t ep0_pu_cs = 0;
-static __xdata uint8_t usb_is_ss = 0;
+static __xdata uint8_t ep0_pu_cs;
+static __xdata uint8_t usb_is_ss;
 
 uint8_t usb_hid_is_superspeed(void) {
     return usb_is_ss;
 }
-static __xdata uint8_t usb_config_val = 0;
-static __xdata uint8_t audio_alt = 0;
-static __xdata uint8_t ep7_start_pending = 0;
-static __xdata uint8_t ep5_start_pending = 0;
-static __xdata uint16_t ep5_pending_uframe = 0;
+static __xdata uint8_t usb_config_val;
+static __xdata uint8_t audio_alt;
+static __xdata uint8_t ep7_start_pending;
+static __xdata uint8_t ep5_start_pending;
+static __xdata uint16_t ep5_pending_uframe;
 static __xdata uint8_t setup_pkt[8];
 
 /* 9: page 3 bFrameIndex numbers the 11-size list (1 = 1920x1080 .. 11 = 640x480, uvc.c)
@@ -1244,7 +1244,7 @@ static void handle_dwc3_event(uint32_t ev) {
     }
 }
 
-static __xdata uint8_t in_usb_poll = 0;
+static __xdata uint8_t in_usb_poll;
 
 void usb_hid_init(void) {
     evt_pos = 0;
@@ -1268,7 +1268,7 @@ uint8_t usb_hid_audio_alt(void) {
 
 /* Most events found waiting (write 0 over HID to restart). The buffer holds 64. When it overflows, USB is
  * dead until a replug, so 64 minus this is the margin of the longest time without a poll or drain */
-__xdata uint8_t usb_dbg_evt_max = 0u;
+__xdata uint8_t usb_dbg_evt_max;
 static __xdata uint8_t evt_drained;   /* events usb_hid_drain() took, for the loop below */
 
 static uint8_t evt_waiting(void) {

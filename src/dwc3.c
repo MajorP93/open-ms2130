@@ -5,7 +5,7 @@
 #include "settings.h"
 
 /* 1 = this boot connected High-Speed only (saved SETTING_FORCE_USB2), for USB 2.0 testing */
-__xdata uint8_t dwc3_forced_hs = 0u;
+__xdata uint8_t dwc3_forced_hs;
 
 /*
  * Synopsys DWC3 USB 3.0 / 2.0 device controller driver for MS2130.
@@ -116,12 +116,12 @@ void dwc3_mem_read_bytes(uint16_t addr, __xdata uint8_t *dst, uint8_t len) {
 
 /* Debug: DEPCMD completion instrumentation (read over HID, see docs/DEVELOPMENT.md).
  * A command that never clears CmdAct blocks the whole main loop for ~1 s. */
-__xdata uint8_t  dwc3_dbg_cmd_timeouts = 0u;   /* wrap-around count of 50000-poll timeouts */
-__xdata uint8_t  dwc3_dbg_to_ep = 0u;          /* physical EP of the last timeout */
-__xdata uint8_t  dwc3_dbg_to_cmd = 0u;         /* DEPCMD bits 7:0 of the last timeout */
-__xdata uint8_t  dwc3_dbg_max_ep = 0u;         /* physical EP of the slowest completed cmd */
-__xdata uint8_t  dwc3_dbg_max_cmd = 0u;        /* DEPCMD bits 7:0 of the slowest completed cmd */
-__xdata uint16_t dwc3_dbg_max_polls = 0u;      /* polls needed by the slowest completed cmd */
+__xdata uint8_t  dwc3_dbg_cmd_timeouts;   /* wrap-around count of 50000-poll timeouts */
+__xdata uint8_t  dwc3_dbg_to_ep;          /* physical EP of the last timeout */
+__xdata uint8_t  dwc3_dbg_to_cmd;         /* DEPCMD bits 7:0 of the last timeout */
+__xdata uint8_t  dwc3_dbg_max_ep;         /* physical EP of the slowest completed cmd */
+__xdata uint8_t  dwc3_dbg_max_cmd;        /* DEPCMD bits 7:0 of the slowest completed cmd */
+__xdata uint16_t dwc3_dbg_max_polls;      /* polls needed by the slowest completed cmd */
 static __xdata uint16_t cmd_polls;
 
 void dwc3_ep_cmd(uint8_t ep, uint32_t cmd, uint32_t p0, uint32_t p1, uint32_t p2) {
@@ -226,7 +226,7 @@ typedef struct {
 
 static __xdata ep_xfer_t bulk;
 static __xdata ep_xfer_t isoch;
-static __xdata uint8_t bulk_clearstall_pending = 0;
+static __xdata uint8_t bulk_clearstall_pending;
 
 static void ep_reset(__xdata ep_xfer_t *x) {
     x->active = 0u;

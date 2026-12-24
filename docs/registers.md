@@ -189,10 +189,10 @@ Measured VBUS current with a locked 1080p60 input, pipeline idle (132 mA ungated
 * `0xF600`: bit 0 = latch scaler / video processing registers
 * **Pre-scaler (HDMI input → SDRAM):**
   * Shrinking horizontally (`0xF604` > `0xF606`), the pre-scaler writes at most **2048** px per line: 4K30 into a 2560-wide store lost everything right of x = 2048 with any `0xF601` filter; 2048 wide (stretched by the post-scaler) was whole. 1:1 has no such limit (2560 × 1440 pixel-exact), with `0xF038` bit 5 set.
-  * `0xF601`: horizontal filter (`0x47` for 1:1, `0x4B` for `1x < r < 2x`, `0x53` for `2x <= r < 4x` e.g. 1440p/4K30, `0x63` for `>= 4x`). The filtered modes (bit 3 set, e.g. `0x4B`, 4-tap with overshoot) delay the image by one output pixel; `0x43` is 2-tap and position-exact but softer. `video.c` compensates (`SC_H_PRE`: `mem_w + 1`, window starts 1 px early)
+  * `0xF601`: horizontal filter (`0x47` for 1:1, `0x4B` for `1x < r < 2x`, `0x53` for `2x <= r < 4x` e.g. 1440p/4K30, `0x63` for `>= 4x`). The filtered modes (bit 3 set, e.g. `0x4B`, 4-tap with overshoot) delay the image by one output pixel; `0x43` is 2-tap and position-exact but softer. `video_timing.c` compensates (`sc_h_pre`: `mem_w + 1`, window starts 1 px early)
   * `0xF602`–`0xF603`: H downscale ratio (`(in_w << 12) / mem_w`, LE; `0x1000` = 1:1)
   * `0xF604`–`0xF605`: `in_w` (LE), `0xF606`–`0xF607`: `mem_w` (LE)
-  * `0xF609`: vertical filter (`0x03` for 1:1, `0x00` for `1x < r < 4x`, `0x24` for `>= 4x`). Low 2 bits: `00` filtered (one output line late), `01` 2-tap (half a line late), `02` like `00`, `03` nearest (exact, aliased). `video.c` keeps `00` and compensates (`SC_V_PRE`: `mem_h + 1`, window starts 1 line early)
+  * `0xF609`: vertical filter (`0x03` for 1:1, `0x00` for `1x < r < 4x`, `0x24` for `>= 4x`). Low 2 bits: `00` filtered (one output line late), `01` 2-tap (half a line late), `02` like `00`, `03` nearest (exact, aliased). `video_timing.c` keeps `00` and compensates (`sc_v_pre`: `mem_h + 1`, window starts 1 line early)
   * `0xF60A`–`0xF60B`: V downscale ratio (`(in_h << 12) / mem_h`, LE; `0x1000` = 1:1)
   * `0xF60C`–`0xF60D`: `in_h` (LE), `0xF60E`–`0xF60F`: `mem_h` (LE)
   * `0xF618`–`0xF619`: Live detected input active pixel count (RO, reads `0x0780` = 1920 when locked to 1080p). It counts **after the programmed pre-scaler input setup** (`0xF604` / `0xF038` bit 5): 4K30 reads `0x0780`, and a 720 px input read `0x0168` (360) while the scaler was still set up for 4K. Reprogram the scaler from the HDMI RX size (`0xE14E`…) before trusting it.
@@ -206,7 +206,7 @@ Measured VBUS current with a locked 1080p60 input, pipeline idle (132 mA ungated
   * `0xF65B`–`0xF65C`: H upscale ratio (`(mem_w << 12) / out_w`, LE; `0x1000` = 1:1)
   * `0xF65D`–`0xF65E`: V upscale ratio (`(mem_h << 12) / out_h`, LE; `0x1000` = 1:1)
   * `0xF660`–`0xF661`: `out_w` (LE), `0xF662`–`0xF663`: `out_h` (LE)
-  * Vertical upscale output is one line late (row 0 = fill colour). A Win 0 taller than `out_h` corrupts the second output line, so `video.c` moves Win 0 up one line instead (`SC_V_POST`; the last line is lost)
+  * Vertical upscale output is one line late (row 0 = fill colour). A Win 0 taller than `out_h` corrupts the second output line, so `video_timing.c` moves Win 0 up one line instead (`sc_v_post`; the last line is lost)
   * `0xF65A`: bit 5 = horizontal nearest-neighbour, bit 6 = vertical nearest-neighbour, bits 1–2 garble the picture. No phase control (`0x00` = filtered)
   * `0xF668` / `0xF669` / `0xF66A`: Y / Cb / Cr of the fill outside the image window (pillarbox/letterbox bars). `0x10 0x80 0x80` = limited-range black (stock leaves `0xF668 = 0`)
   * `0xF030` bit 0 + `0xF032`–`0xF037`: stock sets these with a 4K input and runs the pre-scaler 1:1 on a 1920×1080 input (a front-end 2:1 decimation, `0xF038` bit 5 clear). Not understood yet: writing stock's values live garbled the picture

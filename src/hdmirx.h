@@ -49,10 +49,10 @@ uint8_t hdmirx_is_locked(void);
 /* Read detected HDMI active width/height from 0xE150/0xE168 (returns 1 if valid). Widths,
  * htot and the pixel clock below are in pixels: the mode detector counts TMDS clocks, which
  * deep colour (10/12/16-bit) makes 1.25 / 1.5 / 2x the pixel count, so they are scaled back. */
-uint8_t hdmirx_get_input_size(uint16_t *w, uint16_t *h);
+uint8_t hdmirx_get_input_size(__xdata uint16_t *w, __xdata uint16_t *h);
 
 /* Raw detected active size (any value, 0 when unknown) and input htot (0xE14E) */
-void     hdmirx_get_raw_size(uint16_t *w, uint16_t *h);
+void     hdmirx_get_raw_size(__xdata uint16_t *w, __xdata uint16_t *h);
 uint16_t hdmirx_get_input_htot(void);
 /* Detected total lines per frame (0xE170), active + blanking */
 uint16_t hdmirx_get_input_vtot(void);

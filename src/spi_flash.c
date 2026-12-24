@@ -26,14 +26,19 @@
 #define SPI_CMD_READ_UID    0x4Bu
 #define SPI_SR_WIP          0x01u
 
+/* Runs for every byte of a firmware update. The timeout counts in __data like delay_10us(): in XDATA it would be
+ * written back on every pass, depending on the compiler's version and flags */
 static uint8_t spi_xfer(uint8_t out) {
+    __data uint8_t i = 0u, left = 0u;       /* 256 * 256 polls */
     SPIDAT = out;
-    for (uint16_t t = 0; t < 30000u; t++) {
-        if (SPIF) {
-            SPIF = 1; /* write-1-to-clear (SETB 0xCF) */
-            return SPIDAT;
-        }
-    }
+    do {
+        do {
+            if (SPIF) {
+                SPIF = 1; /* write-1-to-clear (SETB 0xCF) */
+                return SPIDAT;
+            }
+        } while (--i);
+    } while (--left);
     return 0xFF;
 }
 
