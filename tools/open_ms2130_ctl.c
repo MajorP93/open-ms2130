@@ -417,10 +417,9 @@ static void hid_exit(void) { libusb_exit(NULL); }
 static int hid_claim(void) { return libusb_claim_interface(devh, HID_IF); }
 static void hid_release(void) { libusb_release_interface(devh, HID_IF); }
 static int retry_claim(int r) { return r != LIBUSB_ERROR_NO_DEVICE; }
-/* The errors libusb gives for a device that has left USB */
-static int hid_gone(int r) {
-    return r == LIBUSB_ERROR_NO_DEVICE || r == LIBUSB_ERROR_IO || r == LIBUSB_ERROR_PIPE;
-}
+/* The error libusb gives for a device that has left USB. IO and PIPE can also come from one
+   that is still there, so they don't count. */
+static int hid_gone(int r) { return r == LIBUSB_ERROR_NO_DEVICE; }
 static const char *hid_strerror(int r) { return libusb_strerror(r); }
 static void sleep_ms(long ms) {
     struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
@@ -648,7 +647,7 @@ static int usb2_cmd(int argc, char **argv, int argi) {
 static int restart_cmd(void) {
     uint8_t cmd[8] = { 0xB6, 0xFF, 0xFF, 0x01 }, resp[8], d[6];
     int r;
-    if ((r = read_page(0, d)) < 0) return r;
+    if ((r = read_page(0, d)) != 0) return r; /* also no reset after a reply that isn't ours */
     (void)hid_xfer(cmd, resp, 500); /* the card leaves USB: the answer never comes */
     sleep_ms(500);
     if ((r = read_page(0, d)) >= 0) {
