@@ -324,6 +324,7 @@ static __xdata uint8_t  src_lo = ACLK_NOM, src_duty;    /* pair src_lo + 1 for s
 
 static __xdata uint16_t edge_hold;   /* polls (0.1 s) until the next move, see edge_poll() */
 static __xdata uint8_t edge_calm;    /* polls since repeated samples were last seen */
+#define EDGE_CALM  20u               /* 2 s: they are over, and so is the wait for the next move */
 
 static void src_reset(void) {
     src_dbg_n = 0u;
@@ -439,7 +440,8 @@ static void src_steer(uint32_t ticks) {
     static __xdata int32_t want;
     static __xdata uint8_t i;
     if (edge_hold) edge_hold--;
-    if (edge_calm != 255u) edge_calm++;
+    if (edge_calm < EDGE_CALM) edge_calm++;
+    else edge_hold = 0u;
     if (aclk_dbg_on != 1u) { src_dbg_lock = 0u; return; }
     if (!src_dbg_lock) {
         if (src_dbg_n < SRC_MIN) return;
@@ -548,12 +550,12 @@ static void pkt_poll(void) {
  * that is exactly the one before, with steps of 64 or more to both sides. Four of those in 30 ms (a crossing
  * has 3..26 in 10 ms, noise and music mostly none), and the device clock moves on by half a sample.
  * That ends a crossing. If the repeats go on, they are in the audio (24 kHz sent as 48, nearest-neighbour
- * resampling), and every two moves cost a sample: after EDGE_ROW moves without calm in between, only one a minute.
+ * resampling), and every two moves cost a sample: after EDGE_ROW moves without calm in between, only one a minute, until
+ * they stop.
  */
 #define EDGE_WORDS 6u               /* samples read per main loop pass */
 #define EDGE_HITS  4u
 #define EDGE_ROW   3u
-#define EDGE_CALM  20u              /* polls (2 s) */
 #define EDGE_WAIT  600u
 __xdata uint8_t  edge_dbg_moves;    /* times the phase was moved (wrap-around) */
 __xdata uint8_t  edge_dbg_row;      /* moves without calm in between; EDGE_ROW = the audio repeats samples */

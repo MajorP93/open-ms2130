@@ -193,8 +193,8 @@ int main(void) {
             m = (uint8_t)(edge_dbg_moves - m);
             printf("%.1f kHz sent as 48: %u moves in 2 minutes\n", 48 * f[i], m);
             CHECK(m <= 6);
-            /* and a crossing is noticed again after it */
-            run(65, 1, 3e-4); m = edge_dbg_moves; edge_at = dev - src - floor(dev - src);
+            /* and a crossing is noticed again soon after it */
+            run(3, 1, 3e-4); m = edge_dbg_moves; edge_at = dev - src - floor(dev - src);
             run(10, 1, 3e-4); CHECK(edge_dbg_moves != m); edge_at = -1; run(10, 1, 3e-4);
         }
     }
