@@ -322,7 +322,8 @@ static __xdata int32_t  src_avg;    /* mean of src_per - 0xE160, 1/256 ticks x 3
 static __xdata uint8_t  src_shift, src_bad;
 static __xdata uint8_t  src_lo = ACLK_NOM, src_duty;    /* pair src_lo + 1 for src_duty / 256 of the time */
 
-static __xdata uint8_t edge_hold;    /* polls until the next move, see edge_poll() */
+static __xdata uint16_t edge_hold;   /* polls (0.1 s) until the next move, see edge_poll() */
+static __xdata uint8_t edge_calm;    /* polls since repeated samples were last seen */
 
 static void src_reset(void) {
     src_dbg_n = 0u;
@@ -438,6 +439,7 @@ static void src_steer(uint32_t ticks) {
     static __xdata int32_t want;
     static __xdata uint8_t i;
     if (edge_hold) edge_hold--;
+    if (edge_calm != 255u) edge_calm++;
     if (aclk_dbg_on != 1u) { src_dbg_lock = 0u; return; }
     if (!src_dbg_lock) {
         if (src_dbg_n < SRC_MIN) return;
@@ -448,6 +450,9 @@ static void src_steer(uint32_t ticks) {
         want *= (int32_t)ticks;
         src_dbg_phase -= want;
         src_dbg_phase += aclk_dev;
+        /* No SOFs for a while (USB asleep): the clocks have drifted apart by some samples. Any phase is as good
+         * as the old one, and going back there would cross the edge (edge_poll) once per sample. */
+        if (!aclk_valid) src_dbg_phase = 0;
     }
     /* back to the phase of the lock within ~0.5 s */
     want = src_dbg_q - (src_dbg_phase >> 10);
@@ -542,10 +547,16 @@ static void pkt_poll(void) {
  * phase between the two is not readable, but this shows in the samples in the USB SRAM: a stereo sample
  * that is exactly the one before, with steps of 64 or more to both sides. Four of those in 30 ms (a crossing
  * has 3..26 in 10 ms, noise and music mostly none), and the device clock moves on by half a sample.
+ * That ends a crossing. If the repeats go on, they are in the audio (24 kHz sent as 48, nearest-neighbour
+ * resampling), and every two moves cost a sample: after EDGE_ROW moves without calm in between, only one a minute.
  */
 #define EDGE_WORDS 6u               /* samples read per main loop pass */
 #define EDGE_HITS  4u
+#define EDGE_ROW   3u
+#define EDGE_CALM  20u              /* polls (2 s) */
+#define EDGE_WAIT  600u
 __xdata uint8_t  edge_dbg_moves;    /* times the phase was moved (wrap-around) */
+__xdata uint8_t  edge_dbg_row;      /* moves without calm in between; EDGE_ROW = the audio repeats samples */
 static __xdata uint8_t  edge_i, edge_hits, edge_win, edge_eq;
 static __xdata uint32_t edge_w, edge_p1;
 static __xdata uint32_t edge_p2;    /* the sample before edge_p1 */
@@ -588,9 +599,13 @@ static void edge_poll(void) {
         edge_i++;
     }
     if ((edge_i & 0x3Fu) >= 47u) edge_i = (edge_i & 0x40u) ^ 0x40u;     /* the other half; 47 samples are always there */
-    if (edge_hits >= EDGE_HITS && !edge_hold) {
+    if (edge_hits >= EDGE_HITS) {
         edge_hits = 0u;
-        edge_hold = 5u;             /* 0.5 s to get there */
+        if (edge_calm >= EDGE_CALM) edge_dbg_row = 0u;
+        edge_calm = 0u;
+        if (edge_hold) return;
+        if (edge_dbg_row < EDGE_ROW) edge_dbg_row++;
+        edge_hold = (edge_dbg_row < EDGE_ROW) ? 5u : EDGE_WAIT;     /* 0.5 s to get there */
         edge_dbg_moves++;
         src_dbg_phase += ADV_SAMPLE / 2;
     }

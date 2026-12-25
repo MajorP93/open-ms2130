@@ -48,8 +48,10 @@ static uint32_t trb[2]; static unsigned trb_i; static double next_pkt;
 static unsigned active, polls;
 static double frame_t(void) { return htot * (double)vtot * k_px / (tmds * (1 + src_ppm * 1e-6)); }
 
+static int asleep;                             /* no SOFs */
 static int uf_glitch;                          /* the next readings that are off by 220 ms */
-uint16_t dwc3_uframe(void) { t += 8e-6; if (uf_glitch && pkt_state_now() == 1 && trb[0] + trb[1] != 384 && !--uf_glitch) return (uint16_t)(((uint64_t)(t * 8000 * (1 + host_ppm * 1e-6)) + 1760) & 0x3FFF); return (uint16_t)((uint64_t)(t * 8000 * (1 + host_ppm * 1e-6)) & 0x3FFF); }
+uint16_t dwc3_uframe(void) { t += 8e-6; if (asleep) return 77; if (uf_glitch && pkt_state_now() == 1 && trb[0] + trb[1] != 384 && !--uf_glitch) return (uint16_t)(((uint64_t)(t * 8000 * (1 + host_ppm * 1e-6)) + 1760) & 0x3FFF); return (uint16_t)((uint64_t)(t * 8000 * (1 + host_ppm * 1e-6)) & 0x3FFF); }
+static double fresh = 1;                       /* new values per sample: below 1 the audio itself repeats some */
 static int right_only;                         /* the left channel doesn't change */
 static double edge_at = -1, in_edge;           /* where the clocks meet, as a fraction of a sample (-1: nowhere) */
 static int at_edge(void) { double f = dev - src - edge_at; f -= floor(f); return edge_at >= 0 && (f < 0.02 || f > 0.98); }
@@ -58,6 +60,9 @@ uint32_t dwc3_mem_read32(uint16_t a) {
     if (a == 0xF868 || a == 0xF878) return trb[a == 0xF878];
     CHECK((a >= 0xF000 && a < 0xF0C0) || (a >= 0xF200 && a < 0xF2C0));
     /* loud noise; at an edge one sample in ten is the one before */
+    static double acc;
+    if ((acc += fresh) < 1) return v * 0x10001u;
+    acc -= 1;
     if (!at_edge() || rand() % 10) v = (uint16_t)(rand() & 0x7FFF);
     return right_only ? (uint32_t)v << 16 | 0x1234u : v * 0x10001u;
 }
@@ -178,6 +183,31 @@ int main(void) {
     }
     right_only = 0;
     edge_at = -1;
+
+    /* Audio that repeats samples itself (24, 32 and 44.1 kHz as 48, nearest neighbour) is no crossing */
+    {
+        static const double f[] = { 0.5, 2 / 3.0, 0.91875 };
+        for (int i = 0; i < 3; i++) {
+            uint8_t m = edge_dbg_moves;
+            mode(148500, 2200, 1125, 1, 6144, 148500, 18, 18); fresh = f[i]; run(120, 10, 3e-4); fresh = 1;
+            m = (uint8_t)(edge_dbg_moves - m);
+            printf("%.1f kHz sent as 48: %u moves in 2 minutes\n", 48 * f[i], m);
+            CHECK(m <= 6);
+            /* and a crossing is noticed again after it */
+            run(65, 1, 3e-4); m = edge_dbg_moves; edge_at = dev - src - floor(dev - src);
+            run(10, 1, 3e-4); CHECK(edge_dbg_moves != m); edge_at = -1; run(10, 1, 3e-4);
+        }
+    }
+
+    /* The clocks drift apart while USB sleeps: no walk back over whole samples after it */
+    for (int s = 60; s <= 1800; s *= 5) {
+        double d;
+        mode(148500, 2200, 1125, 1, 6144, 148500, 18, 18); run(60, 30, 3e-4);
+        audio_stream_stop(); asleep = 1; run(s, 0, 3e-4); asleep = 0; next_pkt = t; audio_stream_start(0);
+        d = dev - src; run(20, 0, 3e-4); d -= dev - src;
+        printf("%d s without SOFs: device moved %.2f samples after it\n", s, fabs(d));
+        CHECK(fabs(d) < 0.5);
+    }
 
     /* One wrong USB time while a changed packet is counted must not start a long row of changed packets */
     {
