@@ -401,9 +401,17 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         wchar_t w[128];
         char sn[64] = "";
         if (a.ProductID == PID_MS2131) {   /* skip MS2131 cards still on the stock firmware */
-            char mf[32] = "";
-            if (HidD_GetManufacturerString(h, w, sizeof(w))) utf8_of(w, mf, sizeof(mf));
-            if (strcmp(mf, "open-ms2130") != 0) {
+            /* An unreadable card could be a second open-ms2130 stick. */
+            if (!HidD_GetManufacturerString(h, w, sizeof(w)) || !w[0]) {
+                CloseHandle(h);
+                free(d);
+                if (only) {
+                    err = -(int)ERROR_INVALID_DATA;
+                    break;
+                }
+                continue;
+            }
+            if (wcscmp(w, L"open-ms2130") != 0) {
                 CloseHandle(h);
                 free(d);
                 continue;
@@ -511,8 +519,16 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         }
         if (dd.idProduct == PID_MS2131) {   /* skip MS2131 cards still on the stock firmware */
             char mf[32] = "";
-            if (dd.iManufacturer)
-                libusb_get_string_descriptor_ascii(h, dd.iManufacturer, (unsigned char *)mf, sizeof(mf));
+            int len = dd.iManufacturer
+                ? libusb_get_string_descriptor_ascii(h, dd.iManufacturer, (unsigned char *)mf, sizeof(mf)) : 0;
+            if (len <= 0 || !mf[0]) {
+                libusb_close(h);
+                if (!only) continue;
+                fprintf(stderr, "Cannot identify MS2131 manufacturer. Choose a stick with -s or -i.\n");
+                if (ret == 0) libusb_close(devh);
+                libusb_free_device_list(list, 1);
+                return -1;
+            }
             if (strcmp(mf, "open-ms2130") != 0) {
                 libusb_close(h);
                 continue;

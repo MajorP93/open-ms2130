@@ -16,6 +16,8 @@
 #define LOG_MAX 256
 #define SENT_MAX 0x40000                /* above the longest flashread; the stick leaves USB there */
 static int sim_n = 1, sim_lists, sim_list_errors, n_sent;   /* errors: the next lists that fail */
+static int sim_ms2131;                  /* one-based device number, 0 for none */
+static const char *sim_maker;            /* NULL simulates a failed manufacturer read */
 static unsigned sim_locked;             /* bit n: stick n cannot be opened */
 static struct { int dev; uint8_t c[8]; } sent[LOG_MAX];
 static uint8_t reply[8], staged[256], live_edid[256], page_buf[256], cfg[2][16];
@@ -66,9 +68,12 @@ static ssize_t sim_list(libusb_context *c, libusb_device ***l) {
     return sim_n;
 }
 static int sim_desc(libusb_device *d, struct libusb_device_descriptor *dd) {
-    (void)d;
     memset(dd, 0, sizeof *dd);
     dd->idVendor = 0x345F; dd->idProduct = 0x2130; dd->iSerialNumber = 3;
+    if ((intptr_t)d == sim_ms2131) {
+        dd->idProduct = 0x2131;
+        dd->iManufacturer = 1;
+    }
     return 0;
 }
 static int sim_open(libusb_device *d, libusb_device_handle **h) {
@@ -77,7 +82,7 @@ static int sim_open(libusb_device *d, libusb_device_handle **h) {
     return 0;
 }
 static int sim_string(libusb_device_handle *h, uint8_t i, unsigned char *b, int n) {
-    (void)i;
+    if (i == 1) return sim_maker ? snprintf((char *)b, (size_t)n, "%s", sim_maker) : LIBUSB_ERROR_IO;
     return snprintf((char *)b, (size_t)n, "SIM%d", (int)(intptr_t)h - 1);
 }
 
@@ -200,6 +205,23 @@ static void test_locked_stick(void) {
     CHECK(run("settings reset") == 0 && count(0, 0xA2, 0xFE) == 1);
 }
 
+/* An unreadable MS2131 manufacturer does not establish that the card runs stock firmware. */
+static void test_ms2131_manufacturer(void) {
+    sim_n = 2;
+    for (sim_ms2131 = 1; sim_ms2131 <= 2; sim_ms2131++) {
+        sim_maker = NULL;
+        CHECK(run("settings reset") == 1 && n_sent == 0);
+        sim_maker = "";
+        CHECK(run("settings reset") == 1 && n_sent == 0);
+        sim_maker = "open-ms2130";
+        CHECK(run("settings reset") == 1 && n_sent == 0);
+        sim_maker = "Stock";
+        CHECK(run("settings reset") == 0 && count(2 - sim_ms2131, 0xA2, 0xFE) == 1);
+    }
+    sim_ms2131 = 0;
+    sim_n = 1;
+}
+
 /* A list of the sticks that fails opens none, also when a second list would work */
 static void test_list_error(void) {
     int code;
@@ -262,6 +284,7 @@ int main(void) {
 
     test_several_sticks();
     test_locked_stick();
+    test_ms2131_manufacturer();
     test_list_error();
     test_one_list();
     remove(name);
