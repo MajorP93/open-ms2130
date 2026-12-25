@@ -1,0 +1,293 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * The command line of tools/open_ms2130_ctl.c against simulated sticks: libusb is replaced by the
+ * functions below, which log every SET_REPORT with the stick it went to. Checks which stick a
+ * command reaches when several are connected or cannot be listed, and that wrong arguments send
+ * nothing.
+ */
+#include <libusb.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+/* --- the simulated sticks (the subset of usb_hid.c the commands below need) --- */
+#define LOG_MAX 256
+#define SENT_MAX 0x40000                /* above the longest flashread; the stick leaves USB there */
+static int sim_n = 1, sim_lists, sim_list_errors, n_sent;   /* errors: the next lists that fail */
+static int sim_ms2131;                  /* one-based device number, 0 for none */
+static const char *sim_maker;            /* NULL simulates a failed manufacturer read */
+static unsigned sim_locked;             /* bit n: stick n cannot be opened */
+static struct { int dev; uint8_t c[8]; } sent[LOG_MAX];
+static uint8_t reply[8], staged[256], live_edid[256], page_buf[256], cfg[2][16];
+
+static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint16_t value, uint16_t index,
+                        unsigned char *d, uint16_t len, unsigned timeout) {
+    const uint8_t *c = d;
+    (void)req; (void)value; (void)timeout;
+    if (index != 4 || len != 8) return LIBUSB_ERROR_PIPE;
+    if (type & 0x80) { memcpy(d, reply, 8); return 8; }
+    if (n_sent >= SENT_MAX) return LIBUSB_ERROR_NO_DEVICE;
+    if (n_sent < LOG_MAX) { sent[n_sent].dev = (int)(intptr_t)h - 1; memcpy(sent[n_sent].c, c, 8); }
+    n_sent++;
+    memset(reply, 0, 8);
+    reply[0] = c[0];
+    reply[1] = c[1];
+    switch (c[0]) {
+    case 0xA1: if (c[1] == 4) reply[2] = 17; break;         /* status protocol 17, everything else 0 */
+    case 0xA2:
+        if (c[1] == 0xFE) { if (c[2]) memset(cfg[1], 0xFF, 16); reply[2] = 1; }
+        else { if (c[2]) cfg[c[1] >> 7][c[1] & 15] = c[3]; reply[2] = cfg[c[1] >> 7][c[1] & 15]; }
+        reply[3] = 1;
+        break;
+    case 0xA3:
+        if (c[1] == 0x01) { for (int i = 0; i < 5 && c[2] + i < 256; i++) staged[c[2] + i] = c[3 + i]; reply[2] = c[2]; }
+        else if (c[1] == 0x02 || c[1] == 0x04) {
+            reply[2] = c[2];
+            for (int i = 0; i < 5; i++) reply[3 + i] = (c[1] == 0x02 ? live_edid : staged)[(uint8_t)(c[2] + i)];
+        } else if (c[1] == 0x03) { if (!(c[2] & 1)) memcpy(live_edid, staged, 256); reply[2] = 0; }
+        break;
+    case 0xF7:                                              /* flash content: the low address byte */
+        if (c[1]) for (int i = 0; i < 256; i++) page_buf[i] = (uint8_t)(c[4] + i);
+        else memcpy(reply, page_buf + (c[6] & 0xF8), 8);
+        break;
+    default: reply[0] = 0; break;
+    }
+    return 8;
+}
+
+static ssize_t sim_list(libusb_context *c, libusb_device ***l) {
+    static libusb_device *devs[5];
+    (void)c;
+    sim_lists++;
+    if (sim_list_errors > 0) { sim_list_errors--; return LIBUSB_ERROR_IO; }
+    for (int i = 0; i < sim_n; i++) devs[i] = (libusb_device *)(intptr_t)(i + 1);
+    devs[sim_n] = NULL;
+    *l = devs;
+    return sim_n;
+}
+static int sim_desc(libusb_device *d, struct libusb_device_descriptor *dd) {
+    memset(dd, 0, sizeof *dd);
+    dd->idVendor = 0x345F; dd->idProduct = 0x2130; dd->iSerialNumber = 3;
+    if ((intptr_t)d == sim_ms2131) {
+        dd->idProduct = 0x2131;
+        dd->iManufacturer = 1;
+    }
+    return 0;
+}
+static int sim_open(libusb_device *d, libusb_device_handle **h) {
+    if (sim_locked >> ((int)(intptr_t)d - 1) & 1) return LIBUSB_ERROR_ACCESS;
+    *h = (libusb_device_handle *)d;
+    return 0;
+}
+static int sim_string(libusb_device_handle *h, uint8_t i, unsigned char *b, int n) {
+    if (i == 1) return sim_maker ? snprintf((char *)b, (size_t)n, "%s", sim_maker) : LIBUSB_ERROR_IO;
+    return snprintf((char *)b, (size_t)n, "SIM%d", (int)(intptr_t)h - 1);
+}
+
+#define libusb_control_transfer sim_transfer
+#define libusb_get_device_list sim_list
+#define libusb_free_device_list(l, u) (void)(l)
+#define libusb_get_device_descriptor sim_desc
+#define libusb_open sim_open
+#define libusb_close(h) (void)(h)
+#define libusb_get_string_descriptor_ascii sim_string
+#define libusb_set_auto_detach_kernel_driver(h, v) (void)(h)
+#define libusb_claim_interface(h, i) 0
+#define libusb_release_interface(h, i) (void)(h)
+#define libusb_get_bus_number(d) 1
+#define libusb_get_device_address(d) ((int)(intptr_t)(d))
+#define libusb_init(c) 0
+#define libusb_exit(c) (void)0
+#define libusb_strerror(e) ((void)(e), "simulated")
+#define main ctl_main
+#include "../tools/open_ms2130_ctl.c"
+#undef main
+
+static int failed;
+static FILE *report;
+#define CHECK(x) do { if (!(x)) { fprintf(report, "FAILED line %d: %s\n", __LINE__, #x); failed = 1; } } while (0)
+static char name[160];
+
+/* Run one command line (words separated by single spaces); returns the exit code */
+static int run(const char *line) {
+    static char buf[256];
+    char *argv[12] = { (char *)"ctl" };
+    int argc = 1;
+    snprintf(buf, sizeof buf, "%s", line);
+    for (char *w = strtok(buf, " "); w && argc < 12; w = strtok(NULL, " ")) argv[argc++] = w;
+    n_sent = sim_lists = 0;
+    devh = NULL;
+    return ctl_main(argc, argv);
+}
+
+/* SET_REPORTs with this opcode and second byte (-1 = any) that went to a stick (-1 = any) */
+static int count(int dev, int op, int sub) {
+    int n = 0;
+    for (int i = 0; i < n_sent && i < LOG_MAX; i++)
+        if ((dev < 0 || sent[i].dev == dev) && (op < 0 || sent[i].c[0] == op) && (sub < 0 || sent[i].c[1] == sub)) n++;
+    return n;
+}
+
+static void test_several_sticks(void) {
+    sim_n = 2;
+    /* No choice: nothing is sent, also not by the forms that only show */
+    CHECK(run("settings reset") == 1 && n_sent == 0);
+    CHECK(run("pillarbox off --save") == 1 && n_sent == 0);
+    CHECK(run("latency") == 1 && n_sent == 0);
+    CHECK(run("edid default --save") == 1 && n_sent == 0);
+    CHECK(run("flashread 0 10") == 1 && n_sent == 0);
+    CHECK(run("restart") == 1 && n_sent == 0);
+    /* A choice that is no number, or two choices */
+    CHECK(run("-i abc settings reset") == 1 && n_sent == 0);
+    CHECK(run("-i 1x pillarbox off --save") == 1 && n_sent == 0);
+    CHECK(run("-i -1 settings reset") == 1 && n_sent == 0);
+    CHECK(run("-s SIM1 -i 0 latency low") == 1 && n_sent == 0);
+    CHECK(run("-i 2 settings reset") == 1 && n_sent == 0);
+    CHECK(run("-s SIM2 settings reset") == 1 && n_sent == 0);
+    /* The chosen stick gets the command, the other one nothing */
+    CHECK(run("-i 1 settings reset") == 0 && count(1, 0xA2, 0xFE) == 1 && count(0, -1, -1) == 0);
+    CHECK(run("-s SIM1 latency low") == 0 && count(1, 0xA2, CFG_LOW_LATENCY) == 1 && count(0, -1, -1) == 0);
+    CHECK(run("-i 0 pillarbox off --save") == 0 && count(0, 0xA2, CFG_PILLARBOX | CFG_SAVED) == 1 && count(1, -1, -1) == 0);
+    CHECK(run("-s SIM0 settings") == 0 && n_sent > 0 && count(1, -1, -1) == 0);
+    /* Commands that only read status still take the first stick */
+    CHECK(run("status") == 0 && n_sent > 0 && count(1, -1, -1) == 0 && count(-1, 0xA1, -1) == n_sent);
+    CHECK(run("json") == 0 && n_sent > 0 && count(1, -1, -1) == 0);
+    CHECK(run("version") == 0 && n_sent > 0 && count(1, -1, -1) == 0);
+    CHECK(run("-i 1 status") == 0 && n_sent > 0 && count(0, -1, -1) == 0);
+    CHECK(run("list") == 0 && n_sent == 0);
+    /* One stick needs no choice */
+    sim_n = 1;
+    CHECK(run("settings reset") == 0 && count(0, 0xA2, 0xFE) == 1);
+    CHECK(run("-i 0 settings reset") == 0 && count(0, 0xA2, 0xFE) == 1);
+    CHECK(run("-i 1 settings reset") == 1 && n_sent == 0);
+    sim_n = 0;
+    CHECK(run("settings reset") == 1 && run("status") == 1);
+}
+
+/* How often the tool's messages of one command line have this text */
+static int messages(const char *line, const char *text, int *code) {
+    static char buf[4096];
+    size_t n = 0;
+    int found = 0;
+    FILE *f;
+    if (!freopen(name, "w", stderr)) return -1;
+    *code = run(line);
+    if (!freopen("/dev/null", "w", stderr)) return -1;
+    if ((f = fopen(name, "rb")) != NULL) {
+        n = fread(buf, 1, sizeof buf - 1, f);
+        fclose(f);
+    }
+    buf[n] = '\0';
+    for (const char *p = buf; (p = strstr(p, text)) != NULL; p++) found++;
+    return found;
+}
+
+/* A stick that cannot be opened is still one of several, and is reported once */
+static void test_locked_stick(void) {
+    int code;
+    sim_n = 2;
+    sim_locked = 1;
+    CHECK(messages("settings reset", "Several sticks", &code) == 1 && code == 1 && n_sent == 0);
+    CHECK(messages("settings reset", "cannot open", &code) == 0);
+    CHECK(run("pillarbox off --save") == 1 && n_sent == 0);
+    /* Chosen, or a command that only reads: the one that opens, as listed */
+    CHECK(messages("-i 0 settings reset", "cannot open", &code) == 1 && code == 0);
+    CHECK(count(1, 0xA2, 0xFE) == 1 && count(0, -1, -1) == 0);
+    CHECK(messages("status", "cannot open", &code) == 1 && code == 0 && n_sent > 0 && count(0, -1, -1) == 0);
+    CHECK(run("-i 1 settings reset") == 1 && n_sent == 0);
+    /* The only stick cannot be opened: one message, no question */
+    sim_n = 1;
+    CHECK(messages("settings reset", "cannot open", &code) == 1 && code == 1 && n_sent == 0);
+    CHECK(messages("settings reset", "Several sticks", &code) == 0);
+    sim_locked = 0;
+    CHECK(run("settings reset") == 0 && count(0, 0xA2, 0xFE) == 1);
+}
+
+/* An unreadable MS2131 manufacturer does not establish that the card runs stock firmware. */
+static void test_ms2131_manufacturer(void) {
+    sim_n = 2;
+    for (sim_ms2131 = 1; sim_ms2131 <= 2; sim_ms2131++) {
+        sim_maker = NULL;
+        CHECK(run("settings reset") == 1 && n_sent == 0);
+        sim_maker = "";
+        CHECK(run("settings reset") == 1 && n_sent == 0);
+        sim_maker = "open-ms2130";
+        CHECK(run("settings reset") == 1 && n_sent == 0);
+        sim_maker = "Stock";
+        CHECK(run("settings reset") == 0 && count(2 - sim_ms2131, 0xA2, 0xFE) == 1);
+    }
+    sim_ms2131 = 0;
+    sim_n = 1;
+}
+
+/* A list of the sticks that fails opens none, also when a second list would work */
+static void test_list_error(void) {
+    int code;
+    sim_n = 2;
+    sim_list_errors = 1;
+    CHECK(messages("settings reset", "Cannot list", &code) == 1 && code == 1 && n_sent == 0 && sim_lists == 1);
+    sim_list_errors = 1;
+    CHECK(run("pillarbox off --save") == 1 && n_sent == 0);
+    sim_list_errors = 1;
+    CHECK(run("-i 1 settings reset") == 1 && n_sent == 0 && sim_lists == 1);
+    sim_list_errors = 1;
+    CHECK(run("-s SIM1 settings reset") == 1 && n_sent == 0);
+    sim_list_errors = 1;
+    CHECK(messages("status", "Cannot list", &code) == 1 && code == 1 && n_sent == 0);
+    sim_list_errors = 1;
+    CHECK(run("list") == 1 && n_sent == 0);
+    sim_n = 1;
+    sim_list_errors = 1;
+    CHECK(messages("settings reset", "Cannot list", &code) == 1 && code == 1 && n_sent == 0 && sim_lists == 1);
+    sim_list_errors = 1;
+    CHECK(run("-i 0 settings reset") == 1 && n_sent == 0);
+    CHECK(sim_list_errors == 0);
+}
+
+/* The stick is opened from the list that showed it is the only one, or the chosen one */
+static void test_one_list(void) {
+    sim_n = 1;
+    CHECK(run("settings reset") == 0 && count(0, 0xA2, 0xFE) == 1 && sim_lists == 1);
+    CHECK(run("latency") == 0 && n_sent > 0 && sim_lists == 1);
+    CHECK(run("status") == 0 && n_sent > 0 && sim_lists == 1);
+    sim_n = 2;
+    CHECK(run("settings reset") == 1 && n_sent == 0 && sim_lists == 1);
+    CHECK(run("-i 1 settings reset") == 0 && count(1, 0xA2, 0xFE) == 1 && sim_lists == 1);
+    sim_locked = 2;
+    CHECK(run("settings reset") == 1 && n_sent == 0 && sim_lists == 1);
+    sim_locked = 0;
+    sim_n = 1;
+}
+
+int main(void) {
+    const char *dir = getenv("TMPDIR");
+    int fd;
+    if (!dir || !dir[0]) dir = "/tmp";
+    if (strchr(dir, ' ') || snprintf(name, sizeof name, "%s/ctl_testXXXXXX", dir) >= (int)sizeof name) {
+        fprintf(stderr, "ctl_test: TMPDIR is too long or has a space: %s\n", dir);
+        return 1;
+    }
+    if ((fd = mkstemp(name)) < 0) {
+        perror(name);
+        return 1;
+    }
+    close(fd);
+    report = fdopen(dup(1), "w");           /* the tool's own messages are not shown */
+    if (!report || !freopen("/dev/null", "w", stdout) || !freopen("/dev/null", "w", stderr)) {
+        perror("ctl_test: cannot redirect the output");
+        remove(name);
+        return 1;
+    }
+    memset(cfg, 0xFF, sizeof cfg);
+
+    test_several_sticks();
+    test_locked_stick();
+    test_ms2131_manufacturer();
+    test_list_error();
+    test_one_list();
+    remove(name);
+    if (!failed) fputs("ctl: all tests passed\n", report);
+    return failed;
+}

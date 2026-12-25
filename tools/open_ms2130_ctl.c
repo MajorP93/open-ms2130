@@ -112,7 +112,8 @@ static uint32_t le32(const uint8_t *p) {
  * Transport. Every function returns < 0 on a transport error (libusb error code, or minus the
  * Win32 error code), so the callers and hid_strerror() don't care which one is built:
  *   hid_init / hid_exit     library setup (no-op on Windows)
- *   open_device             find and open a stick (see below), hid_close undoes it
+ *   open_device             find and open a stick (see below), hid_close undoes it; -2 when
+ *                           several are connected and none was chosen, with nothing opened
  *   hid_xfer                one SET_REPORT + GET_REPORT feature pair (8 data bytes each)
  *   hid_claim / hid_release hold IF 4 only while talking, so `watch` leaves gaps for llmon
  *                           (Windows: a per-device mutex shared by cooperating clients)
@@ -310,8 +311,44 @@ static int is_if4(const wchar_t *path) {
     return wcsstr(low, L"&mi_04") != NULL;
 }
 
-/* Open the stick whose iSerial matches `serial` (if given), else the index-th stick. exclusive:
-   no other program may open the interface meanwhile (fails if one has it open already). */
+static int last_error(void) {
+    DWORD e = GetLastError();
+    return -(int)(e ? e : ERROR_GEN_FAILURE);
+}
+
+/* Open the HID interface at `path` (of the stick with serial `sn`) and take its mutex. */
+static int open_path(const wchar_t *path, const char *sn, int exclusive) {
+    devh = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, exclusive ? 0 : FILE_SHARE_READ | FILE_SHARE_WRITE,
+                       NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    if (devh == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "Stick %s: cannot open its HID interface: %s\n", sn, hid_strerror(-(int)GetLastError()));
+        return -1;
+    }
+    PHIDP_PREPARSED_DATA pp;
+    HIDP_CAPS caps;
+    if (HidD_GetPreparsedData(devh, &pp)) {
+        if (HidP_GetCaps(pp, &caps) == HIDP_STATUS_SUCCESS && caps.FeatureReportByteLength >= 9
+            && caps.FeatureReportByteLength <= HID_REPORT_MAX)
+            report_len = caps.FeatureReportByteLength;
+        HidD_FreePreparsedData(pp);
+    }
+    device_mutex = open_mutex(path);
+    int r = device_mutex ? hid_claim() : -(int)GetLastError();
+    if (r < 0) {
+        fprintf(stderr, "Stick %s: %s\n", sn, hid_strerror(r));
+        if (device_mutex) CloseHandle(device_mutex);
+        device_mutex = NULL;
+        CloseHandle(devh);
+        devh = INVALID_HANDLE_VALUE;
+        return -1;
+    }
+    return 0;
+}
+
+/* Open the stick whose iSerial matches `serial` (if given), else the index-th stick; index < 0:
+   the only stick, and none (-2) when several are connected. All from one listing, and a listing
+   that fails opens nothing. exclusive: no other program may open the interface meanwhile (fails
+   if one has it open already). list_only: print the sticks instead. */
 static int open_device(const char *serial, int index, int list_only, int exclusive) {
     GUID guid;
     HidD_GetHidGuid(&guid);
@@ -322,15 +359,32 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
     }
     SP_DEVICE_INTERFACE_DATA ifd;
     ifd.cbSize = sizeof(ifd);
-    int seen = 0, ret = -1, failed = 0;
-    for (DWORD i = 0; ret != 0 && !failed && SetupDiEnumDeviceInterfaces(set, NULL, &guid, i, &ifd); i++) {
+    SP_DEVICE_INTERFACE_DETAIL_DATA_W *pick = NULL;
+    char pick_sn[64] = "";
+    int seen = 0, ret = -1, err = 0, only = !serial && index < 0 && !list_only;
+    for (DWORD i = 0; !pick || only; i++) {
+        if (!SetupDiEnumDeviceInterfaces(set, NULL, &guid, i, &ifd)) {
+            if (GetLastError() != ERROR_NO_MORE_ITEMS) err = last_error();
+            break;
+        }
         DWORD need = 0;
         SetupDiGetDeviceInterfaceDetailW(set, &ifd, NULL, 0, &need, NULL);
-        if (!need) continue;
+        if (!need) {
+            err = last_error();
+            break;
+        }
         SP_DEVICE_INTERFACE_DETAIL_DATA_W *d = malloc(need);
-        if (!d) break;
+        if (!d) {
+            err = -(int)ERROR_NOT_ENOUGH_MEMORY;
+            break;
+        }
         d->cbSize = sizeof(*d);
-        if (!SetupDiGetDeviceInterfaceDetailW(set, &ifd, d, need, NULL, NULL) || !is_if4(d->DevicePath)) {
+        if (!SetupDiGetDeviceInterfaceDetailW(set, &ifd, d, need, NULL, NULL)) {
+            err = last_error();
+            free(d);
+            break;
+        }
+        if (!is_if4(d->DevicePath)) {
             free(d);
             continue;
         }
@@ -347,9 +401,17 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         wchar_t w[128];
         char sn[64] = "";
         if (a.ProductID == PID_MS2131) {   /* skip MS2131 cards still on the stock firmware */
-            char mf[32] = "";
-            if (HidD_GetManufacturerString(h, w, sizeof(w))) utf8_of(w, mf, sizeof(mf));
-            if (strcmp(mf, "open-ms2130") != 0) {
+            /* An unreadable card could be a second open-ms2130 stick. */
+            if (!HidD_GetManufacturerString(h, w, sizeof(w)) || !w[0]) {
+                CloseHandle(h);
+                free(d);
+                if (only) {
+                    err = -(int)ERROR_INVALID_DATA;
+                    break;
+                }
+                continue;
+            }
+            if (wcscmp(w, L"open-ms2130") != 0) {
                 CloseHandle(h);
                 free(d);
                 continue;
@@ -359,45 +421,26 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         CloseHandle(h);
         if (list_only) {
             printf("%d: serial %s\n", seen, sn);
-        } else if (serial ? strcmp(sn, serial) == 0 : seen == index) {
-            devh = CreateFileW(d->DevicePath, GENERIC_READ | GENERIC_WRITE,
-                               exclusive ? 0 : FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
-                               FILE_FLAG_OVERLAPPED, NULL);
-            if (devh == INVALID_HANDLE_VALUE) {
-                fprintf(stderr, "Stick %s: cannot open its HID interface: %s\n", sn,
-                        hid_strerror(-(int)GetLastError()));
-                failed = 1;
-            } else {
-                PHIDP_PREPARSED_DATA pp;
-                HIDP_CAPS caps;
-                if (HidD_GetPreparsedData(devh, &pp)) {
-                    if (HidP_GetCaps(pp, &caps) == HIDP_STATUS_SUCCESS && caps.FeatureReportByteLength >= 9
-                        && caps.FeatureReportByteLength <= HID_REPORT_MAX)
-                        report_len = caps.FeatureReportByteLength;
-                    HidD_FreePreparsedData(pp);
-                }
-                device_mutex = open_mutex(d->DevicePath);
-                int r = device_mutex ? hid_claim() : -(int)GetLastError();
-                if (r < 0) {
-                    fprintf(stderr, "Stick %s: %s\n", sn, hid_strerror(r));
-                    if (device_mutex) CloseHandle(device_mutex);
-                    device_mutex = NULL;
-                    CloseHandle(devh);
-                    devh = INVALID_HANDLE_VALUE;
-                    failed = 1;
-                } else {
-                    ret = 0;
-                }
-            }
+        } else if (!pick && (serial ? strcmp(sn, serial) == 0 : seen == (only ? 0 : index))) {
+            pick = d;   /* opened below, once the listing is complete */
+            memcpy(pick_sn, sn, sizeof(pick_sn));
         }
         seen++;
-        free(d);
+        if (d != pick) free(d);
     }
     SetupDiDestroyDeviceInfoList(set);
-    if (list_only) return seen ? 0 : -1;
-    if (ret != 0 && !failed)
+    if (err)
+        fprintf(stderr, "Cannot list HID devices: %s\n", hid_strerror(err));
+    else if (list_only)
+        ret = seen ? 0 : -1;
+    else if (only && seen > 1)
+        ret = -2;
+    else if (pick)
+        ret = open_path(pick->DevicePath, pick_sn, exclusive);
+    else
         fprintf(stderr, "No matching %04x:%04x or %04x:%04x (open-ms2130) device (found %d)\n", VID, PID, VID,
                 PID_MS2131, seen);
+    free(pick);
     return ret;
 }
 
@@ -442,15 +485,21 @@ static int hid_xfer(const uint8_t cmd[8], uint8_t resp[8], unsigned timeout_ms) 
     return r < 0 ? r : 0;
 }
 
-/* Open the stick whose iSerial matches `serial` (if given), else the index-th stick. The claim
-   is always exclusive among libusb programs, so `exclusive` changes nothing here. */
+/* Open the stick whose iSerial matches `serial` (if given), else the index-th stick; index < 0:
+   the only stick, and none (-2) when several are connected, with the ones that cannot be
+   opened. All from one listing, and a listing that fails opens nothing. The claim is always
+   exclusive among libusb programs, so `exclusive` changes nothing here.
+   list_only: print the sticks instead. */
 static int open_device(const char *serial, int index, int list_only, int exclusive) {
     (void)exclusive;
-    libusb_device **list;
+    libusb_device **list, *locked = NULL;
     ssize_t n = libusb_get_device_list(NULL, &list);
-    int seen = 0, ret = -1;
-    if (n < 0) return -1;
-    for (ssize_t i = 0; i < n && ret != 0; i++) {
+    int seen = 0, n_locked = 0, ret = -1, only = !serial && index < 0 && !list_only;
+    if (n < 0) {
+        fprintf(stderr, "Cannot list USB devices: %s\n", libusb_strerror((int)n));
+        return -1;
+    }
+    for (ssize_t i = 0; i < n && (ret != 0 || only); i++) {
         struct libusb_device_descriptor dd;
         libusb_device_handle *h;
         char sn[64] = "";
@@ -458,14 +507,28 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
             || (dd.idProduct != PID && dd.idProduct != PID_MS2131))
             continue;
         if (libusb_open(list[i], &h) != 0) {
-            fprintf(stderr, "bus %u addr %u: cannot open (permissions?)\n",
-                    libusb_get_bus_number(list[i]), libusb_get_device_address(list[i]));
+            /* Counted as attached, so that it makes "several"; else its message comes below */
+            if (only) {
+                locked = list[i];
+                n_locked++;
+            } else {
+                fprintf(stderr, "bus %u addr %u: cannot open (permissions?)\n",
+                        libusb_get_bus_number(list[i]), libusb_get_device_address(list[i]));
+            }
             continue;
         }
         if (dd.idProduct == PID_MS2131) {   /* skip MS2131 cards still on the stock firmware */
             char mf[32] = "";
-            if (dd.iManufacturer)
-                libusb_get_string_descriptor_ascii(h, dd.iManufacturer, (unsigned char *)mf, sizeof(mf));
+            int len = dd.iManufacturer
+                ? libusb_get_string_descriptor_ascii(h, dd.iManufacturer, (unsigned char *)mf, sizeof(mf)) : 0;
+            if (len <= 0 || !mf[0]) {
+                libusb_close(h);
+                if (!only) continue;
+                fprintf(stderr, "Cannot identify MS2131 manufacturer. Choose a stick with -s or -i.\n");
+                if (ret == 0) libusb_close(devh);
+                libusb_free_device_list(list, 1);
+                return -1;
+            }
             if (strcmp(mf, "open-ms2130") != 0) {
                 libusb_close(h);
                 continue;
@@ -477,7 +540,7 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
             printf("%d: bus %u addr %u serial %s\n", seen, libusb_get_bus_number(list[i]),
                    libusb_get_device_address(list[i]), sn);
             libusb_close(h);
-        } else if (serial ? strcmp(sn, serial) == 0 : seen == index) {
+        } else if (ret != 0 && (serial ? strcmp(sn, serial) == 0 : seen == (only ? 0 : index))) {
             devh = h;
             ret = 0;
         } else {
@@ -485,6 +548,14 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         }
         seen++;
     }
+    if (only && seen + n_locked > 1) {
+        if (ret == 0) libusb_close(devh);
+        libusb_free_device_list(list, 1);
+        return -2;
+    }
+    if (locked)
+        fprintf(stderr, "bus %u addr %u: cannot open (permissions?)\n", libusb_get_bus_number(locked),
+                libusb_get_device_address(locked));
     libusb_free_device_list(list, 1);
     if (list_only) return seen ? 0 : -1;
     if (ret != 0) {
@@ -1480,6 +1551,8 @@ static void usage(const char *p) {
         "  json          Same as status, as one JSON object\n"
         "  watch [ms]    Re-print status every ms milliseconds (default 1000, min 100)\n"
         "  list          List connected sticks with their serial numbers\n"
+        "                With several sticks, only status, json, watch, flash and version work\n"
+        "                without -s or -i (on the first stick)\n"
         "  flash         Read the SPI flash JEDEC ID and Unique ID live (debug op 0xDA)\n"
         "  version       Print the firmware git build ID\n"
         "  flashread ADDR LEN\n"
@@ -1534,13 +1607,18 @@ static void usage(const char *p) {
 
 int main(int argc, char **argv) {
     const char *serial = NULL;
-    int index = 0, argi = 1, ret = 0;
+    int index = -1, argi = 1, ret = 0;
     while (argi + 1 < argc && argv[argi][0] == '-') {
         if (strcmp(argv[argi], "-s") == 0) serial = argv[argi + 1];
-        else if (strcmp(argv[argi], "-i") == 0) index = atoi(argv[argi + 1]);
-        else { usage(argv[0]); return 1; }
+        else if (strcmp(argv[argi], "-i") == 0) {
+            char *end;
+            long v = strtol(argv[argi + 1], &end, 10);
+            if (end == argv[argi + 1] || *end != '\0' || v < 0 || v != (int)v) { usage(argv[0]); return 1; }
+            index = (int)v;
+        } else { usage(argv[0]); return 1; }
         argi += 2;
     }
+    if (serial && index >= 0) { usage(argv[0]); return 1; }
     const char *cmd = argi < argc ? argv[argi] : "status";
     if (strcmp(cmd, "status") && strcmp(cmd, "json") && strcmp(cmd, "watch") && strcmp(cmd, "list")
         && strcmp(cmd, "flash") && strcmp(cmd, "version") && strcmp(cmd, "latency")
@@ -1561,9 +1639,17 @@ int main(int argc, char **argv) {
         hid_exit();
         return ret;
     }
+    /* Several sticks and none chosen: the first one, as listed, only for the commands that can
+       change nothing on it. The others must not reach a stick the user did not mean, so they
+       keep index < 0: the only stick of the listing it is opened from, or none. */
+    if (!serial && index < 0 && !(strcmp(cmd, "status") && strcmp(cmd, "json") && strcmp(cmd, "watch")
+                                  && strcmp(cmd, "flash") && strcmp(cmd, "version")))
+        index = 0;
     /* flashread: the 0xF7 replies are raw bytes, which can't be told apart from another program's
        reply, so on Windows nobody else may use the interface meanwhile */
-    if (open_device(serial, index, 0, strcmp(cmd, "flashread") == 0) < 0) {
+    if ((ret = open_device(serial, index, 0, strcmp(cmd, "flashread") == 0)) < 0) {
+        if (ret == -2)
+            fprintf(stderr, "Several sticks are connected. Choose one with -s SERIAL or -i INDEX (see 'list').\n");
         hid_exit();
         return 1;
     }
