@@ -111,6 +111,7 @@ static uint8_t gl_avi_event(void) {
     XREG(0xEF89) = 0u;
     XREG(0xEF8A) = 0x04u;
     XREG(0xEF8B) = 0u;                       /* the last byte writes the word */
+    hdmi_avi_seen = 1u;                      /* for the link watchdog in hdmirx.c */
     return 1u;
 }
 
