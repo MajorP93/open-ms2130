@@ -2,7 +2,8 @@
 /*
  * The command line of tools/open_ms2130_ctl.c against simulated sticks: libusb is replaced by the
  * functions below, which log every SET_REPORT with the stick it went to. Checks which stick a
- * command reaches when several are connected, and that wrong arguments send nothing.
+ * command reaches when several are connected or cannot be listed, and that wrong arguments send
+ * nothing.
  */
 #include <libusb.h>
 #include <stdint.h>
@@ -14,7 +15,7 @@
 /* --- the simulated sticks (the subset of usb_hid.c the commands below need) --- */
 #define LOG_MAX 256
 #define SENT_MAX 0x40000                /* above the longest flashread; the stick leaves USB there */
-static int sim_n = 1, sim_lists, n_sent;
+static int sim_n = 1, sim_lists, sim_list_errors, n_sent;   /* errors: the next lists that fail */
 static unsigned sim_locked;             /* bit n: stick n cannot be opened */
 static struct { int dev; uint8_t c[8]; } sent[LOG_MAX];
 static uint8_t reply[8], staged[256], live_edid[256], page_buf[256], cfg[2][16];
@@ -57,10 +58,11 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
 static ssize_t sim_list(libusb_context *c, libusb_device ***l) {
     static libusb_device *devs[5];
     (void)c;
+    sim_lists++;
+    if (sim_list_errors > 0) { sim_list_errors--; return LIBUSB_ERROR_IO; }
     for (int i = 0; i < sim_n; i++) devs[i] = (libusb_device *)(intptr_t)(i + 1);
     devs[sim_n] = NULL;
     *l = devs;
-    sim_lists++;
     return sim_n;
 }
 static int sim_desc(libusb_device *d, struct libusb_device_descriptor *dd) {
@@ -198,6 +200,45 @@ static void test_locked_stick(void) {
     CHECK(run("settings reset") == 0 && count(0, 0xA2, 0xFE) == 1);
 }
 
+/* A list of the sticks that fails opens none, also when a second list would work */
+static void test_list_error(void) {
+    int code;
+    sim_n = 2;
+    sim_list_errors = 1;
+    CHECK(messages("settings reset", "Cannot list", &code) == 1 && code == 1 && n_sent == 0 && sim_lists == 1);
+    sim_list_errors = 1;
+    CHECK(run("pillarbox off --save") == 1 && n_sent == 0);
+    sim_list_errors = 1;
+    CHECK(run("-i 1 settings reset") == 1 && n_sent == 0 && sim_lists == 1);
+    sim_list_errors = 1;
+    CHECK(run("-s SIM1 settings reset") == 1 && n_sent == 0);
+    sim_list_errors = 1;
+    CHECK(messages("status", "Cannot list", &code) == 1 && code == 1 && n_sent == 0);
+    sim_list_errors = 1;
+    CHECK(run("list") == 1 && n_sent == 0);
+    sim_n = 1;
+    sim_list_errors = 1;
+    CHECK(messages("settings reset", "Cannot list", &code) == 1 && code == 1 && n_sent == 0 && sim_lists == 1);
+    sim_list_errors = 1;
+    CHECK(run("-i 0 settings reset") == 1 && n_sent == 0);
+    CHECK(sim_list_errors == 0);
+}
+
+/* The stick is opened from the list that showed it is the only one, or the chosen one */
+static void test_one_list(void) {
+    sim_n = 1;
+    CHECK(run("settings reset") == 0 && count(0, 0xA2, 0xFE) == 1 && sim_lists == 1);
+    CHECK(run("latency") == 0 && n_sent > 0 && sim_lists == 1);
+    CHECK(run("status") == 0 && n_sent > 0 && sim_lists == 1);
+    sim_n = 2;
+    CHECK(run("settings reset") == 1 && n_sent == 0 && sim_lists == 1);
+    CHECK(run("-i 1 settings reset") == 0 && count(1, 0xA2, 0xFE) == 1 && sim_lists == 1);
+    sim_locked = 2;
+    CHECK(run("settings reset") == 1 && n_sent == 0 && sim_lists == 1);
+    sim_locked = 0;
+    sim_n = 1;
+}
+
 int main(void) {
     const char *dir = getenv("TMPDIR");
     int fd;
@@ -221,6 +262,8 @@ int main(void) {
 
     test_several_sticks();
     test_locked_stick();
+    test_list_error();
+    test_one_list();
     remove(name);
     if (!failed) fputs("ctl: all tests passed\n", report);
     return failed;
