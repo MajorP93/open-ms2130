@@ -130,6 +130,23 @@ static int count(int dev, int op, int sub) {
     return n;
 }
 
+/* The last such report, or eight zero bytes */
+static const uint8_t *last(int op, int sub) {
+    static const uint8_t none[8];
+    const uint8_t *c = none;
+    for (int i = 0; i < n_sent && i < LOG_MAX; i++)
+        if (sent[i].c[0] == op && sent[i].c[1] == sub) c = sent[i].c;
+    return c;
+}
+
+static long file_size(void) {
+    FILE *f = fopen(name, "rb");
+    long n = -1;
+    if (f && fseek(f, 0, SEEK_END) == 0) n = ftell(f);
+    if (f) fclose(f);
+    return n;
+}
+
 static void test_several_sticks(void) {
     sim_n = 2;
     /* No choice: nothing is sent, also not by the forms that only show */
@@ -261,6 +278,92 @@ static void test_one_list(void) {
     sim_n = 1;
 }
 
+static void test_edid_arguments(void) {
+    sim_n = 1;
+    /* Words the subcommand does not take: usage error, nothing sent */
+    CHECK(run("edid default 1080p --save") == 1 && n_sent == 0);
+    CHECK(run("edid default 1080p") == 1 && n_sent == 0);
+    CHECK(run("edid default --sav") == 1 && n_sent == 0);
+    CHECK(run("edid set 1080p --sav") == 1 && n_sent == 0);
+    CHECK(run("edid set 1080p --save --save") == 1 && n_sent == 0);
+    CHECK(run("edid set --save 1080p") == 1 && n_sent == 0);
+    CHECK(run("edid set --save") == 1 && n_sent == 0);
+    CHECK(run("edid set") == 1 && n_sent == 0);
+    CHECK(run("edid info now") == 1 && n_sent == 0);
+    CHECK(run("edid show") == 1 && n_sent == 0);
+    CHECK(run("edid get --save") == 1 && n_sent == 0);
+    CHECK(remove("--save") != 0);                           /* and no file of that name */
+    char line[256];
+    snprintf(line, sizeof line, "edid get %s more", name);
+    CHECK(run(line) == 1 && n_sent == 0);
+    /* The forms of the usage text */
+    CHECK(run("edid set 1080p") == 0 && count(0, 0xA3, 0x03) == 1 && last(0xA3, 0x03)[2] == 0);
+    CHECK(run("edid set 1080p --save") == 0 && count(0, 0xA3, 0x03) == 1 && last(0xA3, 0x03)[2] == EDID_APPLY_SAVE);
+    CHECK(run("edid") == 0 && run("edid info") == 0 && count(0, 0xA3, 0x01) + count(0, 0xA3, 0x03) == 0);
+    CHECK(run("edid get") == 0 && count(0, 0xA3, 0x01) + count(0, 0xA3, 0x03) == 0);
+    snprintf(line, sizeof line, "edid get %s", name);
+    CHECK(run(line) == 0 && file_size() == 256);
+    CHECK(run("edid default") == 0 && count(0, 0xA3, 0x03) == 1 && last(0xA3, 0x03)[2] == EDID_APPLY_DEFAULT);
+    CHECK(run("edid default --save") == 0 && count(0, 0xA3, 0x03) == 1
+          && last(0xA3, 0x03)[2] == (EDID_APPLY_DEFAULT | EDID_APPLY_SAVE));
+    /* presets and export need no stick and look for none */
+    sim_n = 0;
+    CHECK(run("edid presets") == 0 && sim_lists == 0);
+    CHECK(run("edid export 1080p") == 1 && sim_lists == 0);
+    CHECK(run("edid export") == 1 && sim_lists == 0);
+    snprintf(line, sizeof line, "edid export 1080p %s more", name);
+    CHECK(run(line) == 1 && sim_lists == 0);
+    remove(name);
+    snprintf(line, sizeof line, "edid export 1080p %s", name);
+    CHECK(run(line) == 0 && sim_lists == 0 && file_size() == 256);
+}
+
+/* export takes no file name that starts like an option: tried in an empty directory of its own */
+static void test_export_file_name(void) {
+    char dir[sizeof name + 8], here[1024];
+    snprintf(dir, sizeof dir, "%s.dXXXXXX", name);
+    if (!getcwd(here, sizeof here) || !mkdtemp(dir) || chdir(dir) != 0) {
+        CHECK(!"a directory to export into");
+        return;
+    }
+    sim_n = 0;
+    CHECK(run("edid export 1080p --save") == 1 && sim_lists == 0);
+    CHECK(access("--save", F_OK) != 0);
+    CHECK(run("edid export 1080p -e.bin") == 1 && access("-e.bin", F_OK) != 0);
+    CHECK(run("edid export 1080p ./-e.bin") == 0 && access("-e.bin", F_OK) == 0);
+    CHECK(run("edid export 1080p e.bin") == 0 && access("e.bin", F_OK) == 0);
+    remove("--save");
+    remove("-e.bin");
+    remove("e.bin");
+    CHECK(chdir(here) == 0);
+    CHECK(rmdir(dir) == 0);                 /* so nothing else was written there */
+}
+
+static void test_flashread_arguments(void) {
+    sim_n = 1;
+    /* Not two hexadecimal numbers */
+    CHECK(run("flashread zz 10") == 1 && n_sent == 0);
+    CHECK(run("flashread 10000 zz") == 1 && n_sent == 0);
+    CHECK(run("flashread 10000 10z") == 1 && n_sent == 0);
+    CHECK(run("flashread -1 10") == 1 && n_sent == 0);
+    CHECK(run("flashread 10000") == 1 && n_sent == 0);
+    CHECK(run("flashread") == 1 && n_sent == 0);
+    CHECK(run("flashread 10000 10 20") == 1 && n_sent == 0);
+    /* Outside the 24-bit address range, or too long */
+    CHECK(run("flashread 1000000 8") == 1 && n_sent == 0);
+    CHECK(run("flashread ffffff 2") == 1 && n_sent == 0);
+    CHECK(run("flashread 10000 0") == 1 && n_sent == 0);
+    CHECK(run("flashread 0 100001") == 1 && n_sent == 0);
+    CHECK(run("flashread 0 ffffffff") == 1 && n_sent == 0);
+    CHECK(run("flashread 0 100000000") == 1 && n_sent == 0);
+    /* Good ones read the address they name */
+    CHECK(run("flashread 10000 10") == 0 && count(0, 0xF7, 0x01) == 1 && count(0, 0xF7, 0x00) == 2);
+    CHECK(!memcmp(last(0xF7, 0x01), "\xF7\x01\x01\x00\x00\x00\x10", 8));
+    CHECK(run("flashread ffffff 1") == 0 && !memcmp(last(0xF7, 0x01), "\xF7\x01\xFF\xFF\xFF\x00\x01", 8));
+    CHECK(run("flashread 0 100000") == 0 && n_sent == 0x1000 * 33);
+    CHECK(n_sent < SENT_MAX);               /* else the simulation would cut it short */
+}
+
 int main(void) {
     const char *dir = getenv("TMPDIR");
     int fd;
@@ -287,6 +390,9 @@ int main(void) {
     test_ms2131_manufacturer();
     test_list_error();
     test_one_list();
+    test_edid_arguments();
+    test_export_file_name();
+    test_flashread_arguments();
     remove(name);
     if (!failed) fputs("ctl: all tests passed\n", report);
     return failed;
