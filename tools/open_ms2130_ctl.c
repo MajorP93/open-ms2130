@@ -172,6 +172,11 @@ static void hid_release(void) {
 }
 
 static int retry_claim(int r) { return r == HID_ERR_BUSY; }
+/* The errors Windows gives for a device that has left USB */
+static int hid_gone(int r) {
+    return -r == ERROR_DEVICE_NOT_CONNECTED || -r == ERROR_GEN_FAILURE || -r == ERROR_BAD_COMMAND
+        || -r == ERROR_NOT_READY || -r == ERROR_INVALID_HANDLE || -r == ERROR_FILE_NOT_FOUND;
+}
 static void sleep_ms(long ms) { Sleep((DWORD)ms); }
 
 static const char *hid_strerror(int r) {
@@ -412,6 +417,9 @@ static void hid_exit(void) { libusb_exit(NULL); }
 static int hid_claim(void) { return libusb_claim_interface(devh, HID_IF); }
 static void hid_release(void) { libusb_release_interface(devh, HID_IF); }
 static int retry_claim(int r) { return r != LIBUSB_ERROR_NO_DEVICE; }
+/* The error libusb gives for a device that has left USB. IO and PIPE can also come from one
+   that is still there, so they don't count. */
+static int hid_gone(int r) { return r == LIBUSB_ERROR_NO_DEVICE; }
 static const char *hid_strerror(int r) { return libusb_strerror(r); }
 static void sleep_ms(long ms) {
     struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
@@ -624,6 +632,34 @@ static int usb2_cmd(int argc, char **argv, int argi) {
     printf("this boot: %s\n", live ? "USB 2.0 High-Speed forced" : "USB 3.0 SuperSpeed capable");
     printf("saved    : %s\n", saved_name(sv, "on (force USB 2.0 High-Speed)", "off (SuperSpeed capable)"));
     if (set >= 0 && set != live) printf("Replug the stick to apply.\n");
+    return 0;
+}
+
+/*
+ * restart: 0xFFFF = 1 resets the 8051, written through the XDATA op (0xB6), so it works with any
+ * firmware version. The firmware that is already in code memory starts again and reads the saved
+ * settings; the flash image is not loaded again (only a power-on does that).
+ *
+ * The card must answer before the reset and be gone from USB after it. Any other failure, such
+ * as a timeout or another program holding the device, is reported as it is: it says nothing
+ * about a restart.
+ */
+static int restart_cmd(void) {
+    uint8_t cmd[8] = { 0xB6, 0xFF, 0xFF, 0x01 }, resp[8], d[6];
+    int r;
+    if ((r = read_page(0, d)) != 0) return r; /* also no reset after a reply that isn't ours */
+    (void)hid_xfer(cmd, resp, 500); /* the card leaves USB: the answer never comes */
+    sleep_ms(500);
+    if ((r = read_page(0, d)) >= 0) {
+        fprintf(stderr, "The card still answers: it did not restart\n");
+        return 3;
+    }
+    if (!hid_gone(r)) {
+        fprintf(stderr, "Could not tell whether the card restarted: %s\n", hid_strerror(r));
+        return 3;
+    }
+    printf("Restarting: the card is back in a few seconds, with its saved settings.\n"
+           "It runs the firmware it already had in memory: after a flash, replug it instead.\n");
     return 0;
 }
 
@@ -1450,6 +1486,7 @@ static void usage(const char *p) {
         "                Show or set the HPD policy: always = source always sees a display (built-in\n"
         "                default); on-stream = like stock, HPD only while a UVC/UAC stream is open\n"
         "                (lowest idle power; the source re-modesets at each stream start)\n"
+        "  restart       Restart the firmware without a replug (not after a flash: that needs a replug)\n"
         "  settings [reset]\n"
         "                Show the saved boot defaults (and saved EDID), or clear them all\n"
         "  edid [info]   Show the live EDID source and preferred mode\n"
@@ -1477,7 +1514,8 @@ int main(int argc, char **argv) {
         && strcmp(cmd, "flash") && strcmp(cmd, "version") && strcmp(cmd, "latency")
         && strcmp(cmd, "flashread") && strcmp(cmd, "pillarbox") && strcmp(cmd, "settings")
         && strcmp(cmd, "edid") && strcmp(cmd, "usb2") && strcmp(cmd, "hpd") && strcmp(cmd, "fit")
-        && strcmp(cmd, "first-copy") && strcmp(cmd, "fast-sdram") && strcmp(cmd, "hdr") && strcmp(cmd, "jack-level")) {
+        && strcmp(cmd, "first-copy") && strcmp(cmd, "fast-sdram") && strcmp(cmd, "hdr") && strcmp(cmd, "jack-level")
+        && strcmp(cmd, "restart")) {
         usage(argv[0]);
         return 1;
     }
@@ -1556,6 +1594,8 @@ int main(int argc, char **argv) {
         }
     } else if (strcmp(cmd, "jack-level") == 0) {
         r = jack_level_cmd(argc, argv, argi + 1);
+    } else if (strcmp(cmd, "restart") == 0) {
+        r = argi + 1 < argc ? 2 : restart_cmd();
     } else if (strcmp(cmd, "usb2") == 0) {
         r = usb2_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "edid") == 0) {
