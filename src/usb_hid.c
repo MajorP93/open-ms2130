@@ -1248,10 +1248,16 @@ static void handle_dwc3_event(uint32_t ev) {
     }
 }
 
+/* Events usb_hid_drain_long() set aside, oldest first. usb_hid_poll() handles them before newer ones */
+#define EVT_KEPT_MAX 4u
+static __xdata uint32_t evt_kept[EVT_KEPT_MAX];
+static __xdata uint8_t evt_kept_n, evt_kept_pos;
+
 static __xdata uint8_t in_usb_poll;
 
 void usb_hid_init(void) {
     evt_pos = 0;
+    evt_kept_n = evt_kept_pos = 0u;
     in_usb_poll = 0u;
     ep0_state = EP0_SETUP;
     ep0_setup_armed = 1; /* dwc3_core_init() arms initial SETUP TRB */
@@ -1306,18 +1312,49 @@ void usb_hid_drain(void) {
     }
 }
 
+/*
+ * For flash work under a request handler (saving an EDID: checksums, a sector erase, a 256-byte page).
+ * usb_hid_drain() stops at the first event that means something, and here one always comes: the host
+ * asks for the status stage of the request that is being handled. The EP 7 events then collect behind
+ * it and the buffer overflows. So this one sets such events aside in their order for usb_hid_poll() and
+ * goes on. With the list full it stops like usb_hid_drain(). Measured: one event set aside per save.
+ */
+void usb_hid_drain_long(void) {
+    uint8_t n;
+    uint32_t ev;
+    if (!uvc_is_streaming()) return;
+    for (n = evt_waiting(); n; n--) {
+        ev = dwc3_mem_read32((uint16_t)(DWC3_DMA_EVT_BUF + evt_pos));
+        if (((uint16_t)ev & 0x03FFu) != ((DWC3_EP_BULK_IN_PHYS << 1) | (DWC3_DEPEVT_XFERNOTREADY << 6))
+            || dwc3_ep_bulk_in_is_ending()) {
+            if (evt_kept_n == EVT_KEPT_MAX) return;
+            evt_kept[evt_kept_n++] = ev;
+        }
+        evt_next();
+        evt_drained++;
+    }
+}
+
 void usb_hid_poll(void) {
     uint8_t n;
+    uint32_t ev;
     /* SDCC 8051 functions are non-reentrant: guard against nested calls from event callbacks */
     if (in_usb_poll) return;
     in_usb_poll = 1u;
-    for (n = evt_waiting(); n; n--) {
-        uint32_t ev = dwc3_mem_read32((uint16_t)(DWC3_DMA_EVT_BUF + evt_pos));
-        evt_next();
+    n = evt_waiting();
+    for (;;) {
+        if (evt_kept_pos != evt_kept_n) {
+            ev = evt_kept[evt_kept_pos++];   /* older than anything still in the buffer */
+        } else {
+            evt_kept_pos = evt_kept_n = 0u;
+            if (!n) break;
+            n--;
+            ev = dwc3_mem_read32((uint16_t)(DWC3_DMA_EVT_BUF + evt_pos));
+            evt_next();
+        }
         evt_drained = 0u;
         handle_dwc3_event(ev);
-        if (evt_drained >= n) break;         /* the handler drained these and newer ones */
-        n -= evt_drained;
+        n = (evt_drained >= n) ? 0u : (uint8_t)(n - evt_drained);   /* the handler drained these */
     }
     in_usb_poll = 0u;
 }
