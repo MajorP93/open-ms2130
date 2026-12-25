@@ -10,6 +10,7 @@
  *                   usb2 [on|off]|hpd [always|on-stream] [--save]|fit [on|off] [--save]|
  *                   first-copy [on|off] [--save]|fast-sdram [on|off] [--save]|
  *                   hdr [on|off] [--save]|
+ *                   blank [off|on|COLOUR] [--out|--capture] [--mute]|pattern [off|NAME]|
  *                   jack-level [DB|mute] [--save]|
  *                   edid [info|get [FILE]|set PRESET|FILE [--save]|default [--save]|presets|
  *                   export PRESET FILE]|flashread ADDR LEN]
@@ -59,6 +60,13 @@
 #define CFG_FIRST_COPY 0x06    /* protocol >= 15: 1 = first-copy search at 2560x1440 (low latency) */
 #define CFG_HDR 0x07           /* MS2131: 1 = pass the monitor's HDR support on to the source */
 #define CFG_OUT_LEVEL 0x08     /* MS2131 with a codec: output jack level, 0x7F = +6 dB, 1 dB steps */
+#define CFG_PATTERN 0x0A       /* live only: 0 = off, else pattern code + 1 */
+#define CFG_BLANK 0x0B         /* live only: colour | BLANK_OUT | BLANK_CAPTURE | BLANK_MUTE, see blank_cmd */
+#define BLANK_COLOUR 0x07      /* 0 = off, 1 black, 2 white, 3 red, 4 green, 5 blue */
+#define BLANK_OUT 0x10         /* HDMI OUT */
+#define BLANK_CAPTURE 0x20     /* USB capture; neither scope bit set = both */
+#define BLANK_MUTE 0x40        /* the audio of the blanked side(s) too */
+#define BLANK_HAS_OUT 0x80     /* read back only: the chip has an HDMI OUT */
 #define CFG_SAVED 0x80       /* key | 0x80 = saved boot default (protocol >= 5) */
 #define CFG_RESET_SAVED 0xFE
 #define SAVED_UNSET 0xFF
@@ -631,6 +639,102 @@ static const char *level_name(uint8_t v) {
     if (v < OUT_MIN) return "mute";
     snprintf(buf, sizeof buf, "%+d dB", (v > OUT_MAX ? OUT_MAX : v) - OUT_0DB);
     return buf;
+}
+
+/* pattern [off|NAME]: the chip's pattern generator in the USB capture of a locked HDMI input (not saved).
+   HDMI OUT is tapped before it and keeps the live picture. */
+static const char *const pattern_names[] = { "off", "black", "blue", "green", "red", "white", "grid", "hgradient",
+    "vgradient", "bars", "hgrey", "vgrey", "greybars", "rgbw", "stripes", "redramp", "greenramp", "blueramp" };
+#define N_PATTERNS ((int)(sizeof pattern_names / sizeof *pattern_names))
+
+static int pattern_cmd(int argc, char **argv, int argi) {
+    int set = 0, r;
+    uint8_t v = 0, b = 0;
+    if (argi < argc) {
+        for (int i = 0; i < N_PATTERNS && !set; i++)
+            if (strcmp(argv[argi], pattern_names[i]) == 0) { set = 1; v = (uint8_t)i; }
+        if (!set || argi + 1 < argc) {
+            fprintf(stderr, "Patterns:");
+            for (int i = 0; i < N_PATTERNS; i++) fprintf(stderr, " %s", pattern_names[i]);
+            fprintf(stderr, "\n");
+            return 3;
+        }
+    }
+    if ((r = config_op(CFG_PATTERN, set, v, &v)) == 1) {
+        fprintf(stderr, "Firmware has no test pattern setting\n");
+        return 3;
+    }
+    if (r != 0) return r;
+    if (v && config_op(CFG_BLANK, 0, 0, &b) != 0) b = 0;    /* only for whether there is an HDMI OUT */
+    printf("pattern: %s%s%s%s\n", v < N_PATTERNS ? pattern_names[v] : "?",
+           v ? " (in the USB capture while an input is locked; " : "",
+           (v && (b & BLANK_HAS_OUT)) ? "HDMI OUT keeps the live picture; " : "",
+           v ? "off again after a replug)" : "");
+    return 0;
+}
+
+/*
+ * blank [off|on|COLOUR] [--out|--capture] [--mute]: a solid colour in place of the picture, on HDMI
+ * OUT and in the USB capture together unless one is named. Not saved: a stick always boots showing
+ * its input. With one side blanked the other is still live, and the output says so every time.
+ */
+static void print_blank(uint8_t v, uint8_t pattern) {
+    static const char *const colours[] = { "off", "black", "white", "red", "green", "blue" };
+    uint8_t c = v & BLANK_COLOUR;
+    int out = (v & BLANK_OUT) != 0, cap = (v & BLANK_CAPTURE) != 0, has_out = (v & BLANK_HAS_OUT) != 0;
+    const char *name = c < 6 ? colours[c] : "?";
+    if (c == 0 || (!out && !cap)) {
+        if (pattern) printf("blank: off (the USB capture shows the test pattern%s)\n", has_out ? ", HDMI OUT the live picture" : "");
+        else printf("blank: off (%s the live picture)\n", has_out ? "HDMI OUT and the USB capture show" : "the USB capture shows");
+        return;
+    }
+    if (out && cap) printf("blank: %s on HDMI OUT and in the USB capture", name);
+    else if (out) printf("blank: %s on HDMI OUT only", name);
+    else printf("blank: %s in the USB capture%s", name, has_out ? " only" : "");
+    if (!(v & BLANK_MUTE)) printf(", audio still on\n");
+    else printf(", %saudio off too\n", (out && cap) ? "" : out ? "HDMI OUT " : has_out ? "capture " : "");
+    if (out && !cap) printf("WARNING: the USB capture still shows the live picture.\n");
+    if (cap && !out && has_out) printf("WARNING: HDMI OUT still shows the live picture.\n");
+    printf("Off again with \"blank off\" or a replug.\n");
+}
+
+static int blank_cmd(int argc, char **argv, int argi) {
+    static const char *const words[] = { "off", "black", "white", "red", "green", "blue" };
+    int set = 0, r;
+    uint8_t v = 0, scope = 0, mute = 0, got = 0, pat = 0;
+    for (int i = argi; i < argc; i++) {
+        const char *a = strcmp(argv[i], "on") == 0 ? "black" : argv[i];
+        int k = 0;
+        if (strcmp(a, "--out") == 0) scope |= BLANK_OUT;
+        else if (strcmp(a, "--capture") == 0) scope |= BLANK_CAPTURE;
+        else if (strcmp(a, "--mute") == 0) mute = BLANK_MUTE;
+        else {
+            while (k < 6 && strcmp(a, words[k]) != 0) k++;
+            if (k == 6 || set) {
+                fprintf(stderr, "blank [off|on|black|white|red|green|blue] [--out|--capture] [--mute]\n");
+                return 3;
+            }
+            set = 1;
+            v = (uint8_t)k;
+        }
+    }
+    if (!set && (scope || mute)) {
+        fprintf(stderr, "blank: say what to show as well: on, off or a colour (for example \"blank on --mute\")\n");
+        return 3;
+    }
+    if (set && v) v |= (uint8_t)(scope | mute);
+    if ((r = config_op(CFG_BLANK, set, v, &got)) == 1) {
+        fprintf(stderr, "Firmware has no blank setting (update the firmware)\n");
+        return 3;
+    }
+    if (r != 0) return r;
+    if (set && (v & BLANK_COLOUR) && !(got & BLANK_COLOUR)) {
+        fprintf(stderr, "This stick has no HDMI OUT: nothing is blanked\n");
+        return 3;
+    }
+    if (!(got & BLANK_COLOUR) && config_op(CFG_PATTERN, 0, 0, &pat) != 0) pat = 0;
+    print_blank(got, pat);
+    return 0;
 }
 
 static int jack_level_cmd(int argc, char **argv, int argi) {
@@ -1609,6 +1713,13 @@ static void usage(const char *p) {
         "                can send HDR, which the monitor then gets with its metadata; the capture\n"
         "                shows HDR video washed out. off = HDR removed, as stock (built-in default)\n"
         "  jack-level [DB|mute] [--save]\n"
+        "  pattern [off|bars|grid|hgrey|...]\n"
+        "                Test pattern in the USB capture only (HDMI OUT keeps the live picture). Not\n"
+        "                saved; a capture blank goes over it\n"
+        "  blank [off|on|black|white|red|green|blue] [--out|--capture] [--mute]\n"
+        "                A solid colour in place of the picture, on HDMI OUT and in the USB capture\n"
+        "                (--out / --capture: only that one, the other stays live). --mute: their audio\n"
+        "                too. Not saved: off again after a replug\n"
         "                MS2131 cards with jacks: show or set the level of the 3.5 mm output,\n"
         "                -73 to +6 dB (built-in default: +6, as stock). Only the jack: the USB audio\n"
         "                and HDMI OUT stay as they are\n"
@@ -1651,7 +1762,7 @@ int main(int argc, char **argv) {
         && strcmp(cmd, "flashread") && strcmp(cmd, "pillarbox") && strcmp(cmd, "settings")
         && strcmp(cmd, "edid") && strcmp(cmd, "usb2") && strcmp(cmd, "hpd") && strcmp(cmd, "fit")
         && strcmp(cmd, "first-copy") && strcmp(cmd, "fast-sdram") && strcmp(cmd, "hdr") && strcmp(cmd, "jack-level")
-        && strcmp(cmd, "restart")) {
+        && strcmp(cmd, "restart") && strcmp(cmd, "pattern") && strcmp(cmd, "blank")) {
         usage(argv[0]);
         return 1;
     }
@@ -1751,6 +1862,10 @@ int main(int argc, char **argv) {
         r = jack_level_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "restart") == 0) {
         r = argi + 1 < argc ? 2 : restart_cmd();
+    } else if (strcmp(cmd, "pattern") == 0) {
+        r = pattern_cmd(argc, argv, argi + 1);
+    } else if (strcmp(cmd, "blank") == 0) {
+        r = blank_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "usb2") == 0) {
         r = usb2_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "edid") == 0) {

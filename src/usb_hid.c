@@ -241,6 +241,10 @@ static __xdata uint8_t setup_pkt[8];
 #define HID_CFG_OUT_LEVEL       0x08u  /* MS2131 with a codec: output jack level (codec.h), unknown otherwise */
 #define HID_CFG_FAST_SDRAM      0x09u  /* 1 = 282 MHz SDRAM clock for 2560x1440 with low latency, if the chip passed the test at boot
                                         * (which needs the saved key 0x89 = 1), 0 = 210 */
+#define HID_CFG_PATTERN         0x0Au  /* live only: 0 = off, 1..17 = pattern generator code + 1 in the capture of a locked input */
+#define HID_CFG_BLANK           0x0Bu  /* live only: bits 2:0 = 0 off, 1..5 black/white/red/green/blue; bit 4 = HDMI OUT,
+                                        * bit 5 = USB capture (neither = both); bit 6 = their audio too. Read back:
+                                        * what is blanked now, and bit 7 = this chip has an HDMI OUT */
 #define HID_CFG_SAVED           0x80u
 #define HID_CFG_RESET_SAVED     0xFEu  /* set: clear every saved default; value = settings store state */
 
@@ -451,6 +455,39 @@ static void write_sfr_by_addr(uint8_t addr, uint8_t val) {
  * result (protocol >= 5) = SETTINGS_* status of a saved-default write (0 = OK).
  * Saving can erase a 4 KB flash sector (once per 256 saves, tens of ms), never more.
  */
+/* Blank (HID_CFG_BLANK): one colour for HDMI OUT, the USB capture, or both, with or without their
+ * audio. Never saved. hid_blank is what is in force, in the key's own layout. */
+#define HID_BLANK_COLOUR    0x07u
+#define HID_BLANK_OUT       0x10u
+#define HID_BLANK_CAPTURE   0x20u
+#define HID_BLANK_MUTE      0x40u
+#ifdef BOARD_MS2131
+#define HID_BLANK_HAS_OUT   0x80u
+#else
+#define HID_BLANK_HAS_OUT   0x00u
+#endif
+static __xdata uint8_t hid_blank;
+
+static void hid_set_blank(uint8_t v) {
+    uint8_t colour = v & HID_BLANK_COLOUR;
+    uint8_t cap, mute;
+
+    if (colour > 5u) colour = 1u;
+    if (!(v & (HID_BLANK_OUT | HID_BLANK_CAPTURE))) v |= HID_BLANK_OUT | HID_BLANK_CAPTURE;
+#ifndef BOARD_MS2131
+    v &= (uint8_t)~HID_BLANK_OUT;
+#endif
+    if (colour == 0u || !(v & (HID_BLANK_OUT | HID_BLANK_CAPTURE))) v = 0u;
+    hid_blank = v ? ((v & (HID_BLANK_OUT | HID_BLANK_CAPTURE | HID_BLANK_MUTE)) | colour) : 0u;
+    cap = (hid_blank & HID_BLANK_CAPTURE) ? colour : 0u;
+    mute = (hid_blank & HID_BLANK_MUTE) ? 1u : 0u;
+    video_set_blank(cap);
+    audio_set_blank_mute((cap && mute) ? ((hid_blank & HID_BLANK_OUT) ? 2u : 1u) : 0u);
+#ifdef BOARD_MS2131
+    hdmitx_set_blank((hid_blank & HID_BLANK_OUT) ? colour : 0u, mute);
+#endif
+}
+
 static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
     uint8_t field = 0xFFu;
     uint8_t res = SETTINGS_OK;
@@ -485,6 +522,14 @@ static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
         case HID_CFG_FAST_SDRAM:
             if (set) video_set_fast_sdram(val);
             hid_resp_buf[2] = video_get_fast_sdram();
+            return;
+        case HID_CFG_PATTERN:
+            if (set) video_set_pattern(val);
+            hid_resp_buf[2] = video_get_pattern();
+            return;
+        case HID_CFG_BLANK:
+            if (set) hid_set_blank(val);
+            hid_resp_buf[2] = hid_blank | HID_BLANK_HAS_OUT;
             return;
 #ifdef BOARD_MS2131
         case HID_CFG_OUT_LEVEL:
