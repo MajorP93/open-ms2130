@@ -135,6 +135,9 @@ test: tests/hdmitx_test.c tests/codec_test.c tests/nosig_test.c tests/nosig_chec
 	mkdir -p $(B)/nosig_frames
 	$(B)/nosig_test $(B)/nosig_frames
 	$(PYTHON) tests/nosig_check.py $(B)/nosig_frames
+	$(TEST_CC) -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast tests/usb_hid_test.c -o $(B)/usb_hid_test
+	$(B)/usb_hid_test
+test: tests/usb_hid_test.c src/usb_hid.c $(B)/fw_version.h
 
 clean:
 	rm -rf build build-ms2131

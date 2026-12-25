@@ -1131,6 +1131,7 @@ static void ep0_handle_data_out(void) {
     }
 }
 
+#ifndef USB_HID_TEST /* tests/usb_hid_test.c has its own */
 static void handle_dwc3_event(uint32_t ev) {
     /* Bits 15:0 say what happened, 31:16 are the event's parameter */
     uint16_t what = (uint16_t)ev;
@@ -1247,6 +1248,7 @@ static void handle_dwc3_event(uint32_t ev) {
         }
     }
 }
+#endif
 
 /* Events usb_hid_drain_long() set aside, oldest first. usb_hid_poll() handles them before newer ones */
 #define EVT_KEPT_MAX 4u
@@ -1279,7 +1281,10 @@ uint8_t usb_hid_audio_alt(void) {
 /* Most events found waiting (write 0 over HID to restart). The buffer holds 64. When it overflows, USB is
  * dead until a replug, so 64 minus this is the margin of the longest time without a poll or drain */
 __xdata uint8_t usb_dbg_evt_max;
-static __xdata uint8_t evt_drained;   /* events usb_hid_drain() took, for the loop below */
+#define EVT_BUF_ENTRIES ((uint8_t)(DWC3_DMA_EVT_SIZE / 4u))
+/* Events the drains took, for the loop below. Stops at a full buffer: usb_hid_drain_long() can take more
+ * than 255 under one handler, and the loop never has more than a full buffer left to do */
+static __xdata uint8_t evt_drained;
 
 static uint8_t evt_waiting(void) {
     uint8_t n = (uint8_t)((uint16_t)dwc3_reg_read(DWC3_GEVNTCOUNT0) >> 2);
@@ -1308,7 +1313,7 @@ void usb_hid_drain(void) {
         if (((uint16_t)dwc3_mem_read32((uint16_t)(DWC3_DMA_EVT_BUF + evt_pos)) & 0x03FFu)
             != ((DWC3_EP_BULK_IN_PHYS << 1) | (DWC3_DEPEVT_XFERNOTREADY << 6))) return;
         evt_next();
-        evt_drained++;
+        if (evt_drained < EVT_BUF_ENTRIES) evt_drained++;
     }
 }
 
@@ -1331,7 +1336,7 @@ void usb_hid_drain_long(void) {
             evt_kept[evt_kept_n++] = ev;
         }
         evt_next();
-        evt_drained++;
+        if (evt_drained < EVT_BUF_ENTRIES) evt_drained++;
     }
 }
 
