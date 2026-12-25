@@ -450,7 +450,7 @@ static int16_t par_step(uint8_t start) {
  *     the encoder needs twice the pixel clock, and the VPLL runs at 320 MHz);
  *   - N + 2 is let in again, and after the last line (the end of the USB frame) the clock goes back.
  *     vtot gets the lines the faster clock counted on top, so the frame period stays the same.
- * A host that can't take the data that fast stalls the output (383 MB/s was the most here). No
+ * A host that can't take the data that fast stalls the output (382 MB/s is the most the stick can send). No
  * data is lost, but every VSYNC comes late: after a run of those the stream goes on one step slower.
  * Probe and slide frames (par_*) need N + 1 in the buffer: they are read at the base clock.
  *
@@ -460,7 +460,11 @@ static int16_t par_step(uint8_t start) {
  */
 __xdata uint8_t  rd_dbg_mode = 3u;            /* bit 0 = freeze N + 1, bit 1 = fast read (needs bit 0) */
 __xdata uint8_t  rd_dbg_div = 1u;             /* 0xF006 of the fast read: 1 = 240 MHz, 2 = 160 MHz */
-__xdata uint16_t rd_dbg_htot = 3400u;         /* htot at 240 MHz (pixel-exact down to 2636) */
+/* htot at 240 MHz (pixel-exact down to 2636): 372 MB/s. The copy to the USB buffers takes at most 382 (3200),
+ * and with 3250 (378) a few frames tore. A host that is slower gets RD_HTOT_SAFE first (361 MB/s) */
+__xdata uint16_t rd_dbg_htot = 3300u;
+#define RD_HTOT_SAFE 3400u
+__xdata uint16_t rd_htot = 3300u;             /* the one this stream uses: rd_dbg_htot at its start */
 __xdata uint8_t  rd_dbg_long = 26u;           /* lines the long line of rd_long_line takes on top of its
                                                * own, about 65536 / 2636 (measured: no phase error) */
 __xdata uint8_t  rd_dbg_wait = 5u;            /* its wait, 10 us units */
@@ -548,7 +552,7 @@ static void rd_setup(void) {
     base = (uint16_t)(cur_f006 + 1u) * cur_htot;
     /* End of the read: 20 blank lines and the picture */
     rd_t0 += (uint16_t)((uint32_t)base * (cur_out_h + 20u) / 1875uL) << 1;
-    fast = (uint16_t)(rd_dbg_now + 1u) * ((rd_dbg_now == 1u) ? rd_dbg_htot : cur_htot);
+    fast = (uint16_t)(rd_dbg_now + 1u) * ((rd_dbg_now == 1u) ? rd_htot : cur_htot);
     rd_k = (uint16_t)(61440000uL / fast) - (uint16_t)(61440000uL / base);
     rd_f = (uint16_t)(((uint32_t)fast << 8) / base);
 }
@@ -585,7 +589,7 @@ static void rd_go_fast(void) {
          * frame at the fast clock, next to the write of N + 2 */
         vt = (rd_k >> 3) + rd_vt + RD_SPARE;
         gl_arm((vt > 4095u) ? 4095u : vt);
-        if (rd_dbg_now == 1u) XREG16(REG_TG_HTOT) = rd_dbg_htot;
+        if (rd_dbg_now == 1u) XREG16(REG_TG_HTOT) = rd_htot;
         XREG(0xF006) = rd_dbg_now;
         left = (uint16_t)(((uint32_t)left * rd_f) >> 8);
     }
@@ -679,6 +683,13 @@ static void rd_check(int16_t l) {
     rd_dbg_slow += 2u;
     if (rd_dbg_slow < RD_SLOW_MAX) return;
     rd_dbg_slow = 0u;
+    if (rd_htot < RD_HTOT_SAFE && (cur_f006 == 1u || rd_dbg_now == 1u)) {
+        rd_htot = RD_HTOT_SAFE;              /* the first step: a bit slower at the same clock */
+        if (cur_f006 != 1u) return;          /* only the second part of the read uses it */
+        video_big_calc();
+        low_next = 0x80u | frc_low_latency;
+        return;
+    }
     if (cur_f006 == 1u) {
         big_slow = 1u;
         rd_dbg_now = 2u;                     /* nor a faster second part */
@@ -1078,7 +1089,7 @@ static __xdata uint16_t big_htot, big_vtot;
 /* vtot for the same frame period with 0xF006 = big_div, 0 = too many lines, as in
  * video_compute_matched_timing() */
 static void video_big_vtot(void) {
-    big_htot = (big_div == 1u) ? rd_dbg_htot : vid_dbg_big_htot;
+    big_htot = (big_div == 1u) ? rd_htot : vid_dbg_big_htot;
     match_tmp = div_round(match_num, (uint16_t)(big_div + 1u) * big_htot);
     big_vtot = (match_tmp > 4095uL) ? 0u : (uint16_t)match_tmp;
 }
@@ -1087,7 +1098,7 @@ static void video_big_vtot(void) {
 static void video_big_calc(void) {
     big_div = video_big_fast_base();
     if (!big_div) big_div = vid_dbg_big_div;
-    if (big_div != cur_f006) {
+    if (big_div != cur_f006 || (big_div == 1u && rd_htot != cur_htot)) {
         match_num = cur_f006 + 1u;
         match_num *= cur_htot;
         match_num *= cur_vtot;
@@ -1096,7 +1107,7 @@ static void video_big_calc(void) {
             big_div = 2u;
             video_big_vtot();
         }
-        if (big_vtot && big_div != cur_f006) return;
+        if (big_vtot && (big_div != cur_f006 || big_htot != cur_htot)) return;
     }
     big_div = 0u;
 }
