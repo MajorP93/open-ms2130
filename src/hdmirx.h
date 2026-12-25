@@ -53,6 +53,7 @@ uint8_t hdmirx_get_input_size(__xdata uint16_t *w, __xdata uint16_t *h);
 
 /* Raw detected active size (any value, 0 when unknown) and input htot (0xE14E) */
 void     hdmirx_get_raw_size(__xdata uint16_t *w, __xdata uint16_t *h);
+void     hdmirx_get_link_errors(__xdata uint16_t *e); /* 3 channels, see hdmirx.c */
 uint16_t hdmirx_get_input_htot(void);
 /* Detected total lines per frame (0xE170), active + blanking */
 uint16_t hdmirx_get_input_vtot(void);

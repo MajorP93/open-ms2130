@@ -92,6 +92,7 @@ typedef struct {
      * b1 rate > 48 kHz unsupported), FIFO wedge recoveries, raw 0xE27C */
     int16_t volume;
     uint8_t aud_gain, aud_health, aud_recovers, aud_fifo_sts;
+    uint16_t link_err[3];   /* TMDS errors per channel since the last DMI reset; 0x7FFF = or more, 0xFFFF = no count */
     /* protocol >= 11: input state for the committed mode (0 no signal, 1 live, 2 fitted,
      * 3 OUT OF RANGE size, 4 OUT OF RANGE bandwidth), b0 fit on / b1 OUT OF RANGE screen shown,
      * stored SDRAM width, unfitted SDRAM load (Mpx/s), raw input size and htot */
@@ -845,6 +846,10 @@ static int read_status(status_t *s) {
         if ((r = read_page(16, d)) != 0) return r;
         s->raw_w = le16(d); s->raw_h = le16(d + 2); s->in_htot = le16(d + 4);
     }
+    if (s->proto >= 17) {
+        if ((r = read_page(17, d)) != 0) return r;
+        for (int i = 0; i < 3; i++) s->link_err[i] = le16(d + 2 * i);
+    }
     return 0;
 }
 
@@ -944,6 +949,26 @@ static void print_status(const status_t *s) {
         printf("HDMI input : %ux%u @ %.3f Hz, %s, ", iw, ih, in_fps(s), cs_desc(s));
         if (s->bpc > 8) printf("%u-bit deep colour, ", s->bpc);
         printf("TMDS %.2f MHz\n", tmds_mhz(s));
+        if (s->proto >= 17) {
+            printf("HDMI link  : ");
+            if (!(s->link_err[0] | s->link_err[1] | s->link_err[2])) printf("no errors since the last DMI reset\n");
+            else if (s->link_err[0] == 0xFFFF && s->link_err[1] == 0xFFFF && s->link_err[2] == 0xFFFF)
+                printf("error counts unavailable\n");
+            else {
+                int has_errors = 0;
+                printf("errors since the last DMI reset (");
+                for (int i = 0; i < 3; i++) {
+                    uint16_t count = s->link_err[i];
+                    printf("%sch%d ", i ? ", " : "", i);
+                    if (count == 0xFFFF) printf("no count");
+                    else {
+                        printf("%u%s", count, count == 0x7FFF ? "+" : "");
+                        if (count) has_errors = 1;
+                    }
+                }
+                printf(")%s\n", has_errors ? " (cable or source at its limit?)" : "");
+            }
+        }
         printf("HDMI audio : %u Hz%s%s\n", s->audio_rate,
                s->audio_rate > 48000 ? " (unsupported: the MS2130 audio path only takes <= 48 kHz)"
                : s->audio_rate != 48000 ? " (ASRC -> 48000 Hz)" : "",
@@ -1030,7 +1055,7 @@ static void print_json(const status_t *s) {
     frame_dims(s, &ow, &oh);
     printf("{\"proto\":%u,\"locked\":%s,\"plus5v\":%s,\"tmds_stable\":%s,"
            "\"input\":{\"width\":%u,\"height\":%u,\"fps\":%.4f,\"frame_ticks_24mhz\":%u,"
-           "\"colorspace\":\"%s\",\"rgb_range\":\"%s\",\"avi_q\":%d,\"vic\":%u,\"bpc\":%u,\"tmds_mhz\":%.3f},"
+           "\"colorspace\":\"%s\",\"rgb_range\":\"%s\",\"avi_q\":%d,\"vic\":%u,\"bpc\":%u,\"tmds_mhz\":%.3f,\"link_errors\":[%d,%d,%d]},"
            "\"audio\":{\"hdmi_rate\":%u,\"uac_streaming\":%s,\"uac_alt\":%u,\"muted\":%s,"
            "\"volume_db\":%.2f,\"gain\":%u,\"rate_unsupported\":%s,\"fifo_stuck\":%s,\"fifo_recoveries\":%u,"
            "\"fifo_sts\":%u},"
@@ -1040,7 +1065,10 @@ static void print_json(const status_t *s) {
            s->proto, (s->flags & 1) ? "true" : "false", (s->flags & 2) ? "true" : "false",
            (s->flags & 4) ? "true" : "false", s->in_w, s->in_h, in_fps(s), s->frame_ticks,
            cs_name(s->colorspace), s->proto < 7 ? "unknown" : s->rgb_full ? "full" : "limited",
-           s->proto < 7 || s->avi_q == 0xFF ? -1 : (int)s->avi_q, s->avi_vic, s->proto < 7 ? 8u : s->bpc, tmds_mhz(s), s->audio_rate,
+           s->proto < 7 || s->avi_q == 0xFF ? -1 : (int)s->avi_q, s->avi_vic, s->proto < 7 ? 8u : s->bpc, tmds_mhz(s),
+           s->proto < 17 || s->link_err[0] == 0xFFFF ? -1 : (int)s->link_err[0],
+           s->proto < 17 || s->link_err[1] == 0xFFFF ? -1 : (int)s->link_err[1],
+           s->proto < 17 || s->link_err[2] == 0xFFFF ? -1 : (int)s->link_err[2], s->audio_rate,
            (s->flags & 0x40) ? "true" : "false", s->audio_alt, s->audio_mute ? "true" : "false",
            s->volume / 256.0, s->aud_gain, (s->aud_health & 2) ? "true" : "false",
            (s->aud_health & 1) ? "true" : "false", s->aud_recovers, s->aud_fifo_sts,
