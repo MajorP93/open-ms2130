@@ -470,10 +470,12 @@ static void src_steer(uint32_t ticks) {
  * sent is counted there; after a long main loop pass, by USB time.
  */
 #define PKT_ERR (8L * 8000L)        /* samples of error before a packet changes */
+#define PKT_WILD (48L * 8000L)
 __xdata uint16_t pkt_dbg_long, pkt_dbg_short;   /* packets of 49 / 47 samples */
 __xdata uint8_t  pkt_dbg_miss;      /* lengths that never appeared */
 static __xdata uint8_t  pkt_state, pkt_len, pkt_seen;
-static __xdata uint16_t pkt_uf;
+static __xdata uint16_t pkt_uf, pkt_tk;      /* when the length was written: USB time and timer ticks */
+__xdata uint8_t  pkt_dbg_wild;      /* errors too large to be corrected with packets */
 
 static uint8_t pkt_slots(void) {
     uint8_t m = 0u;
@@ -484,12 +486,19 @@ static uint8_t pkt_slots(void) {
 
 static void pkt_start(void) {
     if (!audio_streaming || !src_dbg_lock) return;
+    /* More than a packet: either not true, or the samples are lost already. Going after it would lose more. */
+    if (aclk_dbg_errf > PKT_WILD || aclk_dbg_errf < -PKT_WILD) {
+        aclk_restart();
+        pkt_dbg_wild++;
+        return;
+    }
     if (aclk_dbg_errf > PKT_ERR) pkt_len = 196u;
     else if (aclk_dbg_errf < -PKT_ERR) pkt_len = 188u;
     else return;
     pkt_seen = 0u;
     pkt_state = 1u;
     pkt_uf = dwc3_uframe();
+    pkt_tk = (uint16_t)aclk_now();
     XREG(REG_AUD_PKT_LEN_L) = pkt_len;
 }
 
@@ -505,7 +514,14 @@ static void pkt_poll(void) {
         pkt_seen = m;
         if (!m) { pkt_dbg_miss++; pkt_state = 0u; return; }
         /* 3 ms or more until noticed: the TRBs only show the last two */
-        if (dt >= 24u) pkt_seen = (uint8_t)((dt > 2000u ? 2004u : dt + 4u) >> 3);
+        if (dt >= 24u) {
+            /* A wrong USB time here became up to 250 packets that never were, and as many more to make up
+             * for them. The timer (0.47 ms) has to agree. */
+            pkt_tk = (uint16_t)((uint16_t)aclk_now() - pkt_tk);
+            pkt_tk = (pkt_tk > 500u) ? 252u : (pkt_tk >> 1) + 2u;
+            pkt_seen = (uint8_t)((dt > 2000u ? 2004u : dt + 4u) >> 3);
+            if (pkt_seen > (uint8_t)pkt_tk) pkt_seen = (uint8_t)pkt_tk;
+        }
         pkt_state = (dt >= 24u) ? 3u : 2u;
         pkt_uf = dwc3_uframe();
         return;
@@ -532,11 +548,17 @@ static void pkt_poll(void) {
 __xdata uint8_t  edge_dbg_moves;    /* times the phase was moved (wrap-around) */
 static __xdata uint8_t  edge_i, edge_hits, edge_win, edge_eq;
 static __xdata uint32_t edge_w, edge_p1;
-static __xdata int16_t  edge_l2;    /* left channel of the sample before edge_p1 */
+static __xdata uint32_t edge_p2;    /* the sample before edge_p1 */
 
-static uint8_t edge_step(int16_t a, int16_t b) {
+static __xdata uint32_t edge_a;     /* the sample to compare with */
+static uint8_t edge_far(int16_t a, int16_t b) {
     int16_t d = (a >> 1) - (b >> 1);
     return (d >= 32 || d <= -32) ? 1u : 0u;
+}
+/* A step from edge_a to edge_w in either channel (one alone can be silent, or have pairs of equal samples) */
+static uint8_t edge_step(void) {
+    if (edge_far((int16_t)edge_w, (int16_t)edge_a)) return 1u;
+    return edge_far((int16_t)(edge_w >> 16), (int16_t)(edge_a >> 16));
 }
 
 static void edge_poll(void) {
@@ -551,15 +573,17 @@ static void edge_poll(void) {
         at += 4u;
         if ((edge_i & 0x3Fu) >= 2u) {
             if (edge_w == edge_p1) {
-                edge_eq = edge_step((int16_t)edge_w, edge_l2);
+                edge_a = edge_p2;
+                edge_eq = edge_step();
             } else {
-                if (edge_eq && edge_step((int16_t)edge_w, (int16_t)edge_p1)) edge_hits++;
+                edge_a = edge_p1;
+                if (edge_eq && edge_step()) edge_hits++;
                 edge_eq = 0u;
             }
         } else {
             edge_eq = 0u;
         }
-        edge_l2 = (int16_t)edge_p1;
+        edge_p2 = edge_p1;
         edge_p1 = edge_w;
         edge_i++;
     }

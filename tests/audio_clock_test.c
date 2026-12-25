@@ -39,6 +39,7 @@ static uint8_t regs[0x10001];
 static uint8_t EA, TR0, ET0;
 
 /* --- the simulated world; t in seconds of the crystal --- */
+static unsigned pkt_state_now(void);
 static double t, host_ppm, src_ppm, tmds;      /* rates against the crystal */
 static unsigned htot, vtot, acr_n_, acr_cts_, cts_dither;
 static double k_px;                            /* TMDS clocks per pixel */
@@ -47,7 +48,9 @@ static uint32_t trb[2]; static unsigned trb_i; static double next_pkt;
 static unsigned active, polls;
 static double frame_t(void) { return htot * (double)vtot * k_px / (tmds * (1 + src_ppm * 1e-6)); }
 
-uint16_t dwc3_uframe(void) { t += 8e-6; return (uint16_t)((uint64_t)(t * 8000 * (1 + host_ppm * 1e-6)) & 0x3FFF); }
+static int uf_glitch;                          /* the next readings that are off by 220 ms */
+uint16_t dwc3_uframe(void) { t += 8e-6; if (uf_glitch && pkt_state_now() == 1 && trb[0] + trb[1] != 384 && !--uf_glitch) return (uint16_t)(((uint64_t)(t * 8000 * (1 + host_ppm * 1e-6)) + 1760) & 0x3FFF); return (uint16_t)((uint64_t)(t * 8000 * (1 + host_ppm * 1e-6)) & 0x3FFF); }
+static int right_only;                         /* the left channel doesn't change */
 static double edge_at = -1, in_edge;           /* where the clocks meet, as a fraction of a sample (-1: nowhere) */
 static int at_edge(void) { double f = dev - src - edge_at; f -= floor(f); return edge_at >= 0 && (f < 0.02 || f > 0.98); }
 uint32_t dwc3_mem_read32(uint16_t a) {
@@ -56,7 +59,7 @@ uint32_t dwc3_mem_read32(uint16_t a) {
     CHECK((a >= 0xF000 && a < 0xF0C0) || (a >= 0xF200 && a < 0xF2C0));
     /* loud noise; at an edge one sample in ten is the one before */
     if (!at_edge() || rand() % 10) v = (uint16_t)(rand() & 0x7FFF);
-    return v * 0x10001u;
+    return right_only ? (uint32_t)v << 16 | 0x1234u : v * 0x10001u;
 }
 void dwc3_mem_write32(uint16_t a, uint32_t v) { (void)a; (void)v; }
 uint32_t dwc_hdmi_read32(uint16_t a) {
@@ -83,6 +86,7 @@ uint8_t usb_hid_audio_alt(void) { return 1; }
 
 #include "../src/hw.h"
 #include "../src/audio.c"
+static unsigned pkt_state_now(void) { return pkt_state; }
 void run_table(const regop_t *p) { (void)p; regs[0xF084] = 64; regs[0xF085] = 0x71; regs[0xF086] = 2; }
 
 static const unsigned sim_n[10] = { 86, 73, 60, 77, 94, 64, 81, 68, 89, 72 };
@@ -170,8 +174,20 @@ int main(void) {
         printf("clocks meet at %.1f: %u moves at first, %u in a minute, %.0f ms there\n", edge_at, m, (uint8_t)(edge_dbg_moves - m), in_edge * 1e3);
         CHECK(in_edge < 0.15);
         edge_dbg_moves = 0;
+        right_only = 1;
     }
+    right_only = 0;
     edge_at = -1;
+
+    /* One wrong USB time while a changed packet is counted must not start a long row of changed packets */
+    {
+        unsigned n;
+        mode(148500, 2200, 1125, 1, 6144, 148500, -30, 36); run(20, 10, 3e-4);
+        n = pkt_dbg_long + pkt_dbg_short; uf_glitch = 1; run(10, 0, 3e-4);
+        n = pkt_dbg_long + pkt_dbg_short - n;
+        printf("wrong USB time: %s, %u changed packets in 10 s, USB FIFO moved %.0f samples\n", uf_glitch ? "NOT REACHED" : "reached", n, usb_max - usb_min);
+        CHECK(!uf_glitch); CHECK(usb_max - usb_min < 100);
+    }
 
     /* 32 / 44.1 kHz, a rate that is too far off, and switching the lock off: ASRC on, the servo as before */
     mode(148500, 2200, 1125, 1, 6272, 165000, 0, 20);          run(60, 30, 3e-4);
