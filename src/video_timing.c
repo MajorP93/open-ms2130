@@ -308,7 +308,10 @@ void video_configure_scaler(void) {
     pre_h = (g_mem_w >> 1) + sc_h_pre;
     XREG16(0xF597) = pre_h;
     XREG16(0xF599) = pre_h;
-    v = ((uint32_t)pre_h * (uint16_t)(g_mem_h + 1u) > 0x100000uL);
+    /* One buffer for every > 1080p output, also if two would fit (1080p and smaller inputs): the genlock
+     * then keeps the frames whole and the latency the same. With two it doesn't run there, and with the
+     * low-latency setting the read drifted through the write */
+    v = (cur_out_w > 1920u || (uint32_t)pre_h * (uint16_t)(g_mem_h + 1u) > 0x100000uL);
     if (v != vid_dbg_frc_big) {
         vid_dbg_frc_big = v;
         video_frc_apply_buffers();
@@ -335,10 +338,11 @@ void video_set_pillarbox(uint8_t enabled) {
 }
 
 /* 0xF006 of a faster read for this input, 0 = none. Low-latency setting, SuperSpeed, 1440 lines in,
- * and the output at most every second input frame (1:1 the read has to wait for the write anyway) */
+ * and the output at most every second input frame (1:1 the read has to wait for the write anyway, and so
+ * it does for an input under 40 Hz: it takes over 24 ms to write the frame, a fast read 20..24) */
 uint8_t video_big_fast_base(void) {
     uint16_t raw;
-    if (!frc_low_latency || match_n < 2u || !usb_hid_is_superspeed()) return 0u;
+    if (!frc_low_latency || match_n < 2u || match_in.tin > 600000uL || !usb_hid_is_superspeed()) return 0u;
     raw = hdmirx_get_pixclk_raw();
     if (!raw || !hdmirx_get_input_size(&match_h, &match_v) || match_h != 2560u || match_v != 1440u) return 0u;
     if (sd_level == SDRAM_282 && raw <= vid_dbg_big_turbo_raw) return (cur_is_mjpeg || big_slow) ? 2u : 1u;

@@ -211,9 +211,9 @@ void video_power_up(uint8_t f006_val) {
  * Buffer 1 aliased onto Buffer 0: the output chases the input write pointer in a single
  * buffer (~34 ms end-to-end, but a tear can show where the read crosses the write).
  *
- * With > 1080p outputs (vid_dbg_frc_big) there is only one buffer in both modes; low-latency
- * then stops the FRC from dropping input frames (video_apply_frc_drop) and allows the search
- * for the first copy of 30 fps games (par_*).
+ * With > 1080p outputs (vid_dbg_frc_big) there is only one buffer in both modes, and the genlock keeps
+ * the frames whole. Low-latency then allows a faster read (rd_*) and the search for the first copy of
+ * 30 fps games (par_*).
  *
  * Switched live while streaming (llmon's stock-firmware tune has always written
  * F596/F589 mid-stream). The two bytes are ordered so the transient state is always
