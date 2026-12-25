@@ -14,7 +14,7 @@
 static void video_big_calc(void);
 static void video_low_apply(uint8_t enabled);
 
-__xdata uint8_t gl_cnt;           /* output frames; the genlock redoes its slow math at 0, 64, ... */
+static __xdata uint8_t gl_cnt;           /* output frames; the genlock redoes its slow math at 0, 64, ... */
 static __xdata uint8_t low_next;          /* 0x80 | setting that waits for the next output VSYNC */
 __bit low_retime;  /* the latency setting changed the timing of a running <= 1080p stream */
 
@@ -758,6 +758,16 @@ static void gl_big_setup(void) {
             && par_sw < cur_out_h) par_dbg_ok = 1u;
         par_t = (uint16_t)gl_out_lines(par_sw);
     }
+}
+
+/* The input period or the output timing changed in a running stream. At once and not at the next output
+ * VSYNC: with match_n = 2 and the period of a 30 Hz input, rd_hold kept every frame of a 60 Hz one out of
+ * the buffer, and the picture stood still until the slow math ran again (up to 64 frames) */
+void video_genlock_retime(void) {
+    gl_cnt = 0u;
+    if (!gl_dbg_state) return;               /* the start does it */
+    if (vid_dbg_frc_big) gl_big_setup();
+    else gl_period();                        /* the rest at the next output VSYNC (gl_cnt) */
 }
 
 /* gl_e = output VSYNC against the target (after the last input VSYNC), within half a period of it.
