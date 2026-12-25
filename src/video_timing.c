@@ -414,8 +414,8 @@ static void video_match_big(void) {
         /* If the longer frame still fits vtot (not 12.5 fps) */
         div = (match_in.w == 2560u) ? video_big_fast_base() : 0u;
         if (div == 1u) {
-            if (match_tmp / rd_dbg_htot * 10uL < 4095uL) {
-                match_htot = rd_dbg_htot;
+            if (match_tmp / rd_htot * 10uL < 4095uL) {
+                match_htot = rd_htot;
                 match_f006 = 1u;
             } else {
                 div = 2u;

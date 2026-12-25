@@ -82,6 +82,6 @@ void video_genlock_retime(void);
 extern __bit gl_latched;
 extern __bit low_retime;
 extern __xdata uint8_t  rd_state;
-extern __xdata uint16_t rd_dbg_htot;
+extern __xdata uint16_t rd_dbg_htot, rd_htot;
 
 #endif /* VIDEO_INT_H */

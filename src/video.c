@@ -444,6 +444,7 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
      *    video_power_up, which also relocks the VPLL), halt packetizer & JPEG, hold bridge in reset */
     video_want_fast(width);
     big_slow = 0u;
+    rd_htot = rd_dbg_htot;
     video_compute_matched_timing();
     gated = vid_dbg_pwr_gated;
     if (sd_level != vid_dbg_pll2_fast || !(XREG(0xD12B) & 0x01u)) {
