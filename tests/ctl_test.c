@@ -296,6 +296,27 @@ static void test_edid_arguments(void) {
     CHECK(run(line) == 0 && sim_lists == 0 && file_size() == 256);
 }
 
+/* export takes no file name that starts like an option: tried in an empty directory of its own */
+static void test_export_file_name(void) {
+    char dir[sizeof name + 8], here[1024];
+    snprintf(dir, sizeof dir, "%s.dXXXXXX", name);
+    if (!getcwd(here, sizeof here) || !mkdtemp(dir) || chdir(dir) != 0) {
+        CHECK(!"a directory to export into");
+        return;
+    }
+    sim_n = 0;
+    CHECK(run("edid export 1080p --save") == 1 && sim_lists == 0);
+    CHECK(access("--save", F_OK) != 0);
+    CHECK(run("edid export 1080p -e.bin") == 1 && access("-e.bin", F_OK) != 0);
+    CHECK(run("edid export 1080p ./-e.bin") == 0 && access("-e.bin", F_OK) == 0);
+    CHECK(run("edid export 1080p e.bin") == 0 && access("e.bin", F_OK) == 0);
+    remove("--save");
+    remove("-e.bin");
+    remove("e.bin");
+    CHECK(chdir(here) == 0);
+    CHECK(rmdir(dir) == 0);                 /* so nothing else was written there */
+}
+
 static void test_flashread_arguments(void) {
     sim_n = 1;
     /* Not two hexadecimal numbers */
@@ -347,6 +368,7 @@ int main(void) {
     test_list_error();
     test_one_list();
     test_edid_arguments();
+    test_export_file_name();
     test_flashread_arguments();
     remove(name);
     if (!failed) fputs("ctl: all tests passed\n", report);

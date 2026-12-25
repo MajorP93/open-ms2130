@@ -1530,7 +1530,7 @@ static int edid_offline_cmd(int argc, char **argv, int argi) {
         return 0;
     }
     if (argi < argc && strcmp(argv[argi], "export") == 0) {
-        if (argi + 3 != argc) return 2;
+        if (argi + 3 != argc || argv[argi + 2][0] == '-') return 2;
         const preset_t *pr = find_preset(argv[argi + 1]);
         uint8_t e[256];
         if (!pr) {
@@ -1606,7 +1606,7 @@ static void usage(const char *p) {
         "  edid [info]   Show the live EDID source and preferred mode\n"
         "  edid get [FILE]\n"
         "                Hex-dump the live EDID, or save it as a binary file (for edid-decode)\n"
-        "                A FILE of edid get or edid set must not start with '-' (write ./-name)\n"
+        "                A FILE of edid get, set or export must not start with '-' (write ./-name)\n"
         "  edid set PRESET|FILE [--save]\n"
         "                Load a preset or a 128/256-byte EDID file live and pulse HPD so the\n"
         "                source re-reads it; --save also makes it the boot EDID\n"
