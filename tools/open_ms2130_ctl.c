@@ -92,7 +92,7 @@ typedef struct {
      * b1 rate > 48 kHz unsupported), FIFO wedge recoveries, raw 0xE27C */
     int16_t volume;
     uint8_t aud_gain, aud_health, aud_recovers, aud_fifo_sts;
-    uint16_t link_err[3];   /* TMDS errors per channel since the last lock; 0x7FFF = or more, 0xFFFF = no count */
+    uint16_t link_err[3];   /* TMDS errors per channel since the last DMI reset; 0x7FFF = or more, 0xFFFF = no count */
     /* protocol >= 11: input state for the committed mode (0 no signal, 1 live, 2 fitted,
      * 3 OUT OF RANGE size, 4 OUT OF RANGE bandwidth), b0 fit on / b1 OUT OF RANGE screen shown,
      * stored SDRAM width, unfitted SDRAM load (Mpx/s), raw input size and htot */
@@ -915,13 +915,22 @@ static void print_status(const status_t *s) {
         printf("TMDS %.2f MHz\n", tmds_mhz(s));
         if (s->proto >= 17) {
             printf("HDMI link  : ");
-            if (!(s->link_err[0] | s->link_err[1] | s->link_err[2])) printf("no errors since the last lock\n");
+            if (!(s->link_err[0] | s->link_err[1] | s->link_err[2])) printf("no errors since the last DMI reset\n");
+            else if (s->link_err[0] == 0xFFFF && s->link_err[1] == 0xFFFF && s->link_err[2] == 0xFFFF)
+                printf("error counts unavailable\n");
             else {
+                int has_errors = 0;
+                printf("errors since the last DMI reset (");
                 for (int i = 0; i < 3; i++) {
-                    if (s->link_err[i] == 0xFFFF) printf("%sch%d no count", i ? ", " : "", i);
-                    else printf("%sch%d %u%s", i ? ", " : "", i, s->link_err[i], s->link_err[i] == 0x7FFF ? "+" : "");
+                    uint16_t count = s->link_err[i];
+                    printf("%sch%d ", i ? ", " : "", i);
+                    if (count == 0xFFFF) printf("no count");
+                    else {
+                        printf("%u%s", count, count == 0x7FFF ? "+" : "");
+                        if (count) has_errors = 1;
+                    }
                 }
-                printf(" errors since the last lock (cable or source at its limit?)\n");
+                printf(")%s\n", has_errors ? " (cable or source at its limit?)" : "");
             }
         }
         printf("HDMI audio : %u Hz%s%s\n", s->audio_rate,

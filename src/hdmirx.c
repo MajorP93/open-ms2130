@@ -567,8 +567,8 @@ uint8_t hdmirx_get_input_size(__xdata uint16_t *w, __xdata uint16_t *h) {
     return 1u;
 }
 
-/* TMDS errors per channel since the last PHY lock (every lock pulses the DMI reset, which restarts the
- * counters); 0x7FFF = that many or more, 0xFFFF = no count */
+/* TMDS errors per channel since the last DMI reset (including recovery without a new PHY lock).
+ * 0x7FFF = that many or more, 0xFFFF = no count */
 void hdmirx_get_link_errors(__xdata uint16_t *e) {
     uint32_t c0 = dwc_hdmi_read32(HDMI_ERR_CH0);
     uint32_t c12 = dwc_hdmi_read32(HDMI_ERR_CH12);
