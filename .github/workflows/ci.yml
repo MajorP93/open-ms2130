@@ -57,7 +57,7 @@ jobs:
 
       - name: Build the host tools and run the simulations
         if: matrix.role == 'compatibility'
-        run: make CC=clang ctl flash-tool test flash-test
+        run: make CC=clang ctl flash-tool test flash-test ctl-test
 
       - name: Cross-compile the control tool for Windows
         if: matrix.role == 'compatibility'

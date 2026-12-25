@@ -117,6 +117,11 @@ $(B)/open-ms2130-ctl: tools/open_ms2130_ctl.c | $(B)
 $(B)/open-ms2130-ctl.exe: tools/open_ms2130_ctl.c | $(B)
 	$(WIN_CC) -O2 -Wall -Wextra -static $< -o $@ -lsetupapi -lhid
 
+# Its command line against simulated sticks (needs the libusb header, no stick)
+ctl-test: tests/ctl_test.c tools/open_ms2130_ctl.c | $(B)
+	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all tests/ctl_test.c -o $(B)/ctl_test $$(pkg-config --cflags libusb-1.0)
+	$(B)/ctl_test
+
 # The CLI's Windows HID transport against a simulated stick with another program on the
 # interface (built for Windows, run under Wine; natively in MSYS2 with WINE=)
 WINE ?= wine
@@ -139,5 +144,5 @@ test: tests/hdmitx_test.c tests/codec_test.c tests/nosig_test.c tests/nosig_chec
 clean:
 	rm -rf build build-ms2131
 
-.PHONY: all verify flash flash-tool flash-test ctl ctl-win ctl-win-test test clean FORCE
+.PHONY: all verify flash flash-tool flash-test ctl ctl-win ctl-test ctl-win-test test clean FORCE
 FORCE:

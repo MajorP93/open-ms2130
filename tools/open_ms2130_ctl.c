@@ -311,7 +311,8 @@ static int is_if4(const wchar_t *path) {
 }
 
 /* Open the stick whose iSerial matches `serial` (if given), else the index-th stick. exclusive:
-   no other program may open the interface meanwhile (fails if one has it open already). */
+   no other program may open the interface meanwhile (fails if one has it open already).
+   list_only: 1 = print the sticks instead, 2 = only count them (returns the number). */
 static int open_device(const char *serial, int index, int list_only, int exclusive) {
     GUID guid;
     HidD_GetHidGuid(&guid);
@@ -358,7 +359,7 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         if (HidD_GetSerialNumberString(h, w, sizeof(w))) utf8_of(w, sn, sizeof(sn));
         CloseHandle(h);
         if (list_only) {
-            printf("%d: serial %s\n", seen, sn);
+            if (list_only == 1) printf("%d: serial %s\n", seen, sn);
         } else if (serial ? strcmp(sn, serial) == 0 : seen == index) {
             devh = CreateFileW(d->DevicePath, GENERIC_READ | GENERIC_WRITE,
                                exclusive ? 0 : FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
@@ -394,6 +395,7 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         free(d);
     }
     SetupDiDestroyDeviceInfoList(set);
+    if (list_only == 2) return seen;
     if (list_only) return seen ? 0 : -1;
     if (ret != 0 && !failed)
         fprintf(stderr, "No matching %04x:%04x or %04x:%04x (open-ms2130) device (found %d)\n", VID, PID, VID,
@@ -443,7 +445,9 @@ static int hid_xfer(const uint8_t cmd[8], uint8_t resp[8], unsigned timeout_ms) 
 }
 
 /* Open the stick whose iSerial matches `serial` (if given), else the index-th stick. The claim
-   is always exclusive among libusb programs, so `exclusive` changes nothing here. */
+   is always exclusive among libusb programs, so `exclusive` changes nothing here.
+   list_only: 1 = print the sticks instead, 2 = only count them (returns the number, with
+   the ones that cannot be opened). */
 static int open_device(const char *serial, int index, int list_only, int exclusive) {
     (void)exclusive;
     libusb_device **list;
@@ -458,8 +462,11 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
             || (dd.idProduct != PID && dd.idProduct != PID_MS2131))
             continue;
         if (libusb_open(list[i], &h) != 0) {
-            fprintf(stderr, "bus %u addr %u: cannot open (permissions?)\n",
-                    libusb_get_bus_number(list[i]), libusb_get_device_address(list[i]));
+            /* Counted as attached, so that it makes "several"; the message comes with the open */
+            if (list_only == 2) seen++;
+            else
+                fprintf(stderr, "bus %u addr %u: cannot open (permissions?)\n",
+                        libusb_get_bus_number(list[i]), libusb_get_device_address(list[i]));
             continue;
         }
         if (dd.idProduct == PID_MS2131) {   /* skip MS2131 cards still on the stock firmware */
@@ -474,8 +481,9 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         if (dd.iSerialNumber)
             libusb_get_string_descriptor_ascii(h, dd.iSerialNumber, (unsigned char *)sn, sizeof(sn));
         if (list_only) {
-            printf("%d: bus %u addr %u serial %s\n", seen, libusb_get_bus_number(list[i]),
-                   libusb_get_device_address(list[i]), sn);
+            if (list_only == 1)
+                printf("%d: bus %u addr %u serial %s\n", seen, libusb_get_bus_number(list[i]),
+                       libusb_get_device_address(list[i]), sn);
             libusb_close(h);
         } else if (serial ? strcmp(sn, serial) == 0 : seen == index) {
             devh = h;
@@ -486,6 +494,7 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         seen++;
     }
     libusb_free_device_list(list, 1);
+    if (list_only == 2) return seen;
     if (list_only) return seen ? 0 : -1;
     if (ret != 0) {
         fprintf(stderr, "No matching %04x:%04x or %04x:%04x (open-ms2130) device (found %d)\n", VID, PID, VID, PID_MS2131,
@@ -1480,6 +1489,8 @@ static void usage(const char *p) {
         "  json          Same as status, as one JSON object\n"
         "  watch [ms]    Re-print status every ms milliseconds (default 1000, min 100)\n"
         "  list          List connected sticks with their serial numbers\n"
+        "                With several sticks, only status, json, watch, flash and version work\n"
+        "                without -s or -i (on the first stick)\n"
         "  flash         Read the SPI flash JEDEC ID and Unique ID live (debug op 0xDA)\n"
         "  version       Print the firmware git build ID\n"
         "  flashread ADDR LEN\n"
@@ -1534,13 +1545,18 @@ static void usage(const char *p) {
 
 int main(int argc, char **argv) {
     const char *serial = NULL;
-    int index = 0, argi = 1, ret = 0;
+    int index = -1, argi = 1, ret = 0;
     while (argi + 1 < argc && argv[argi][0] == '-') {
         if (strcmp(argv[argi], "-s") == 0) serial = argv[argi + 1];
-        else if (strcmp(argv[argi], "-i") == 0) index = atoi(argv[argi + 1]);
-        else { usage(argv[0]); return 1; }
+        else if (strcmp(argv[argi], "-i") == 0) {
+            char *end;
+            long v = strtol(argv[argi + 1], &end, 10);
+            if (end == argv[argi + 1] || *end != '\0' || v < 0 || v != (int)v) { usage(argv[0]); return 1; }
+            index = (int)v;
+        } else { usage(argv[0]); return 1; }
         argi += 2;
     }
+    if (serial && index >= 0) { usage(argv[0]); return 1; }
     const char *cmd = argi < argc ? argv[argi] : "status";
     if (strcmp(cmd, "status") && strcmp(cmd, "json") && strcmp(cmd, "watch") && strcmp(cmd, "list")
         && strcmp(cmd, "flash") && strcmp(cmd, "version") && strcmp(cmd, "latency")
@@ -1561,6 +1577,15 @@ int main(int argc, char **argv) {
         hid_exit();
         return ret;
     }
+    /* Several sticks and none chosen: the first one, as listed, only for the commands that can
+       change nothing on it. The others must not reach a stick the user did not mean. */
+    if (!serial && index < 0 && strcmp(cmd, "status") && strcmp(cmd, "json") && strcmp(cmd, "watch")
+        && strcmp(cmd, "flash") && strcmp(cmd, "version") && open_device(NULL, 0, 2, 0) > 1) {
+        fprintf(stderr, "Several sticks are connected. Choose one with -s SERIAL or -i INDEX (see 'list').\n");
+        hid_exit();
+        return 1;
+    }
+    if (index < 0) index = 0;
     /* flashread: the 0xF7 replies are raw bytes, which can't be told apart from another program's
        reply, so on Windows nobody else may use the interface meanwhile */
     if (open_device(serial, index, 0, strcmp(cmd, "flashread") == 0) < 0) {
