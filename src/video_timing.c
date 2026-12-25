@@ -308,7 +308,10 @@ void video_configure_scaler(void) {
     pre_h = (g_mem_w >> 1) + sc_h_pre;
     XREG16(0xF597) = pre_h;
     XREG16(0xF599) = pre_h;
-    v = ((uint32_t)pre_h * (uint16_t)(g_mem_h + 1u) > 0x100000uL);
+    /* One buffer for every > 1080p output, also if two would fit (1080p and smaller inputs): the genlock
+     * then keeps the frames whole and the latency the same. With two it doesn't run there, and with the
+     * low-latency setting the read drifted through the write */
+    v = (cur_out_w > 1920u || (uint32_t)pre_h * (uint16_t)(g_mem_h + 1u) > 0x100000uL);
     if (v != vid_dbg_frc_big) {
         vid_dbg_frc_big = v;
         video_frc_apply_buffers();
@@ -335,10 +338,11 @@ void video_set_pillarbox(uint8_t enabled) {
 }
 
 /* 0xF006 of a faster read for this input, 0 = none. Low-latency setting, SuperSpeed, 1440 lines in,
- * and the output at most every second input frame (1:1 the read has to wait for the write anyway) */
+ * and the output at most every second input frame (1:1 the read has to wait for the write anyway, and so
+ * it does for an input under 40 Hz: it takes over 24 ms to write the frame, a fast read 20..24) */
 uint8_t video_big_fast_base(void) {
     uint16_t raw;
-    if (!frc_low_latency || match_n < 2u || !usb_hid_is_superspeed()) return 0u;
+    if (!frc_low_latency || match_n < 2u || match_in.tin > 600000uL || !usb_hid_is_superspeed()) return 0u;
     raw = hdmirx_get_pixclk_raw();
     if (!raw || !hdmirx_get_input_size(&match_h, &match_v) || match_h != 2560u || match_v != 1440u) return 0u;
     if (sd_level == SDRAM_282 && raw <= vid_dbg_big_turbo_raw) return (cur_is_mjpeg || big_slow) ? 2u : 1u;
@@ -410,8 +414,8 @@ static void video_match_big(void) {
         /* If the longer frame still fits vtot (not 12.5 fps) */
         div = (match_in.w == 2560u) ? video_big_fast_base() : 0u;
         if (div == 1u) {
-            if (match_tmp / rd_dbg_htot * 10uL < 4095uL) {
-                match_htot = rd_dbg_htot;
+            if (match_tmp / rd_htot * 10uL < 4095uL) {
+                match_htot = rd_htot;
                 match_f006 = 1u;
             } else {
                 div = 2u;
@@ -555,15 +559,13 @@ void video_compute_matched_timing(void) {
  * the phase at stream start, every output frame was torn between two input frames. It must
  * stay clear otherwise: with it set, 60 Hz -> 720p120 repeated one frame forever.
  * (Measured with a Pi 5 page-flipping a frame counter; bit 5 of stock's 0x22 had no effect.)
- * One buffer (> 1080p) doesn't need it, the genlock keeps the read behind the write. There the
- * frame the FRC drops is the one the output is about to read, so it shows the one before it:
- * 36 ms from the source's page flip to the UVC frame instead of 19 without dropping (1440p60 ->
- * 30). Dropping does hide the ~2.5 ms output stalls that happen every few seconds on some hosts
- * (without: 2..4 frames torn near the bottom each time; 0 of 3000 frames against 31), so the
- * latency setting decides: low = no dropping. The same goes for a fast read up to 1080p (match_k).
+ * Not with one buffer (> 1080p): the frame the FRC drops there is the one the output is about to read,
+ * so it shows the one before it, one input period older, and has only ~0.6 ms until the frame after
+ * overtakes it. The genlock picks the frames itself (see rd_hold). With low latency it is also off for
+ * a fast read up to 1080p (match_k).
  */
 void video_apply_frc_drop(void) {
-    if (match_frc_drop && !(frc_low_latency && (vid_dbg_frc_big || match_k > 1u))) XREG(0xF58E) |= 0x02u;
+    if (match_frc_drop && !vid_dbg_frc_big && !(frc_low_latency && match_k > 1u)) XREG(0xF58E) |= 0x02u;
     else XREG(0xF58E) &= (uint8_t)~0x02u;
     /* Watchdog ticks (~10 Hz, but loop-count based: allow 2x) per output frame */
     wd_frame_ticks = (uint8_t)(match_tout / 1200000uL + 1uL);
@@ -583,8 +585,6 @@ void video_update_framerate(void) {
         cur_f006 = match_f006;
         cur_htot = match_htot;
         cur_vtot = match_vtot;
-        video_apply_frc_drop();
-        gl_cnt = 0u;
         if (f006_changed) {
             video_apply_pixel_clock(cur_f006);
         }
@@ -598,6 +598,10 @@ void video_update_framerate(void) {
             video_bridge_restart();
         }
     }
+    /* Also with the same output timing: 30 and 60 Hz inputs give the same 30 fps output, but not the
+     * same input period and frames to skip */
+    video_apply_frc_drop();
+    video_genlock_retime();
     /* The SDRAM load depends on both line rates: refit if the result changed (last:
      * video_update_scaler() may switch the stream to OUT OF RANGE) */
     if (video_calc_geometry(cur_out_w, cur_out_h) != applied_state || g_mem_w != applied_mem_w) {

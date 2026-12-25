@@ -40,7 +40,7 @@ NOOPT_video_clock  = --noinvariant
 # script). Not listed: gl_on_output and the other parts of the genlock that only run once per output frame, and the
 # statistics and frame rate parts of the 10 Hz poll.
 # The line with spi_xfer: the loops that run for every byte of a firmware update.
-OUTLINE_KEEP = aclk_t0_isr evt_waiting evt_next video_genlock_poll gl_time gl_avi_event gl_arm par_poll par_sample par_wait rd_poll rd_base_clock rd_long_line rd_restore \
+OUTLINE_KEEP = aclk_t0_isr evt_waiting evt_next video_genlock_poll gl_time gl_avi_event gl_arm par_poll par_sample par_wait rd_poll rd_hold rd_base_clock rd_long_line rd_restore \
             video_watchdog_poll \
             hdmirx_poll audio_watchdog_poll audio_poll_rate \
             usb_hid_poll handle_dwc3_event uvc_poll nosig_poll uvc_stream_on_xfer_complete \

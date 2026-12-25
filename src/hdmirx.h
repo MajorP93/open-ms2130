@@ -53,11 +53,13 @@ uint8_t hdmirx_get_input_size(__xdata uint16_t *w, __xdata uint16_t *h);
 
 /* Raw detected active size (any value, 0 when unknown) and input htot (0xE14E) */
 void     hdmirx_get_raw_size(__xdata uint16_t *w, __xdata uint16_t *h);
+void     hdmirx_get_link_errors(__xdata uint16_t *e); /* 3 channels, see hdmirx.c */
 uint16_t hdmirx_get_input_htot(void);
 /* Detected total lines per frame (0xE170), active + blanking */
 uint16_t hdmirx_get_input_vtot(void);
-/* 1 when locked with a size hdmirx_get_input_size() rejects for ~0.5 s (OUT OF RANGE) */
+/* 1 when locked with a size hdmirx_get_input_size() rejects for ~0.5 s, or without frames (OUT OF RANGE) */
 uint8_t  hdmirx_input_unsupported(void);
+extern __xdata uint8_t hdmi_dbg_no_frames; /* 1 = a TMDS clock but no frames (e.g. a source above 340 MHz) */
 
 /* Returns last detected CEA-861 AVI color space (HDMI_CS_RGB / YCBCR422 / YCBCR444 / YCBCR420) */
 uint8_t hdmirx_get_colorspace(void);
@@ -65,6 +67,8 @@ uint8_t hdmirx_get_colorspace(void);
 uint8_t hdmirx_get_rgb_full_range(void);
 extern __xdata uint8_t hdmi_dbg_avi_q;   /* raw AVI Q1:Q0, 0xFF = DVI */
 extern __xdata uint8_t hdmi_dbg_avi_vic; /* AVI VIC */
+extern __xdata uint8_t hdmi_avi_seen;    /* set by the genlock when it clears "AVI InfoFrame arrived" */
+extern __xdata uint8_t hdmi_dbg_stalls;  /* relocks because the InfoFrames stopped */
 
 /* Returns measured HDMI input frame period in 24 MHz ticks (0 if unavailable) */
 uint32_t hdmirx_get_frame_ticks(void);

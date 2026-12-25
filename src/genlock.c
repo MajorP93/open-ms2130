@@ -14,7 +14,7 @@
 static void video_big_calc(void);
 static void video_low_apply(uint8_t enabled);
 
-__xdata uint8_t gl_cnt;           /* output frames; the genlock redoes its slow math at 0, 64, ... */
+static __xdata uint8_t gl_cnt;           /* output frames; the genlock redoes its slow math at 0, 64, ... */
 static __xdata uint8_t low_next;          /* 0x80 | setting that waits for the next output VSYNC */
 __bit low_retime;  /* the latency setting changed the timing of a running <= 1080p stream */
 
@@ -23,7 +23,8 @@ __bit low_retime;  /* the latency setting changed the timing of a running <= 108
  * (2560 px in 16.2 ms at 1440p60) while the output reads it 1:1 at 120 MHz (31.6 ms). A
  * frame is whole only if the read of line 0 starts after the write of line 0 and less than
  * ~1.2 ms later (then the next input frame never overtakes the read). The output timing is
- * locked to n input periods (video_compute_matched_timing), and this keeps the phase:
+ * locked to n input periods (video_compute_matched_timing), and this keeps the phase (with n >= 2 the
+ * next input frame is kept out of the buffer, so there only the start counts, see rd_hold):
  *   - input event: an AVI InfoFrame arrives (0xEF80 bit 18), once per input frame at VSYNC
  *     (checked with an Xbox Series S: 600 in 600 frames). Without one for GL_AVI_MAX periods (DVI):
  *     0xE160..0xE161 (input period in 24 MHz ticks, rewritten at every input VSYNC) changes
@@ -43,8 +44,8 @@ __bit low_retime;  /* the latency setting changed the timing of a running <= 108
  *     output that is a bit late, else longer up to the next input frame;
  *     then gl_dbg_settle frames without corrections while it takes effect. With only the
  *     proportional step the tear swept the picture for ~20 frames after every start.
- * Measured with the Pi 5 (1440p59.95 -> 1440p29.97, tools/check_counter.py): targets
- * 252..20 are tear-free once locked, 248 tears at the top, 24 at the bottom. An input that
+ * The read must not start before the write: at 1440p60 -> 30 targets from 0 on are tear-free, up to
+ * 224 with one speed (rd_hold), 255 and less tear at the top. The phase came at most 0.16 ms early. An input that
  * writes the frame slower than the output reads it (1440p30 1:1) adds twice the difference to the
  * target (gl_dbg_slow), so the read still ends behind the write. Input events
  * older than 32 periods are not used (nominal vtot until the next one).
@@ -110,6 +111,7 @@ static uint8_t gl_avi_event(void) {
     XREG(0xEF89) = 0u;
     XREG(0xEF8A) = 0x04u;
     XREG(0xEF8B) = 0u;                       /* the last byte writes the word */
+    hdmi_avi_seen = 1u;                      /* for the link watchdog in hdmirx.c */
     return 1u;
 }
 
@@ -209,7 +211,8 @@ static __xdata uint8_t  par_hold;             /* frames until a hint counts agai
 static __xdata uint8_t  par_hold_len;         /* the last par_hold */
 static __xdata uint8_t  par_need;             /* par_dbg_need or par_dbg_hneed */
 __xdata uint8_t  rd_state;        /* 1 = N running, 2 = N + 1 will be kept out, 3 = fast;
-                                               * probe frame: 4 = not slowed down yet, 5 = slow */
+                                               * probe frame: 4 = not slowed down yet, 5 = slow;
+                                               * one speed: 6 = N running, 7 = the next ones are kept out */
 static __xdata uint16_t gl_t_out;             /* time of the last output VSYNC */
 static __bit par_trip;  /* the comparison is a probe result, not just two frames */
 static __xdata uint16_t par_last;             /* last SAD of two output frames in a row (motion) */
@@ -444,11 +447,11 @@ static int16_t par_step(uint8_t start) {
  *   - 0xF582 bit 3 keeps N + 1 out of the buffer (it also can't overtake a stalled read). The
  *     bit takes effect at the start of an input frame, so it is set while N still runs (set
  *     after that start, N + 1 was written next to the fast read and N + 2 was garbled);
- *   - the rest is read at 240 MHz with longer lines (YUY2, 362 MB/s on USB) or at 160 MHz (MJPEG:
+ *   - the rest is read at 240 MHz with longer lines (YUY2, 367 MB/s on USB) or at 160 MHz (MJPEG:
  *     the encoder needs twice the pixel clock, and the VPLL runs at 320 MHz);
  *   - N + 2 is let in again, and after the last line (the end of the USB frame) the clock goes back.
  *     vtot gets the lines the faster clock counted on top, so the frame period stays the same.
- * A host that can't take the data that fast stalls the output (383 MB/s was the most here). No
+ * A host that can't take the data that fast stalls the output (369..382 MB/s was the most here). No
  * data is lost, but every VSYNC comes late: after a run of those the stream goes on one step slower.
  * Probe and slide frames (par_*) need N + 1 in the buffer: they are read at the base clock.
  *
@@ -458,7 +461,12 @@ static int16_t par_step(uint8_t start) {
  */
 __xdata uint8_t  rd_dbg_mode = 3u;            /* bit 0 = freeze N + 1, bit 1 = fast read (needs bit 0) */
 __xdata uint8_t  rd_dbg_div = 1u;             /* 0xF006 of the fast read: 1 = 240 MHz, 2 = 160 MHz */
-__xdata uint16_t rd_dbg_htot = 3400u;         /* htot at 240 MHz (pixel-exact down to 2636) */
+/* htot at 240 MHz (pixel-exact down to 2636): 367 MB/s. An MS2131 behind a USB hub got 369 MB/s through: 3300
+ * (372) made every frame late there, and the stream fell back after ~24 of them. An MS2130 took up to 382.
+ * A host that is slower gets RD_HTOT_SAFE first (361 MB/s) */
+__xdata uint16_t rd_dbg_htot = 3350u;
+#define RD_HTOT_SAFE 3400u
+__xdata uint16_t rd_htot = 3350u;             /* the one this stream uses: rd_dbg_htot at its start */
 __xdata uint8_t  rd_dbg_long = 26u;           /* lines the long line of rd_long_line takes on top of its
                                                * own, about 65536 / 2636 (measured: no phase error) */
 __xdata uint8_t  rd_dbg_wait = 5u;            /* its wait, 10 us units */
@@ -485,11 +493,34 @@ static __xdata uint16_t rd_f;                 /* fast line length / base line le
 static __xdata uint16_t rd_k;                 /* extra lines per 1/64 uframe at the fast clock, x 65536 */
 static __xdata uint16_t rd_vt;                /* vtot of this frame at the base clock */
 
-/* Output VSYNC, gl_e = time since the last input VSYNC */
-static void rd_mark(void) {
+/*
+ * One-speed read with n >= 2 (every n-th input frame is shown): tearfree, and with low latency the
+ * frames the two-speed read can't take. It takes longer than an input period, so the input frame that starts
+ * next would overtake it, whatever the phase of the output. That one is kept out (n > 2: and
+ * the ones after it, up to the frame for the next read). The read shows N, whole, and a host may stall
+ * it for about an input period.
+ *
+ * The FRC's own dropping (0xF58E bit 1) skips N and writes N + 1. The read then shows N - 1, and N + 1
+ * reaches the last line only ~0.6 ms after it (1440p60 -> 30): with the output VSYNC 1.3 ms or more after
+ * the input VSYNC every frame was torn, and one that is 0.7 ms late isn't rare (#44). With rd_hold,
+ * 0..14 ms were clean.
+ */
+static __xdata uint8_t  rd_left;              /* input frames to keep out after the next one */
+
+/* Output VSYNC, gl_e = time since the last input VSYNC: how this frame is read */
+static void rd_start(void) {
     rd_near = ((uint16_t)gl_e < (gl_p >> 2));
     rd_t0 = gl_now;
     rd_t1 = gl_now + gl_p - (uint16_t)gl_e;  /* the next input VSYNC: N is complete */
+    rd_state = 0u;
+    if (rd_dbg_ok && rd_near) {
+        rd_state = 1u;
+    } else if (match_n >= 2u) {
+        rd_state = 6u;
+        rd_left = match_n - 2u;
+        /* A bit early: N is about to start, too late to keep it out. It is the one to show */
+        if (gl_p - (uint16_t)gl_e < RD_LATCH) rd_t1 += gl_p;
+    }
 }
 
 static void rd_base_clock(void) {
@@ -523,7 +554,7 @@ static void rd_setup(void) {
     base = (uint16_t)(cur_f006 + 1u) * cur_htot;
     /* End of the read: 20 blank lines and the picture */
     rd_t0 += (uint16_t)((uint32_t)base * (cur_out_h + 20u) / 1875uL) << 1;
-    fast = (uint16_t)(rd_dbg_now + 1u) * ((rd_dbg_now == 1u) ? rd_dbg_htot : cur_htot);
+    fast = (uint16_t)(rd_dbg_now + 1u) * ((rd_dbg_now == 1u) ? rd_htot : cur_htot);
     rd_k = (uint16_t)(61440000uL / fast) - (uint16_t)(61440000uL / base);
     rd_f = (uint16_t)(((uint32_t)fast << 8) / base);
 }
@@ -560,7 +591,13 @@ static void rd_go_fast(void) {
          * frame at the fast clock, next to the write of N + 2 */
         vt = (rd_k >> 3) + rd_vt + RD_SPARE;
         gl_arm((vt > 4095u) ? 4095u : vt);
-        if (rd_dbg_now == 1u) XREG16(REG_TG_HTOT) = rd_dbg_htot;
+        if (rd_dbg_now == 1u) {
+            /* High byte first: this is inside the picture, and the low one first made 2636 -> 3350 (0x0A4C ->
+             * 0x0D16) pass through 0x0A16 = 2582. A pixel counter already past that ran on (see
+             * rd_long_line): a few incomplete or wrong frames in 230 */
+            XREG(REG_TG_HTOT + 1u) = (uint8_t)(rd_htot >> 8);
+            XREG(REG_TG_HTOT) = (uint8_t)rd_htot;
+        }
         XREG(0xF006) = rd_dbg_now;
         left = (uint16_t)(((uint32_t)left * rd_f) >> 8);
     }
@@ -608,9 +645,29 @@ static void rd_probe(void) {
     rd_state = 5u;
 }
 
+/* States 6 and 7 */
+static void rd_hold(void) {
+    if (rd_state == 6u) {
+        if (!PASSED(rd_t1 - gl_p + RD_THAW_AT)) return;      /* N may not have started yet */
+        rd_state = 0u;
+        if (PASSED(rd_t1 - RD_LATCH)) return;    /* too late (a long main loop pass) */
+        REG_FRC_MODE |= 0x08u;
+        rd_state = 7u;
+    } else if (PASSED(rd_t1 + RD_THAW_AT)) {
+        if (rd_left) {
+            rd_left--;
+            rd_t1 += gl_p;
+        } else {
+            rd_restore();
+        }
+    }
+}
+
 /* Every pass while rd_state is set */
 static void rd_poll(void) {
-    if (rd_state == 1u) {
+    if (rd_state >= 6u) {
+        rd_hold();
+    } else if (rd_state == 1u) {
         if (gl_now - rd_t0 >= RD_FREEZE_AT) rd_freeze();
     } else if (rd_state == 2u) {
         if (PASSED(rd_t1)) rd_go_fast();
@@ -634,6 +691,13 @@ static void rd_check(int16_t l) {
     rd_dbg_slow += 2u;
     if (rd_dbg_slow < RD_SLOW_MAX) return;
     rd_dbg_slow = 0u;
+    if (rd_htot < RD_HTOT_SAFE && (cur_f006 == 1u || rd_dbg_now == 1u)) {
+        rd_htot = RD_HTOT_SAFE;              /* the first step: a bit slower at the same clock */
+        if (cur_f006 != 1u) return;          /* only the second part of the read uses it */
+        video_big_calc();
+        low_next = 0x80u | frc_low_latency;
+        return;
+    }
     if (cur_f006 == 1u) {
         big_slow = 1u;
         rd_dbg_now = 2u;                     /* nor a faster second part */
@@ -648,12 +712,11 @@ static void rd_check(int16_t l) {
  * enough to place the switch, which only needs the input VSYNC. Not if this is a probe or
  * slide frame, or so late that it could be one */
 static void rd_start_late(void) {
-    if (!rd_dbg_ok || par_slide || gl_dbg_state != 2u || gl_age >= GL_AGE_MAX) return;
+    if (par_slide || gl_dbg_state != 2u || gl_age >= GL_AGE_MAX) return;
     gl_e = (int16_t)(gl_now - gl_t_in);
-    rd_mark();
+    rd_start();
     rd_vt = cur_vtot;
     rd_fast = 0u;
-    rd_state = rd_near;
 }
 
 /* P: 24 MHz ticks / 3000 = uframes, x 64. Line: htot x (div + 1) / 480 MHz, same units */
@@ -716,6 +779,16 @@ static void gl_big_setup(void) {
     }
 }
 
+/* The input period or the output timing changed in a running stream. At once and not at the next output
+ * VSYNC: with match_n = 2 and the period of a 30 Hz input, rd_hold kept every frame of a 60 Hz one out of
+ * the buffer, and the picture stood still until the slow math ran again (up to 64 frames) */
+void video_genlock_retime(void) {
+    gl_cnt = 0u;
+    if (!gl_dbg_state) return;               /* the start does it */
+    if (vid_dbg_frc_big) gl_big_setup();
+    else gl_period();                        /* the rest at the next output VSYNC (gl_cnt) */
+}
+
 /* gl_e = output VSYNC against the target (after the last input VSYNC), within half a period of it.
  * Returns the error in lines, + = late */
 static int16_t gl_error(uint16_t goal) {
@@ -747,12 +820,11 @@ static void gl_on_output(void) {
     if (gl_age >= GL_AGE_MAX) gl_dbg_state = 1u;     /* input event too old: wait for a new one */
     if (gl_dbg_state == 2u) {
         gl_e = (int16_t)(gl_now - gl_t_in);
-        rd_mark();
         /* Not a slide. One that starts late after a stall or a probe counts too: N + 1 can't
          * overtake it then, so it ends with N */
-        if (rd_dbg_ok && !par_slide) {
-            rd_state = rd_near;
-            if (par_dbg_ok && rd_near) {
+        if (!par_slide) {
+            rd_start();
+            if (par_dbg_ok && rd_state == 1u) {
                 par_cls[par_i] = PAR_BASE;
                 par_due = 1u;
             }
@@ -783,12 +855,13 @@ static void gl_on_output(void) {
             gl_settle = gl_dbg_settle;
             gl_dbg_jumps++;
             if (corr > room) {
-                if (!gl_first && corr <= room * (rd_dbg_ok ? 6 : 3)) {
+                if (!gl_first && corr <= room * (match_n >= 2u ? 6 : 3)) {
                     /* A bit late: long main loop passes (HID traffic, the 10 Hz polls) can
                      * delay the output VSYNC itself by 1..3 ms. Catch up over up to three
                      * short frames; waiting for the next input frame made one ~15 ms longer.
                      * A host stall during the fast read (rd_*) can make it ~6 ms late: up
-                     * to six frames, or it would end on the second copy of a 30 fps game. */
+                     * to six frames, or it would end on the second copy of a 30 fps game. Late
+                     * reads are whole with n >= 2 (rd_hold), so that costs nothing there. */
                     corr = room;
                     gl_settle = 0u;
                     gl_big_ok = 1u;
@@ -990,6 +1063,7 @@ void video_genlock_poll(void) {
             gl_t_out = gl_now;
             video_low_apply(low_next & 1u);
             gl_dbg_corr = 0;
+            rd_start_late();
             gl_arm(cur_vtot);
             return;
         }
@@ -1023,7 +1097,7 @@ static __xdata uint16_t big_htot, big_vtot;
 /* vtot for the same frame period with 0xF006 = big_div, 0 = too many lines, as in
  * video_compute_matched_timing() */
 static void video_big_vtot(void) {
-    big_htot = (big_div == 1u) ? rd_dbg_htot : vid_dbg_big_htot;
+    big_htot = (big_div == 1u) ? rd_htot : vid_dbg_big_htot;
     match_tmp = div_round(match_num, (uint16_t)(big_div + 1u) * big_htot);
     big_vtot = (match_tmp > 4095uL) ? 0u : (uint16_t)match_tmp;
 }
@@ -1032,7 +1106,7 @@ static void video_big_vtot(void) {
 static void video_big_calc(void) {
     big_div = video_big_fast_base();
     if (!big_div) big_div = vid_dbg_big_div;
-    if (big_div != cur_f006) {
+    if (big_div != cur_f006 || (big_div == 1u && rd_htot != cur_htot)) {
         match_num = cur_f006 + 1u;
         match_num *= cur_htot;
         match_num *= cur_vtot;
@@ -1041,7 +1115,7 @@ static void video_big_calc(void) {
             big_div = 2u;
             video_big_vtot();
         }
-        if (big_vtot && big_div != cur_f006) return;
+        if (big_vtot && (big_div != cur_f006 || big_htot != cur_htot)) return;
     }
     big_div = 0u;
 }
