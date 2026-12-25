@@ -364,6 +364,25 @@ static void test_flashread_arguments(void) {
     CHECK(n_sent < SENT_MAX);               /* else the simulation would cut it short */
 }
 
+/* blank: options that name a side with "off", or both sides, send nothing; --out on a stick without
+ * HDMI OUT asks what the stick has and then leaves its blank alone */
+static void test_blank_arguments(void) {
+    static const char *const bad[] = { "blank off --out", "blank off --capture", "blank off --mute",
+                                       "blank red --out --capture", "blank --out", "blank red blue" };
+    sim_n = 1;
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) CHECK(run(bad[i]) != 0 && n_sent == 0);
+
+    cfg[0][0x0B] = 0x20 | 0x40 | 1;                         /* MS2130: black in the capture, muted */
+    CHECK(run("blank red --out") != 0);
+    CHECK(n_sent == 1 && last(0xA2, 0x0B)[2] == 0 && cfg[0][0x0B] == (0x20 | 0x40 | 1));
+    CHECK(run("blank off") == 0 && cfg[0][0x0B] == 0);
+
+    cfg[0][0x0B] = 0x80;                                    /* MS2131: has an HDMI OUT */
+    CHECK(run("blank red --out") == 0 && cfg[0][0x0B] == (0x10 | 3));
+    CHECK(run("blank on --capture --mute") == 0 && cfg[0][0x0B] == (0x20 | 0x40 | 1));
+    cfg[0][0x0B] = 0xFF;
+}
+
 int main(void) {
     const char *dir = getenv("TMPDIR");
     int fd;
@@ -393,6 +412,7 @@ int main(void) {
     test_edid_arguments();
     test_export_file_name();
     test_flashread_arguments();
+    test_blank_arguments();
     remove(name);
     if (!failed) fputs("ctl: all tests passed\n", report);
     return failed;

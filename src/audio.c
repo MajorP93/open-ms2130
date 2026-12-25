@@ -8,6 +8,7 @@
 #include "ms2130_regs.h"
 
 static __xdata uint8_t  audio_muted;
+static __xdata uint8_t  audio_blank_mute;   /* blank with its audio (usb_hid.c): 1 = the USB capture only, 2 = the analogue output too */
 static __xdata uint8_t  audio_streaming;
 static __xdata uint32_t audio_last_rate = 48000uL;
 static __xdata uint8_t  audio_vol_db;      /* attenuation in dB, 0..40 */
@@ -678,6 +679,7 @@ static const __code regop_t audio_init_table[] = {
     REG_WR (0xF0B5, 0x1F),
     REG_WR (0xF0B6, 0xDF),
     REG_CLR(0xF0B1, 0x02),
+    REG_CLR(0xF0B0, 0x04),                  /* a blank's mute from before a restart (the register keeps it) */
     REG_SET(0xF0B0, 0x01),
 
     REG_WR (0xF0A0, 0x09),
@@ -884,7 +886,7 @@ void audio_on_xfer_not_ready(uint16_t cur_uframe) {
 }
 
 static void audio_apply_gain(void) {
-    XREG(REG_AUD_GAIN) = audio_muted ? 0u : audio_vol_gain[audio_vol_db];
+    XREG(REG_AUD_GAIN) = (audio_muted || audio_blank_mute == 2u) ? 0u : audio_vol_gain[audio_vol_db];
 }
 
 void audio_set_mute(uint8_t muted) {
@@ -896,6 +898,31 @@ void audio_set_mute(uint8_t muted) {
 
 uint8_t audio_get_mute(void) {
     return audio_muted;
+}
+
+/*
+ * Silence for a blanked capture, on top of the host's own mute. 0xF0B0 bit 2 zeroes the samples on their
+ * way to USB and leaves the analogue output alone (measured: exact zeros in the capture, the jack unchanged).
+ * mode 2 (HDMI OUT is blanked as well) also takes the gain to 0, which silences the analogue output too.
+ * A stream's first two packets are what the last stream left in the USB SRAM (measured: 84 old samples
+ * in the first 2 ms), so a mute that starts between streams clears them.
+ */
+void audio_set_blank_mute(uint8_t mode) {
+    uint8_t i;
+    audio_blank_mute = mode;
+    if (mode) XREG(0xF0B0) |= 0x04u;
+    else XREG(0xF0B0) &= (uint8_t)~0x04u;
+    audio_apply_gain();
+    if (mode && !audio_streaming) {
+        for (i = 0u; i < 50u; i++) {        /* 49 samples at most in a packet */
+            dwc3_mem_write32((uint16_t)(DWC3_DMA_AUDIO_BUF + ((uint16_t)i << 2)), 0uL);
+            dwc3_mem_write32((uint16_t)(DWC3_DMA_AUDIO_BUF1 + ((uint16_t)i << 2)), 0uL);
+        }
+    }
+}
+
+uint8_t audio_is_silent(void) {
+    return (audio_muted || audio_blank_mute == 2u) ? 1u : 0u;
 }
 
 void audio_set_volume(int16_t vol) {

@@ -25,6 +25,8 @@ void    audio_on_xfer_complete(void);
 void    audio_on_xfer_not_ready(uint16_t cur_uframe);
 void    audio_set_mute(uint8_t muted);
 uint8_t audio_get_mute(void);
+void    audio_set_blank_mute(uint8_t mode);  /* blank with --mute: 0 off, 1 the USB capture, 2 the analogue output too */
+uint8_t audio_is_silent(void);               /* the analogue output is to be silent: the host's mute or a blank of both sides */
 /* UAC Feature Unit volume in 1/256 dB (UAC 1.0 format), AUDIO_VOL_MIN..0, 1 dB steps */
 #define AUDIO_VOL_MIN   (-40 * 256)
 #define AUDIO_VOL_RES   256

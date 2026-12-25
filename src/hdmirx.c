@@ -766,7 +766,7 @@ void hdmirx_poll(void) {
             /* Switch from hardware test pattern to live HDMI input & apply AVI CSC */
             hdmirx_update_colorspace(1u);
             hdmirx_poll_framerate(1u);
-            XREG(REG_PAT_EN) = 0x00;
+            video_pattern_apply(1u);
             XREG(REG_VID_LATCH) = 0x01;
             /* Release HDMI RX audio FIFO & configure ASRC for detected sample rate */
             audio_on_hdmi_lock();
@@ -875,7 +875,7 @@ void hdmirx_poll(void) {
             audio_on_hdmi_unlock();
             dwc_hdmi_mod32(HDMI_VIDEO_CTRL, HDMI_VIDEO_MUTE_MASK, HDMI_VIDEO_AVMUTE);
             video_update_scaler(); /* Restore 1:1 scaler for test pattern */
-            XREG(REG_PAT_EN) = 0x01;
+            video_pattern_apply(0u);
             XREG(REG_VID_LATCH) = 0x01;
             /* Switch UVC stream from live HDMI -> animated NO SIGNAL screen */
             uvc_on_hdmi_unlocked();

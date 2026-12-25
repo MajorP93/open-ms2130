@@ -169,6 +169,39 @@ static void test_short(void) {
     CHECK(noise_handled == 1u);
 }
 
+/* --- the blank setting (hid_set_blank()): what reaches the capture, its audio and HDMI OUT --- */
+static uint8_t b_cap = 0xEE, b_aud = 0xEE, b_out = 0xEE, b_outmute = 0xEE, b_calls;
+void video_set_blank(uint8_t colour) { b_cap = colour; b_calls++; }
+void audio_set_blank_mute(uint8_t mode) { b_aud = mode; b_calls++; }
+void hdmitx_set_blank(uint8_t colour, uint8_t mute) { b_out = colour; b_outmute = mute; b_calls++; }
+
+static void test_blank(void) {
+    hid_set_blank(HID_BLANK_CAPTURE | HID_BLANK_MUTE | 1u);            /* blank black --capture --mute */
+    CHECK(hid_blank == (HID_BLANK_CAPTURE | HID_BLANK_MUTE | 1u) && b_cap == 1u && b_aud == 1u);
+    b_calls = 0u;
+    hid_set_blank(HID_BLANK_OUT | 3u);                                 /* blank red --out */
+#ifdef BOARD_MS2131
+    CHECK(hid_blank == (HID_BLANK_OUT | 3u) && b_cap == 0u && b_aud == 0u && b_out == 3u && b_outmute == 0u);
+#else   /* no HDMI OUT: nothing changes, the capture stays blanked and muted */
+    CHECK(hid_blank == (HID_BLANK_CAPTURE | HID_BLANK_MUTE | 1u) && b_cap == 1u && b_aud == 1u && !b_calls);
+    hid_set_blank(HID_BLANK_OUT | HID_BLANK_MUTE | 5u);
+    CHECK(hid_blank == (HID_BLANK_CAPTURE | HID_BLANK_MUTE | 1u) && !b_calls);
+#endif
+    hid_set_blank(4u);                                                 /* blank green: every side there is */
+#ifdef BOARD_MS2131
+    CHECK(hid_blank == (HID_BLANK_OUT | HID_BLANK_CAPTURE | 4u) && b_cap == 4u && b_out == 4u && b_aud == 0u);
+    hid_set_blank(HID_BLANK_MUTE | 2u);
+    CHECK(b_aud == 2u && b_outmute == 1u);
+#else
+    CHECK(hid_blank == (HID_BLANK_CAPTURE | 4u) && b_cap == 4u && b_aud == 0u);
+#endif
+    hid_set_blank(HID_BLANK_OUT);                                      /* colour 0 = off, whatever else is set */
+    CHECK(hid_blank == 0u && b_cap == 0u && b_aud == 0u);
+#ifdef BOARD_MS2131
+    CHECK(b_out == 0u && b_outmute == 0u);
+#endif
+}
+
 int main(void) {
     static const unsigned drained[] = { 1, 4, 63, 64, 65, 254, 255, 256, 257, 258, 259, 511, 512, 513, 1024 };
     unsigned i, numbered;
@@ -184,6 +217,7 @@ int main(void) {
     test_order();
     test_full();
     test_short();
+    test_blank();
     printf("usb_hid event queue: ok\n");
     return 0;
 }
