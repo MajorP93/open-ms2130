@@ -581,8 +581,6 @@ void video_update_framerate(void) {
         cur_f006 = match_f006;
         cur_htot = match_htot;
         cur_vtot = match_vtot;
-        video_apply_frc_drop();
-        gl_cnt = 0u;
         if (f006_changed) {
             video_apply_pixel_clock(cur_f006);
         }
@@ -596,6 +594,10 @@ void video_update_framerate(void) {
             video_bridge_restart();
         }
     }
+    /* Also with the same output timing: 30 and 60 Hz inputs give the same 30 fps output, but not the
+     * same input period and frames to skip */
+    video_apply_frc_drop();
+    video_genlock_retime();
     /* The SDRAM load depends on both line rates: refit if the result changed (last:
      * video_update_scaler() may switch the stream to OUT OF RANGE) */
     if (video_calc_geometry(cur_out_w, cur_out_h) != applied_state || g_mem_w != applied_mem_w) {

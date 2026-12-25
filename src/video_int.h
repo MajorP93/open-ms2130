@@ -78,7 +78,7 @@ void    video_apply_frc_drop(void);
 
 /* --- genlock.c ------------------------------------------------------------------------- */
 extern __xdata uint8_t  gl_dbg_state;       /* 0 off, 1 waiting for an input event, 2 locked */
-extern __xdata uint8_t  gl_cnt;
+void video_genlock_retime(void);
 extern __bit gl_latched;
 extern __bit low_retime;
 extern __xdata uint8_t  rd_state;
