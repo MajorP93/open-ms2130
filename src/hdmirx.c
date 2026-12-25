@@ -351,6 +351,14 @@ static __xdata uint8_t  hdmi_avi_ok;      /* the source has sent AVI InfoFrames 
 static __xdata uint8_t  hdmi_avi_polls;   /* polls without one */
 static __xdata uint8_t  hdmi_avi_tries;   /* relocks since the last one */
 
+/* Clock but no frames: see hdmirx_watch_frames() */
+#define HDMI_DEAD_POLLS 40u                   /* ~4 s without a sign of a frame */
+#define HDMI_LIVE_MOVES 3u
+__xdata uint8_t hdmi_dbg_no_frames;       /* 1 = locked to a clock that brings no frames (OUT OF RANGE) */
+static __xdata uint8_t  hdmi_dead_polls;
+static __xdata uint8_t  hdmi_moves;
+static __xdata uint32_t hdmi_md_last[3];
+
 static uint32_t hdmirx_read_frame_ticks(void) {
     uint32_t t = dwc_hdmi_read32(HDMI_MD_FRAME_TICKS);
     /* Valid range: 20 Hz (1,200,000 ticks) .. 240 Hz (100,000 ticks) @ 24 MHz */
@@ -568,7 +576,7 @@ uint16_t hdmirx_get_pixclk_raw(void) {
 uint8_t hdmirx_get_input_size(__xdata uint16_t *w, __xdata uint16_t *h) {
     uint16_t iw = hdmirx_dc_to_px(XREG16(HDMI_MD_HACT_PX));
     uint16_t ih = XREG16(HDMI_MD_VAL);
-    if (!hdmi_locked || iw < 320u || iw > 4096u || ih < 240u || ih > 2160u) {
+    if (!hdmi_locked || hdmi_dbg_no_frames || iw < 320u || iw > 4096u || ih < 240u || ih > 2160u) {
         return 0u;
     }
     *w = iw;
@@ -617,6 +625,46 @@ static uint8_t hdmirx_clk_moved(uint16_t clk_rate) {
     return (++hdmi_clk_polls >= 2u) ? 1u : 0u;
 }
 
+static void hdmirx_forget_frames(void) {
+    hdmi_dbg_no_frames = 0u;
+    hdmi_dead_polls = 0u;
+    hdmi_moves = 0u;
+}
+
+/* The CKM can say stable when nothing can be decoded. Above 340 MHz HDMI 2.0 sources send a quarter of
+ * the bit rate as the clock, so 4K60 at 594 MHz looks like 1080p60 (148.5 MHz). The size, frame period
+ * and AVI registers then keep the values of the last mode and the SDRAM its last picture.
+ * With frames coming in, 0xE160 (frame period), 0xE15C and bit 12 of 0xE0BC move between two values:
+ * in 1 %, 30..40 % and 10..15 % of the reads (Xbox, 1080p60); without, all three stand still. One
+ * InfoFrame or HDMI_LIVE_MOVES moves (DVI has no InfoFrames; one or two can come from a relock) are
+ * a sign of life. After HDMI_DEAD_POLLS without one the input counts as unsupported, and the PHY is
+ * locked again every HDMI_DEAD_POLLS: the source may come back at the same clock.
+ * Returns 1 = relock. */
+static const __code uint16_t rx_frame_regs[3] = { HDMI_MD_FRAME_TICKS, 0xE15Cu, HDMI_STS };
+
+static uint8_t hdmirx_watch_frames(uint8_t avi) {
+    static __xdata uint32_t v;
+    uint8_t i, moved = 0u;
+
+    for (i = 0u; i < 3u; i++) {
+        v = dwc_hdmi_read32(rx_frame_regs[i]);
+        if (v != hdmi_md_last[i]) {
+            hdmi_md_last[i] = v;
+            moved = 1u;
+        }
+    }
+    hdmi_moves += moved;
+    if (avi || hdmi_moves >= HDMI_LIVE_MOVES) {
+        hdmirx_forget_frames();
+        return 0u;
+    }
+    if (++hdmi_dead_polls < HDMI_DEAD_POLLS) return 0u;
+    hdmi_dead_polls = 0u;
+    hdmi_moves = 0u;
+    hdmi_dbg_no_frames = 1u;
+    return 1u;
+}
+
 /* 1 = relock: InfoFrames came in, and now none has for ~1 s although the clock is there.
  * A source that interrupts its signal and comes back at the same TMDS clock in less than the
  * unlock debounce (Pi 5 at 4K24, RGB <-> 4:2:2: half of the switches) can leave the PHY without
@@ -640,6 +688,7 @@ static uint8_t hdmirx_link_stalled(void) {
             seen = 1u;
         }
     }
+    if (hdmirx_watch_frames(seen)) return 1u;
     if (seen) {
         hdmi_avi_ok = 1u;
         hdmi_avi_polls = 0u;
@@ -706,6 +755,7 @@ void hdmirx_poll(void) {
             hdmi_clk_polls = 0u;
             hdmi_settle_polls = 0u;
             hdmi_locked = 1u;
+            hdmirx_forget_frames();
             hdmi_avi_ok = 0u;
             hdmi_avi_polls = 0u;
             hdmi_avi_tries = 0u;
@@ -753,7 +803,7 @@ void hdmirx_poll(void) {
             }
             if (hdmirx_link_stalled()) hdmi_last_band = 0xFFu; /* the same */
             size_ok = hdmirx_get_input_size(&iw, &ih);
-            /* Unsupported size (e.g. 5120x1440, 256x240): OUT OF RANGE once it persists */
+            /* Unsupported size (e.g. 5120x1440, 256x240) or no frames: OUT OF RANGE once it persists */
             if (!size_ok) {
                 if (hdmi_dbg_bad_size < 0xFFu && ++hdmi_dbg_bad_size == HDMI_BAD_SIZE_POLLS) {
                     hdmi_last_w = 0u;
@@ -779,7 +829,7 @@ void hdmirx_poll(void) {
                 hdmirx_forget_framerate();
                 video_update_scaler();
                 audio_on_hdmi_lock();
-            } else {
+            } else if (!hdmi_dbg_no_frames) { /* the registers below are stale without frames */
                 /* 0xF618 reads 0x0001 while the pipeline is gated if no stream has run since
                  * boot, so only trust it ungated. Before, the gated-from-boot case re-pulsed
                  * the DMI forever and never got to the polls below: no audio rate tracking
@@ -811,6 +861,7 @@ void hdmirx_poll(void) {
             hdmi_unlock_cnt = 0u;
             /* HDMI signal lost / unplugged -> mute audio & switch cleanly to no-signal pattern */
             hdmi_locked = 0u;
+            hdmirx_forget_frames();
             hdmi_last_w = 0u;
             hdmi_last_h = 0u;
             hdmi_dbg_bad_size = 0u;
