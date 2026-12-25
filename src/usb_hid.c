@@ -1131,6 +1131,7 @@ static void ep0_handle_data_out(void) {
     }
 }
 
+#ifndef USB_HID_TEST /* tests/usb_hid_test.c has its own */
 static void handle_dwc3_event(uint32_t ev) {
     /* Bits 15:0 say what happened, 31:16 are the event's parameter */
     uint16_t what = (uint16_t)ev;
@@ -1247,11 +1248,18 @@ static void handle_dwc3_event(uint32_t ev) {
         }
     }
 }
+#endif
+
+/* Events usb_hid_drain_long() set aside, oldest first. usb_hid_poll() handles them before newer ones */
+#define EVT_KEPT_MAX 4u
+static __xdata uint32_t evt_kept[EVT_KEPT_MAX];
+static __xdata uint8_t evt_kept_n, evt_kept_pos;
 
 static __xdata uint8_t in_usb_poll;
 
 void usb_hid_init(void) {
     evt_pos = 0;
+    evt_kept_n = evt_kept_pos = 0u;
     in_usb_poll = 0u;
     ep0_state = EP0_SETUP;
     ep0_setup_armed = 1; /* dwc3_core_init() arms initial SETUP TRB */
@@ -1273,7 +1281,10 @@ uint8_t usb_hid_audio_alt(void) {
 /* Most events found waiting (write 0 over HID to restart). The buffer holds 64. When it overflows, USB is
  * dead until a replug, so 64 minus this is the margin of the longest time without a poll or drain */
 __xdata uint8_t usb_dbg_evt_max;
-static __xdata uint8_t evt_drained;   /* events usb_hid_drain() took, for the loop below */
+#define EVT_BUF_ENTRIES ((uint8_t)(DWC3_DMA_EVT_SIZE / 4u))
+/* Events the drains took, for the loop below. Stops at a full buffer: usb_hid_drain_long() can take more
+ * than 255 under one handler, and the loop never has more than a full buffer left to do */
+static __xdata uint8_t evt_drained;
 
 static uint8_t evt_waiting(void) {
     uint8_t n = (uint8_t)((uint16_t)dwc3_reg_read(DWC3_GEVNTCOUNT0) >> 2);
@@ -1302,22 +1313,53 @@ void usb_hid_drain(void) {
         if (((uint16_t)dwc3_mem_read32((uint16_t)(DWC3_DMA_EVT_BUF + evt_pos)) & 0x03FFu)
             != ((DWC3_EP_BULK_IN_PHYS << 1) | (DWC3_DEPEVT_XFERNOTREADY << 6))) return;
         evt_next();
-        evt_drained++;
+        if (evt_drained < EVT_BUF_ENTRIES) evt_drained++;
+    }
+}
+
+/*
+ * For flash work under a request handler (saving an EDID: checksums, a sector erase, a 256-byte page).
+ * usb_hid_drain() stops at the first event that means something, and here one always comes: the host
+ * asks for the status stage of the request that is being handled. The EP 7 events then collect behind
+ * it and the buffer overflows. So this one sets such events aside in their order for usb_hid_poll() and
+ * goes on. With the list full it stops like usb_hid_drain(). Measured: one event set aside per save.
+ */
+void usb_hid_drain_long(void) {
+    uint8_t n;
+    uint32_t ev;
+    if (!uvc_is_streaming()) return;
+    for (n = evt_waiting(); n; n--) {
+        ev = dwc3_mem_read32((uint16_t)(DWC3_DMA_EVT_BUF + evt_pos));
+        if (((uint16_t)ev & 0x03FFu) != ((DWC3_EP_BULK_IN_PHYS << 1) | (DWC3_DEPEVT_XFERNOTREADY << 6))
+            || dwc3_ep_bulk_in_is_ending()) {
+            if (evt_kept_n == EVT_KEPT_MAX) return;
+            evt_kept[evt_kept_n++] = ev;
+        }
+        evt_next();
+        if (evt_drained < EVT_BUF_ENTRIES) evt_drained++;
     }
 }
 
 void usb_hid_poll(void) {
     uint8_t n;
+    uint32_t ev;
     /* SDCC 8051 functions are non-reentrant: guard against nested calls from event callbacks */
     if (in_usb_poll) return;
     in_usb_poll = 1u;
-    for (n = evt_waiting(); n; n--) {
-        uint32_t ev = dwc3_mem_read32((uint16_t)(DWC3_DMA_EVT_BUF + evt_pos));
-        evt_next();
+    n = evt_waiting();
+    for (;;) {
+        if (evt_kept_pos != evt_kept_n) {
+            ev = evt_kept[evt_kept_pos++];   /* older than anything still in the buffer */
+        } else {
+            evt_kept_pos = evt_kept_n = 0u;
+            if (!n) break;
+            n--;
+            ev = dwc3_mem_read32((uint16_t)(DWC3_DMA_EVT_BUF + evt_pos));
+            evt_next();
+        }
         evt_drained = 0u;
         handle_dwc3_event(ev);
-        if (evt_drained >= n) break;         /* the handler drained these and newer ones */
-        n -= evt_drained;
+        n = (evt_drained >= n) ? 0u : (uint8_t)(n - evt_drained);   /* the handler drained these */
     }
     in_usb_poll = 0u;
 }
