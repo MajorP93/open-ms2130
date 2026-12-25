@@ -45,6 +45,8 @@
 #define HID_GET_REPORT 0x01
 #define HID_SET_REPORT 0x09
 #define CTRL_TIMEOUT_MS 300
+#define FLASH_ADDR_END 0x1000000uL /* the 0xF7 op has a 24-bit address */
+#define FLASHREAD_MAX 0x100000uL   /* most for one flashread: 1 MB */
 #define OP_STATUS 0xA1
 #define OP_CONFIG 0xA2
 #define OP_EDID 0xA3
@@ -1452,9 +1454,23 @@ static int edid_cmd(int argc, char **argv, int argi) {
     const char *sub = argi < argc ? argv[argi] : "info";
     uint8_t e[256], info[8];
     int r, save = 0;
+    int n = argc - argi - 1; /* arguments after the subcommand */
 
-    for (int i = argi + 1; i < argc; i++)
-        if (strcmp(argv[i], "--save") == 0) save = 1;
+    /* Every subcommand takes exactly what the usage text says; checked before anything is sent */
+    if (strcmp(sub, "info") == 0) {
+        if (n > 0) return 2;
+    } else if (strcmp(sub, "get") == 0) {
+        if (n > 1 || (n == 1 && argv[argi + 1][0] == '-')) return 2;
+    } else if (strcmp(sub, "set") == 0 || strcmp(sub, "default") == 0) {
+        if (strcmp(sub, "set") == 0) {
+            if (n < 1 || argv[argi + 1][0] == '-') return 2;
+            n--;
+        }
+        if (n > 1 || (n == 1 && strcmp(argv[argc - 1], "--save") != 0)) return 2;
+        save = n;
+    } else {
+        return 2;
+    }
 
     if ((r = edid_info(info)) != 0) {
         if (r == 1) fprintf(stderr, "Firmware has no live EDID op (needs status protocol >= 6)\n");
@@ -1483,7 +1499,6 @@ static int edid_cmd(int argc, char **argv, int argi) {
         const char *what = "built-in";
         uint8_t flags = save ? EDID_APPLY_SAVE : 0;
         if (strcmp(sub, "set") == 0) {
-            if (argi + 1 >= argc || strcmp(argv[argi + 1], "--save") == 0) return 2;
             if ((r = load_edid_arg(argv[argi + 1], e, &what)) != 0) return r;
             if ((r = edid_upload(e)) != 0) return r;
         } else {
@@ -1514,7 +1529,8 @@ static int edid_offline_cmd(int argc, char **argv, int argi) {
         for (size_t i = 0; i < NUM_PRESETS; i++) printf("%-10s %s\n", presets[i].name, presets[i].desc);
         return 0;
     }
-    if (argi + 2 < argc && strcmp(argv[argi], "export") == 0) {
+    if (argi < argc && strcmp(argv[argi], "export") == 0) {
+        if (argi + 3 != argc) return 2;
         const preset_t *pr = find_preset(argv[argi + 1]);
         uint8_t e[256];
         if (!pr) {
@@ -1526,6 +1542,14 @@ static int edid_offline_cmd(int argc, char **argv, int argi) {
         return write_file(argv[argi + 2], e, 256);
     }
     return -100; /* not an offline command */
+}
+
+/* A hexadecimal number and nothing else */
+static int hex_arg(const char *arg, unsigned long *v) {
+    char *end;
+    if (arg[0] == '-' || arg[0] == '+') return 0;
+    *v = strtoul(arg, &end, 16);
+    return end != arg && *end == '\0';
 }
 
 static void usage(const char *p) {
@@ -1540,7 +1564,8 @@ static void usage(const char *p) {
         "  flash         Read the SPI flash JEDEC ID and Unique ID live (debug op 0xDA)\n"
         "  version       Print the firmware git build ID\n"
         "  flashread ADDR LEN\n"
-        "                Hex-dump SPI flash (both hex) via the 0xF7 op; repeated lines print '*'\n"
+        "                Hex-dump SPI flash (both hex, LEN up to 100000) via the 0xF7 op; repeated\n"
+        "                lines print '*'\n"
         "  latency [low|tearfree] [--save]\n"
         "                Show or set the FRC buffer mode: low = single-buffer (~1 frame less\n"
         "                latency, can tear), tearfree = double-buffer (built-in default).\n"
@@ -1581,6 +1606,7 @@ static void usage(const char *p) {
         "  edid [info]   Show the live EDID source and preferred mode\n"
         "  edid get [FILE]\n"
         "                Hex-dump the live EDID, or save it as a binary file (for edid-decode)\n"
+        "                A FILE of edid get or edid set must not start with '-' (write ./-name)\n"
         "  edid set PRESET|FILE [--save]\n"
         "                Load a preset or a 128/256-byte EDID file live and pulse HPD so the\n"
         "                source re-reads it; --save also makes it the boot EDID\n"
@@ -1615,7 +1641,20 @@ int main(int argc, char **argv) {
     }
     if (strcmp(cmd, "edid") == 0) {
         int o = edid_offline_cmd(argc, argv, argi + 1);
+        if (o == 2) usage(argv[0]);
         if (o != -100) return o ? 1 : 0;
+    }
+    unsigned long fr_addr = 0, fr_len = 0;
+    if (strcmp(cmd, "flashread") == 0) {
+        if (argi + 3 != argc || !hex_arg(argv[argi + 1], &fr_addr) || !hex_arg(argv[argi + 2], &fr_len)) {
+            usage(argv[0]);
+            return 1;
+        }
+        if (fr_len == 0 || fr_len > FLASHREAD_MAX || fr_addr >= FLASH_ADDR_END || fr_len > FLASH_ADDR_END - fr_addr) {
+            fprintf(stderr, "flashread: ADDR + LEN must end at or below 0x%lX, with LEN from 1 to 0x%lX\n",
+                    FLASH_ADDR_END, FLASHREAD_MAX);
+            return 1;
+        }
     }
     if (hid_init() < 0) return 1;
     if (strcmp(cmd, "list") == 0) {
@@ -1643,9 +1682,7 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "flash") == 0) {
         r = print_flash();
     } else if (strcmp(cmd, "flashread") == 0) {
-        if (argi + 2 >= argc) r = 2;
-        else r = print_flashread((uint32_t)strtoul(argv[argi + 1], NULL, 16),
-                                 (uint32_t)strtoul(argv[argi + 2], NULL, 16));
+        r = print_flashread((uint32_t)fr_addr, (uint32_t)fr_len);
     } else if (strcmp(cmd, "version") == 0) {
         if ((r = read_status(&s)) == 0) print_build(&s);
     } else if (strcmp(cmd, "latency") == 0) {
