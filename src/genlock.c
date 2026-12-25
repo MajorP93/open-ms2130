@@ -446,11 +446,11 @@ static int16_t par_step(uint8_t start) {
  *   - 0xF582 bit 3 keeps N + 1 out of the buffer (it also can't overtake a stalled read). The
  *     bit takes effect at the start of an input frame, so it is set while N still runs (set
  *     after that start, N + 1 was written next to the fast read and N + 2 was garbled);
- *   - the rest is read at 240 MHz with longer lines (YUY2, 362 MB/s on USB) or at 160 MHz (MJPEG:
+ *   - the rest is read at 240 MHz with longer lines (YUY2, 367 MB/s on USB) or at 160 MHz (MJPEG:
  *     the encoder needs twice the pixel clock, and the VPLL runs at 320 MHz);
  *   - N + 2 is let in again, and after the last line (the end of the USB frame) the clock goes back.
  *     vtot gets the lines the faster clock counted on top, so the frame period stays the same.
- * A host that can't take the data that fast stalls the output (382 MB/s is the most the stick can send). No
+ * A host that can't take the data that fast stalls the output (369..382 MB/s was the most here). No
  * data is lost, but every VSYNC comes late: after a run of those the stream goes on one step slower.
  * Probe and slide frames (par_*) need N + 1 in the buffer: they are read at the base clock.
  *
@@ -460,11 +460,12 @@ static int16_t par_step(uint8_t start) {
  */
 __xdata uint8_t  rd_dbg_mode = 3u;            /* bit 0 = freeze N + 1, bit 1 = fast read (needs bit 0) */
 __xdata uint8_t  rd_dbg_div = 1u;             /* 0xF006 of the fast read: 1 = 240 MHz, 2 = 160 MHz */
-/* htot at 240 MHz (pixel-exact down to 2636): 372 MB/s. The copy to the USB buffers takes at most 382 (3200),
- * and with 3250 (378) a few frames tore. A host that is slower gets RD_HTOT_SAFE first (361 MB/s) */
-__xdata uint16_t rd_dbg_htot = 3300u;
+/* htot at 240 MHz (pixel-exact down to 2636): 367 MB/s. An MS2131 behind a USB hub got 369 MB/s through: 3300
+ * (372) made every frame late there, and the stream fell back after ~24 of them. An MS2130 took up to 382.
+ * A host that is slower gets RD_HTOT_SAFE first (361 MB/s) */
+__xdata uint16_t rd_dbg_htot = 3350u;
 #define RD_HTOT_SAFE 3400u
-__xdata uint16_t rd_htot = 3300u;             /* the one this stream uses: rd_dbg_htot at its start */
+__xdata uint16_t rd_htot = 3350u;             /* the one this stream uses: rd_dbg_htot at its start */
 __xdata uint8_t  rd_dbg_long = 26u;           /* lines the long line of rd_long_line takes on top of its
                                                * own, about 65536 / 2636 (measured: no phase error) */
 __xdata uint8_t  rd_dbg_wait = 5u;            /* its wait, 10 us units */
@@ -589,7 +590,13 @@ static void rd_go_fast(void) {
          * frame at the fast clock, next to the write of N + 2 */
         vt = (rd_k >> 3) + rd_vt + RD_SPARE;
         gl_arm((vt > 4095u) ? 4095u : vt);
-        if (rd_dbg_now == 1u) XREG16(REG_TG_HTOT) = rd_htot;
+        if (rd_dbg_now == 1u) {
+            /* High byte first: this is inside the picture, and the low one first made 2636 -> 3350 (0x0A4C ->
+             * 0x0D16) pass through 0x0A16 = 2582. A pixel counter already past that ran on (see
+             * rd_long_line): a few incomplete or wrong frames in 230 */
+            XREG(REG_TG_HTOT + 1u) = (uint8_t)(rd_htot >> 8);
+            XREG(REG_TG_HTOT) = (uint8_t)rd_htot;
+        }
         XREG(0xF006) = rd_dbg_now;
         left = (uint16_t)(((uint32_t)left * rd_f) >> 8);
     }
