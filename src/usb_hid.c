@@ -473,6 +473,10 @@ static void hid_set_blank(uint8_t v) {
     uint8_t cap, mute;
 
     if (colour > 5u) colour = 1u;
+#ifndef BOARD_MS2131
+    /* No HDMI OUT here. Asked for that side alone, nothing changes: what is blanked stays blanked */
+    if (colour && (v & (HID_BLANK_OUT | HID_BLANK_CAPTURE)) == HID_BLANK_OUT) return;
+#endif
     if (!(v & (HID_BLANK_OUT | HID_BLANK_CAPTURE))) v |= HID_BLANK_OUT | HID_BLANK_CAPTURE;
 #ifndef BOARD_MS2131
     v &= (uint8_t)~HID_BLANK_OUT;

@@ -151,13 +151,13 @@ void video_pattern_apply(uint8_t locked) {
 void video_set_pattern(uint8_t v) {
     video_pattern = (v > VIDEO_PATTERNS) ? 0u : v;
     video_pattern_apply(hdmirx_is_locked());
-    video_latch();
+    XREG(REG_VID_LATCH) = 0x01;         /* not video_latch(): 0xF620 is what the genlock and the watchdog watch */
 }
 
 void video_set_blank(uint8_t colour) {
     video_blank = (colour > 5u) ? 1u : colour;
     video_pattern_apply(hdmirx_is_locked());
-    video_latch();
+    XREG(REG_VID_LATCH) = 0x01;         /* not video_latch(): 0xF620 is what the genlock and the watchdog watch */
 }
 
 uint8_t video_get_pattern(void) {

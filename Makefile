@@ -146,6 +146,8 @@ test: tests/hdmitx_test.c tests/codec_test.c tests/settings_test.c tests/audio_c
 	$(PYTHON) tests/nosig_check.py $(B)/nosig_frames
 	$(TEST_CC) -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast tests/usb_hid_test.c -o $(B)/usb_hid_test
 	$(B)/usb_hid_test
+	$(TEST_CC) -UBOARD_MS2131 -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast tests/usb_hid_test.c -o $(B)/usb_hid_test_ms2130
+	$(B)/usb_hid_test_ms2130
 test: tests/usb_hid_test.c src/usb_hid.c $(B)/fw_version.h
 
 clean:

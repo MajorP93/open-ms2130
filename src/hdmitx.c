@@ -151,9 +151,7 @@ static const __code regop_t run_ops[] = {
     REG_CLR(0xFB35,            0x30),
     REG_MOD(0xFB32,            0x0F, 0x01),
     REG_SET(0xFD01,            0x03), /* release the reset */
-    REG_CLR(0xFB07,            0x02), /* picture on: either bit set = black output */
-    REG_CLR(0xFB07,            0x04),
-    REG_END
+    REG_END                                  /* blank_apply(1u) follows: picture and audio on, or the blank */
 };
 
 /* PHY registers: the first four are the same for every mode, the last three depend on the link
@@ -241,7 +239,7 @@ static void out_tick(void) {
         } else if (hdmitx_dbg_out == OUT_POWERING) {
             run_table(run_ops);
             send_infoframes();
-            blank_apply(1u);                      /* a restart must not show a live frame */
+            blank_apply(1u);                      /* picture on, or still the blank */
             hdmitx_dbg_out = OUT_ON;
             hdmitx_dbg_starts++;
             (void)rx_clk_event();                 /* whatever came before this start */
@@ -370,8 +368,10 @@ static const __code uint8_t fill_rgb[5][3] = {
     { 0x00, 0x00, 0x00 }, { 0xFF, 0xFF, 0xFF }, { 0xFF, 0x00, 0x00 }, { 0x00, 0xFF, 0x00 }, { 0x00, 0x00, 0xFF }
 };
 
-/* starting = 1 from the output start, which has just released both mutes. An output that is off
- * or still powering up keeps its mutes as they are: the start comes through here again. */
+/* starting = 1 from the output start, as its last step: it releases the two mutes of 0xFB07 (either
+ * bit set = black output), or keeps them set for a blank, so that a restart of the output never shows
+ * a live frame in between. An output that is off or still powering up keeps its mutes as they are:
+ * the start comes through here again. */
 static void blank_apply(uint8_t starting) {
     uint8_t m;
 

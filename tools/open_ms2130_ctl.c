@@ -693,7 +693,7 @@ static void print_blank(uint8_t v, uint8_t pattern) {
     else printf("blank: %s in the USB capture%s", name, has_out ? " only" : "");
     if (!(v & BLANK_MUTE)) printf(", audio still on\n");
     else printf(", %saudio off too\n", (out && cap) ? "" : out ? "HDMI OUT " : has_out ? "capture " : "");
-    if (out && !cap) printf("WARNING: the USB capture still shows the live picture.\n");
+    if (out && !cap) printf("WARNING: the USB capture still shows the %s.\n", pattern ? "test pattern" : "live picture");
     if (cap && !out && has_out) printf("WARNING: HDMI OUT still shows the live picture.\n");
     printf("Off again with \"blank off\" or a replug.\n");
 }
@@ -722,17 +722,32 @@ static int blank_cmd(int argc, char **argv, int argi) {
         fprintf(stderr, "blank: say what to show as well: on, off or a colour (for example \"blank on --mute\")\n");
         return 3;
     }
+    if (scope == (BLANK_OUT | BLANK_CAPTURE)) {
+        fprintf(stderr, "blank: --out or --capture, not both (without either, both are blanked)\n");
+        return 3;
+    }
+    if (set && !v && (scope || mute)) {
+        fprintf(stderr, "blank off takes no option: it ends the blank on HDMI OUT and in the USB capture, and the mute\n");
+        return 3;
+    }
     if (set && v) v |= (uint8_t)(scope | mute);
+    if (scope == BLANK_OUT) {           /* ask first: a stick without HDMI OUT is sent nothing */
+        if ((r = config_op(CFG_BLANK, 0, 0, &got)) == 1) {
+            fprintf(stderr, "Firmware has no blank setting (update the firmware)\n");
+            return 3;
+        }
+        if (r != 0) return r;
+        if (!(got & BLANK_HAS_OUT)) {
+            fprintf(stderr, "This stick has no HDMI OUT: nothing was changed\n");
+            return 3;
+        }
+    }
     if ((r = config_op(CFG_BLANK, set, v, &got)) == 1) {
         fprintf(stderr, "Firmware has no blank setting (update the firmware)\n");
         return 3;
     }
     if (r != 0) return r;
-    if (set && (v & BLANK_COLOUR) && !(got & BLANK_COLOUR)) {
-        fprintf(stderr, "This stick has no HDMI OUT: nothing is blanked\n");
-        return 3;
-    }
-    if (!(got & BLANK_COLOUR) && config_op(CFG_PATTERN, 0, 0, &pat) != 0) pat = 0;
+    if (config_op(CFG_PATTERN, 0, 0, &pat) != 0) pat = 0;
     print_blank(got, pat);
     return 0;
 }

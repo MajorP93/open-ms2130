@@ -679,6 +679,7 @@ static const __code regop_t audio_init_table[] = {
     REG_WR (0xF0B5, 0x1F),
     REG_WR (0xF0B6, 0xDF),
     REG_CLR(0xF0B1, 0x02),
+    REG_CLR(0xF0B0, 0x04),                  /* a blank's mute from before a restart (the register keeps it) */
     REG_SET(0xF0B0, 0x01),
 
     REG_WR (0xF0A0, 0x09),
