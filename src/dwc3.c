@@ -477,24 +477,20 @@ void dwc3_set_address(uint8_t addr) {
  */
 #define PLL1_N_LOW   0x01u               /* 0xD112 */
 #define PLL1_N_250   0x2Eu               /* 0xD113 */
-#define PLL1_N_320   0x3Bu
 static const __code uint8_t pll1_cfg[6] = { 0x02, PLL1_N_LOW, PLL1_N_250, 0xF2, 0x02, 0x00 };
-__xdata uint8_t usb_dbg_pll1_n = PLL1_N_320;   /* 0xD113 of the fast clock: MHz = 16 x (n + 1) / 3 */
+/* 0xD113 of the clocks (usb_level): MHz = 16 x (n + 1) / 3. 309 MHz: 2560x1440 at 60 fps (video_is_60) */
+__xdata uint8_t usb_dbg_pll1_n[3] = { PLL1_N_250, 0x3Bu, 0x39u };
 
-/* 1 = the fast bus clock, 0 = the normal one. Works with USB up and transfers running: the PLL stays locked
+/* The bus clock. Works with USB up and transfers running: the PLL stays locked
  * and is moved in steps of 5.3 MHz, so it doesn't overshoot */
-void dwc3_bus_clock(uint8_t fast) {
-    uint8_t to = fast ? usb_dbg_pll1_n : PLL1_N_250;
+void dwc3_bus_clock(uint8_t level) {
+    uint8_t to = usb_dbg_pll1_n[level];
     uint8_t n = XREG(0xD113);
     while (n != to) {
         if (n < to) n++; else n--;
         XREG(0xD113) = n;
         delay_10us(5u);
     }
-}
-
-uint8_t dwc3_bus_is_fast(void) {
-    return XREG(0xD113) != PLL1_N_250;
 }
 
 static void ms2130_dwc3_sram_init(void) {

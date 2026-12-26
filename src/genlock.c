@@ -14,6 +14,10 @@
 static void video_big_calc(void);
 static void video_low_apply(uint8_t enabled);
 
+/* Over 1080p with a read that takes longer than an input period or waits for one: gl_on_output(). Everything else,
+ * and 2560x1440 at the input's rate, is 1:1 or short enough: gl_on_output_small() */
+#define GL_BIG  (vid_dbg_frc_big && !match_gl)
+
 static __xdata uint8_t gl_cnt;           /* output frames; the genlock redoes its slow math at 0, 64, ... */
 static __xdata uint8_t low_next;          /* 0x80 | setting that waits for the next output VSYNC */
 __bit low_retime;  /* the latency setting changed the timing of a running <= 1080p stream */
@@ -763,7 +767,7 @@ static uint32_t gl_out_lines(uint16_t n) {
 /* Most lines the next frame can lose. From cur_vtot every time: the latency setting changes it in a
  * running stream, and a vtot below the picture freezes the output (see above) */
 static int16_t gl_room(void) {
-    return (int16_t)(cur_vtot - cur_out_h - 24u);
+    return (int16_t)(cur_vtot - cur_out_h - vid_top - 4u);
 }
 
 static void gl_period(void) {
@@ -842,7 +846,7 @@ void video_genlock_retime(void) {
     gl_cnt = 0u;
     if (!gl_dbg_state) return;               /* the start does it */
     if (rd_state == 4u) rd_state = 0u;       /* no probe with the old times */
-    if (vid_dbg_frc_big) gl_big_setup();
+    if (GL_BIG) gl_big_setup();
     else gl_period();                        /* the rest at the next output VSYNC (gl_cnt) */
 }
 
@@ -965,6 +969,21 @@ static void gl_on_output(void) {
 __xdata uint8_t  gl_dbg_margin = 50u;     /* 1/64 uframe (0.1 ms), + 4 input lines */
 __xdata int16_t  gl_dbg_tgt;          /* target, 1/64 uframe */
 static __xdata uint16_t gl_iw, gl_ih;
+/*
+ * 2560x1440 at 60 fps can make up only ~0.2 ms per frame, and a host that reads the status while it records audio
+ * takes 5 ms from each of some frames in a row. The output then falls behind until the next input frame overtakes it.
+ * So after such a frame, when it is over a quarter of a period late, it gives an input frame up and waits for the
+ * next one, in one long frame. That early, because the frame that starts now is still read in the old phase and can
+ * lose as much again. A long frame, because in small steps the read would be in the write's way for some
+ * frames. When the host only took a bit, it catches up. A host that needs this again and again can't take 60 fps:
+ * the stream starts again with 30.
+ */
+static __xdata int16_t gl_last;      /* gl_e of the frame before */
+__xdata uint8_t  gl_dbg_slips;       /* frames given up, - 1 per 16 frames (~4 a second) */
+#define GL_SLIPS_MAX 12u
+/* Longest pass gap (uframes) after which an output event still corrects there. With nonstop control requests most
+ * are seen after 0.4..0.6 ms, and ignoring those let the output fall behind. Early by that much is no harm */
+#define GL_LATE_60   6u
 
 static void gl_small_setup(void) {
     usb_hid_drain();                         /* ~2 ms */
@@ -977,11 +996,13 @@ static void gl_small_setup(void) {
     if (gl_iw <= gl_ih || gl_iw - gl_ih > 255u) return;
     gl_e = (int16_t)gl_in_lines(gl_iw - gl_ih + 4u) + gl_dbg_margin;
     /* Output lines before the picture */
-    gl_e -= (int16_t)((((cur_out_h - g_disp_h) >> 1) + 20u) * gl_line);
+    gl_e -= (int16_t)((((cur_out_h - g_disp_h) >> 1) + vid_top) * gl_line);
     /* The picture at the output. Not gl_line: it is rounded down (1 in ~30) */
     match_tmp = gl_out_lines(g_disp_h);
     match_num = gl_in_lines(gl_ih);
     if (match_num > match_tmp) gl_e += (int16_t)(match_num - match_tmp);
+    /* 2560x1440 at 60 fps: away from the start of the range (-0.2 .. +16 ms), see GL_LATE_60 */
+    if (vid_dbg_frc_big) gl_e += MS(1u);
     gl_dbg_tgt = (int16_t)gl_e;
     par_setup();
 }
@@ -989,6 +1010,7 @@ static void gl_small_setup(void) {
 static void gl_on_output_small(void) {
     int16_t corr = 0, room;
     if (!(gl_cnt & 63u)) gl_small_setup();
+    if (!(gl_cnt & 15u) && gl_dbg_slips) gl_dbg_slips--;
     gl_cnt++;
     if (gl_dbg_state == 2u && gl_age >= GL_AGE_MAX) {
         gl_dbg_state = 1u;                   /* input event too old: wait for a new one */
@@ -998,6 +1020,15 @@ static void gl_on_output_small(void) {
     if (gl_dbg_state == 2u) {
         gl_e = (int16_t)(gl_now - gl_t_in);
         corr = gl_error(gl_dbg_tgt);
+        if (vid_dbg_frc_big && !gl_first && (corr < -(int16_t)gl_dbg_max
+            || (gl_e > (int16_t)(gl_p >> 2) && (int16_t)(gl_e - gl_last) > (int16_t)MS(2u)))) {
+            gl_first = 1u;                   /* the whole error at once */
+            if (++gl_dbg_slips >= GL_SLIPS_MAX) {
+                big_60_off = 1u;
+                wd_dbg_force = 2u;           /* the watchdog starts it again */
+            }
+        }
+        gl_last = gl_e;
         if (par_dbg_ok && !gl_first && !par_slide) {
             par_cls[par_i] = PAR_BASE;
             par_due = 1u;
@@ -1010,7 +1041,7 @@ static void gl_on_output_small(void) {
             if (gl_first || gl_big_ok) {
                 gl_first = 0u;
                 gl_big_ok = 0u;
-                gl_settle = gl_dbg_settle;
+                if (!vid_dbg_frc_big) gl_settle = gl_dbg_settle;
                 gl_dbg_jumps++;
                 if (corr > room) corr = gl_error_wait();
             } else {
@@ -1045,11 +1076,12 @@ void video_genlock_poll(void) {
         gl_big_ok = 1u;
         gl_first = 1u;
         gl_cnt = 0u;
+        gl_dbg_slips = 0u;
         par_reset();
         par_dbg_ok = 0u;                     /* may be left from a 2560x1440 stream */
         rd_dbg_ok = 0u;
         par_place();
-        if (vid_dbg_frc_big) gl_big_setup();
+        if (GL_BIG) gl_big_setup();
         else gl_period();
         rd_restore();
         rd_fast = 0u;
@@ -1113,12 +1145,12 @@ void video_genlock_poll(void) {
     if (par_dbg_ok) par_poll();
     if (!(XREG(REG_TG_LATCH_ADDR) & 0x01u)) {
         gl_dbg_out_ev++;
-        if (!vid_dbg_frc_big) {
+        if (!GL_BIG) {
             gl_t_out = gl_now;
             par_next_frame(late);
             if (rd_state == 5u) gl_big_ok = 1u;      /* a probe ends PAR_LATE late: catch up at once */
             rd_restore();
-            if (late) {
+            if (late && !(vid_dbg_frc_big && gap <= GL_LATE_60)) {
                 gl_dbg_late_out++;
                 gl_dbg_corr = 0;
                 gl_arm((uint16_t)((int16_t)cur_vtot - (par_slide ? par_step(0u) : 0)));
@@ -1217,7 +1249,7 @@ static void video_big_clock(void) {
 
 static void video_low_apply(uint8_t enabled) {
     low_next = 0u;
-    if (vid_dbg_frc_big) video_big_clock();
+    if (GL_BIG) video_big_clock();
     if (!enabled && frc_low_latency) par_reset();   /* no more steps of a running slide or probe */
     gl_cnt = 0u;
     if (!enabled) rd_dbg_ok = 0u;            /* no fast read after a late VSYNC (rd_start_late) */
@@ -1231,7 +1263,7 @@ static void video_low_apply(uint8_t enabled) {
  * frames: in the middle of one, the FRC would start or stop dropping input frames under the read */
 void video_set_low_latency(uint8_t enabled) {
     enabled = enabled ? 1u : 0u;
-    if (video_streaming && vid_dbg_frc_big) {
+    if (video_streaming && GL_BIG) {
         uint8_t old = frc_low_latency;
         frc_low_latency = enabled;           /* for this setting */
         video_big_calc();

@@ -17,7 +17,8 @@ endif
 CFLAGS = -mmcs51 --model-large --opt-code-size --std-c99 -Isrc -I$(B) $(BOARD_FLAGS)
 LDFLAGS = -mmcs51 --model-large --code-loc 0x0000 --code-size 0xFC00 --xram-loc 0x1000 --xram-size 0x1000
 
-SRCS = src/main.c src/hw.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/video_clock.c src/video_timing.c src/genlock.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
+# The first file decides the order of the segments: one with its code in CSEG, or the constants end up behind RLDGAP
+SRCS = src/spi_flash.c src/main.c src/hw.c src/dwc3.c src/uvc.c src/video.c src/video_clock.c src/video_want.c src/video_timing.c src/genlock.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
 ifeq ($(BOARD),ms2131)
 SRCS += src/hdmitx.c src/codec.c
 endif
@@ -28,10 +29,12 @@ endif
 # PACK_CHECK: `make verify` fails when the bytes are not there, or when the firmware has grown into them.
 SRCS += src/reload.c src/reload_catch.c
 LDFLAGS += -Wl-bRLDSW=0xF20B -Wl-bRLDCATCH=0xF6E3
-# hw.c goes between the two pieces (RLDGAP, 1,203 B from 0xF230 on): they are there on every board, and the MS2131
-# build with SDCC 4.2.0 needs the room below. No code is shared with it there (tools/outline.py only does CSEG).
+# hw.c, main.c and video_want.c go between the two pieces (RLDGAP, 1,203 B from 0xF230 on): they are there on every board, and the MS2131
+# build with SDCC 4.2.0 needs the room below. No code is shared with them there (tools/outline.py only does CSEG).
 LDFLAGS += -Wl-bRLDGAP=0xF230
 SEG_hw = --codeseg RLDGAP
+SEG_main = --codeseg RLDGAP
+SEG_video_want = --codeseg RLDGAP
 PACK_CHECK = --pin F20B=F000000000000080FE --pin F6E3=90FFFF7401F080FE --code-len F6EB
 # The flash is nearly full, so each file gets the optimizations that make it smallest, as far as the
 # direct-addressed internal RAM allows: SDCC's spill locations (sloc) for gcse / loop invariants go in DSEG

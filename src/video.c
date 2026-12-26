@@ -478,6 +478,7 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
 
     /* 0. Pre-compute frame-rate matched timing (pure computation; gives cur_f006 for
      *    video_power_up, which also relocks the VPLL), halt packetizer & JPEG, hold bridge in reset */
+again:
     video_want_fast(width);
     big_slow = 0u;
     rd_htot = usb_level ? rd_dbg_htot_usb : rd_dbg_htot;
@@ -486,11 +487,10 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
     if (sd_level != vid_dbg_pll2_fast || !(XREG(0xD12B) & 0x01u)) {
         /* SDRAM clock change: only with the SDRAM powered down (as boot calibrated it) */
         if (!gated) video_power_down_now();
-        if (!video_pll2_rate(sd_level) && sd_level == SDRAM_282) {
-            sdram_dbg_cal[SDRAM_282].tap = 0xFFu;    /* not fit after all: 210 MHz until the next boot */
-            video_want_fast(width);
-            video_pll2_rate(sd_level);
-            video_compute_matched_timing();
+        if (!video_pll2_rate(sd_level) && sd_level >= SDRAM_282) {
+            sdram_dbg_cal[sd_level].tap = 0xFFu;     /* not fit after all: 210 MHz until the next boot */
+            sdram_dbg_cal[sd_level].win = 0u;
+            goto again;
         }
         if (vid_dbg_pll2_fast != sd_level) { /* not locked: leave the SDRAM off and start no DMA */
             video_streaming = 0u;            /* still set when a running stream is started again */
@@ -501,7 +501,7 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
     }
     dwc3_bus_clock(usb_level);               /* after the power-down above, which resets it */
     video_power_up(match_f006);
-    if (gated) video_sdram_tap_for_clock();
+    if (gated && !video_sdram_tap_for_clock()) goto again;   /* 210 MHz and 30 fps then */
     run_table(bridge_stop_table);
     delay_ms(1u);
 

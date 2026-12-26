@@ -57,7 +57,7 @@ void video_set_fast_sdram(uint8_t enabled);
  * default. Only while such a stream runs: the stick always boots at the normal clock, so a chip that can't take it
  * works again after a replug */
 void video_set_fast_usb(uint8_t enabled);
-uint8_t video_get_sdram_clock(void);   /* 0 = 180, 1 = 210, 2 = 282 MHz, 3 = unknown (not locked), + 0x40 = tested for 282, + 0x80 = passed */
+uint8_t video_get_sdram_clock(void);   /* 0 = 180, 1 = 210, 2 = 282 MHz, 3 = unknown (not locked), 4 = 273, + 0x40 = tested for 282, + 0x80 = passed */
 
 /* Configure MS2130 input color-space converter (HDMI_CS_RGB / YCBCR422 / YCBCR444 / YCBCR420);
  * rgb_full_range = RGB input uses 0..255 (scaled to limited-range YCbCr output) */
@@ -88,6 +88,8 @@ void     video_set_fit(uint8_t enabled); /* 1 = fit over-budget inputs (default)
  */
 extern __xdata uint8_t  cur_f006, vid_dbg_fit, vid_dbg_pwr_gated, par_dbg_on, sdram_turbo, usb_turbo, lat_extreme;
 extern __xdata uint16_t cur_htot, cur_vtot, vid_dbg_mem_w, vid_dbg_load;
+extern __xdata uint8_t  usb_level;                  /* USB bus clock of the stream: 0 = 250, 1 = 320, 2 = 309 MHz */
+extern __xdata uint8_t  big_60_off;                 /* 1 = the USB host can't take 2560x1440 at 60 fps: 30 until it opens the next stream */
 #define video_get_pclk_div()   (cur_f006)           /* live 0xF006 (pixel clock = 480 MHz / (div + 1)) */
 #define video_get_htot()       (cur_htot)           /* live output timing totals: fps = pclk / (htot * vtot) */
 #define video_get_vtot()       (cur_vtot)
@@ -97,6 +99,7 @@ extern __xdata uint16_t cur_htot, cur_vtot, vid_dbg_mem_w, vid_dbg_load;
 #define video_get_first_copy() (par_dbg_on)
 #define video_get_fast_sdram() (sdram_turbo)
 #define video_get_fast_usb()   (usb_turbo)
+#define video_get_usb_clock()  (vid_dbg_pwr_gated ? 0u : usb_level)    /* now */
 
 /* Test pattern in the USB capture of a locked HDMI input (HDMI OUT keeps the live picture):
  * 0 = off, 1..VIDEO_PATTERNS = generator code + 1

@@ -324,7 +324,7 @@ static void test_reload(void) {
     CHECK(reload_state == RELOAD_IDLE);
     /* "not in this build" is a number hosts know, and nothing here answers it */
     CHECK(RELOAD_ERR_BOARD == 1u);
-    CHECK(HID_STATUS_PROTO_VER == 20u);
+    CHECK(HID_STATUS_PROTO_VER == 21u);
 }
 
 int main(void) {

@@ -77,6 +77,9 @@
 #define CFG_RESET_SAVED 0xFE
 #define SAVED_UNSET 0xFF
 
+static const char *const sdram_mhz[8] = { "180", "210", "282", "?", "273", "?", "?", "?" };   /* ?: PLL2 not locked */
+static const char *const usb_mhz[4] = { "250", "320", "309", "?" };
+
 typedef struct {
     uint8_t flags;
     uint16_t in_w, in_h;
@@ -94,8 +97,8 @@ typedef struct {
     int uid_len; /* 8 before protocol 3, then 16 */
     /* protocol >= 2 */
     uint32_t jpeg_last, jpeg_avg, jpeg_peak;
-    uint8_t sdram_clock;      /* protocol >= 16: b1..0 = 180/210/282 MHz/unknown, b6 = tested for 282 at boot, b7 = passed */
-    uint8_t usb_fast;         /* protocol >= 20: 1 = the USB bus clock is at 320 MHz now */
+    uint8_t sdram_clock;      /* protocol >= 16: b2..0 = 180/210/282 MHz/unknown/273 (>= 21), b6 = tested for 282 at boot, b7 = passed */
+    uint8_t usb_fast;         /* protocol >= 20: USB bus clock now: 0 = 250 MHz, 1 = 320, 2 = 309 (>= 21) */
     uint8_t pclk_div, hw_live;
     uint16_t htot, vtot;
     /* protocol >= 4 */
@@ -1089,9 +1092,9 @@ static int reload_cmd(void) {
 #define FIT_ON_DESC "on (over-budget inputs are stored narrower: softer, but shown)"
 #define FIT_OFF_DESC "off (over-budget inputs show OUT OF RANGE)"
 #define FS_ON_DESC "on (282 MHz SDRAM clock at 2560x1440 with latency low, if the chip passed the boot test)"
-#define FS_OFF_DESC "off (up to 210 MHz unless latency is extreme)"
+#define FS_OFF_DESC "off (up to 210 MHz unless latency is extreme; 273 for 2560x1440 at 60 fps)"
 #define FU_ON_DESC "on (320 MHz USB bus clock at 2560x1440 YUY2 with latency low)"
-#define FU_OFF_DESC "off (250 MHz unless latency is extreme)"
+#define FU_OFF_DESC "off (250 MHz unless latency is extreme; 309 for 2560x1440 at 60 fps)"
 #define FC_ON_DESC "on (finds the first copy of 30 fps games in 30 fps YUY2 with latency low)"
 #define FC_OFF_DESC "off (no search unless latency is extreme)"
 #define HPD_ON_DESC "on-stream (HPD only while a UVC/UAC stream is open, lowest idle power)"
@@ -1450,14 +1453,13 @@ static void print_status(const status_t *s) {
     }
     printf("FRC mode   : %s\n", latency_name(s));
     if (s->proto >= 16) {
-        static const char *const mhz[4] = { "180", "210", "282", "?" };
-        printf("SDRAM      : %s MHz, %s\n", mhz[s->sdram_clock & 3u],
+        printf("SDRAM      : %s MHz, %s\n", sdram_mhz[s->sdram_clock & 7u],
                (s->sdram_clock & 0x80u) ? "282 MHz test at boot passed"
                : (s->sdram_clock & 0x40u) ? "282 MHz test at boot failed (stays at 210)"
                                           : "not tested for 282 MHz (fast-sdram off at boot)");
     }
     if (s->proto >= 20)
-        printf("USB bus    : %s MHz\n", s->usb_fast ? "320" : "250");
+        printf("USB bus    : %s MHz\n", usb_mhz[s->usb_fast & 3u]);
     if (s->proto >= 6)
         printf("EDID       : %s%s%s\n", edid_src_name(s->edid_flags & 3),
                (s->edid_flags & 4) ? ", custom saved for boot" : "",
@@ -1526,11 +1528,11 @@ static void print_json(const status_t *s) {
                (s->build_flags & 1) ? "true" : "false", (s->build_flags & 2) ? "true" : "false");
     if (s->proto >= 16)
         printf("\"sdram_mhz\":%s,\"sdram_282_tested\":%s,\"sdram_282_ok\":%s,",
-               (const char *[]){ "180", "210", "282", "null" }[s->sdram_clock & 3u],   /* null: PLL2 not locked */
+               sdram_mhz[s->sdram_clock & 7u][0] == '?' ? "null" : sdram_mhz[s->sdram_clock & 7u],
                (s->sdram_clock & 0x40u) ? "true" : "false",
                (s->sdram_clock & 0x80u) ? "true" : "false");
     if (s->proto >= 20)
-        printf("\"usb_bus_mhz\":%s,", s->usb_fast ? "320" : "250");
+        printf("\"usb_bus_mhz\":%s,", s->usb_fast < 3u ? usb_mhz[s->usb_fast] : "null");
     if (s->proto >= 6)
         printf("\"edid\":{\"live\":\"%s\",\"saved\":%s,\"hpd_pulse\":%s},",
                (const char *[]){ "builtin", "uploaded", "saved", "monitor" }[s->edid_flags & 3],

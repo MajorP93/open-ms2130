@@ -227,8 +227,9 @@ static __xdata uint8_t setup_pkt[8];
  * 17: page 17 (TMDS errors per channel)
  * 18: 88.2 / 96 kHz HDMI audio (page 14 d3 b1 is set above 96 kHz only)
  * 19: HID_OP_RELOAD; page 4 d4 b2 = this build can restart through the ROM's flash loader (hosts test the bit)
- * 20: fast USB bus clock (HID_CFG_FAST_USB; page 9 d4), HID_CFG_LOW_LATENCY = 2 (page 4 d3 b1) */
-#define HID_STATUS_PROTO_VER    20u
+ * 20: fast USB bus clock (HID_CFG_FAST_USB; page 9 d4), HID_CFG_LOW_LATENCY = 2 (page 4 d3 b1)
+ * 21: 2560x1440 at 60 fps: 273 MHz SDRAM clock (page 9 d3 b2..0 = 4), 309 MHz USB bus clock (d4 = 2) */
+#define HID_STATUS_PROTO_VER    21u
 #define HID_STATUS_NUM_PAGES    18u
 #define HID_BUILD_RELOAD        0x04u  /* page 4 d4 b2 */
 
@@ -370,7 +371,7 @@ static void hid_fill_status(uint8_t page) {
         case 9u:
             put_le24(&d[0], video_get_jpeg_peak());
             d[3] = video_get_sdram_clock();
-            d[4] = dwc3_bus_is_fast();
+            d[4] = video_get_usb_clock();
             break;
         case 11u:
             LE32(&d[0]) = FW_GIT_HASH;

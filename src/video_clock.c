@@ -25,8 +25,10 @@ static const __code uint8_t pll2_cfg[6] = { 0x03, 0x01, 0x4A, 0xF4, 0x02, 0x00 }
  * changed while the SDRAM is powered down (video_stream_start) or idle (video_sdram_calibrate_fast).
  * Turbo: N = 188, P = 4 = 282 MHz, for the 240 MHz read of the low-latency setting. Only on chips that
  * passed video_sdram_calibrate_fast() at that clock and at 306 MHz.
+ * 2560x1440 at 60 fps (video_is_60): N = 182 = 273 MHz. The write (241.5 Mpx/s) next to the 240 MHz read was
+ * pixel-exact at 270 and all wrong at 267.
  */
-static const __code uint8_t pll2_n[4] = { 0x4Au, 0x45u, 0x5Du, 0x65u };   /* 0xD123, N is even */
+static const __code uint8_t pll2_n[5] = { 0x4Au, 0x45u, 0x5Du, 0x65u, 0x5Au };   /* 0xD123, N is even */
 __xdata uint8_t vid_dbg_pll2_fast;   /* PLL2 (SDRAM clock) now, SDRAM_* */
 __xdata uint8_t vid_dbg_pll2_mode;   /* 0 = fast only for outputs > 1920 wide, 1 = never, 2 = always */
 
@@ -42,23 +44,13 @@ uint8_t video_pll2_rate(uint8_t fast) {
 }
 
 __xdata uint8_t sdram_turbo;         /* setting: 1 = 282 MHz allowed, 0 (default) = never above 210 MHz */
-__xdata sdram_cal_t sdram_dbg_cal[3];
+__xdata sdram_cal_t sdram_dbg_cal[5];
 __xdata uint8_t frc_low_latency;   /* see video_frc_apply_buffers */
 /* SDRAM clock of the stream (SDRAM_*). Fixed while it runs, also when the latency setting changes */
 __xdata uint8_t sd_level = SDRAM_180;
 __xdata uint8_t lat_extreme;         /* latency setting: 1 = as if first-copy, fast-sdram and fast-usb were on */
 __xdata uint8_t usb_turbo;           /* setting: 1 = 320 MHz USB bus clock allowed */
 __xdata uint8_t usb_level;
-
-void video_want_fast(uint16_t out_w) {
-    sd_level = SDRAM_180;
-    usb_level = 0u;
-    if (vid_dbg_pll2_mode == 1u) return;
-    if (vid_dbg_pll2_mode == 2u || out_w > 1920u) sd_level = SDRAM_210;
-    if (out_w <= 1920u || !frc_low_latency) return;
-    if ((usb_turbo || lat_extreme) && !cur_is_mjpeg && usb_hid_is_superspeed()) usb_level = 1u;
-    if ((sdram_turbo || lat_extreme) && sdram_dbg_cal[SDRAM_282].tap != 0xFFu) sd_level = SDRAM_282;
-}
 
 /*
  * PLL #3 / VPLL (0xD140..0xD156): Fractional Video Clock PLL (24 MHz reference).
@@ -280,8 +272,6 @@ uint8_t video_get_sdram_clock(void) {
  * without FRC traffic (it is noise while streaming), so it runs at boot before the FRC
  * starts. Blocks ~0.8 s at boot.
  */
-#define SDRAM_WIN3_MIN  7u               /* fewer passing taps at 282 MHz: not fit for it */
-
 static void sdram_tap_load(uint8_t tap) {
     XREG(0xF5C1) = (XREG(0xF5C1) & 0xE0u) | (tap & 0x1Fu);
     XREG(0xF5CF) |= 0x80u;
@@ -345,7 +335,7 @@ static void video_sdram_calibrate(void) {
 /*
  * Which tap at 210 MHz, and with the fast-sdram setting saved, is this chip fit for 282 MHz?
  * Without the setting the SDRAM never runs above 210 MHz, not even for the test. (A later "on" can't make up
- * for it: with an HDMI input the test is noise.) Chips differ, so 282 MHz has to be earned: at least SDRAM_WIN3_MIN taps in a row pass there, and the middle one and two to each side of
+ * for it: with an HDMI input the test is noise.) Chips differ, so 282 MHz has to be earned: at least SDRAM_WIN_MIN taps in a row pass there, and the middle one and two to each side of
  * it still do at 306 MHz. On the UltraSemi stick 20 of 32 taps pass at 210 MHz, 10 at 282, 9 at 306
  * and the last ones fail at ~335; the picture agreed with the test within one tap at 282 MHz.
  * Tap map at 210 MHz, in the state every stream runs in (gated pipeline brought back by
@@ -364,7 +354,7 @@ void video_sdram_calibrate_fast(void) {
             video_sdram_calibrate();
             tap = cal->tap;
             cal->tap = 0xFFu;
-            if (cal->win >= SDRAM_WIN3_MIN && video_pll2_rate(SDRAM_306)) {
+            if (cal->win >= SDRAM_WIN_MIN && video_pll2_rate(SDRAM_306)) {
                 cal->tap = tap;
                 for (i = 0u; i < 15u; i++) { /* three times each */
                     if (!sdram_tap_test(tap - 2u + i % 5u)) cal->tap = 0xFFu;
@@ -381,11 +371,19 @@ void video_sdram_calibrate_fast(void) {
 }
 
 /* After a PLL2 rate change: the read tap calibrated for that clock (the 180 MHz one if no
- * tap passed at 210 MHz) */
-void video_sdram_tap_for_clock(void) {
-    uint8_t tap = sdram_dbg_cal[vid_dbg_pll2_fast].tap;
+ * tap passed at 210 MHz). 273 MHz is tested here, at the first stream that needs it, so no chip runs that fast without
+ * being asked to: right after a power-up the sweep gives the same map as at boot, also with an HDMI input
+ * (11 of 11). Blocks ~0.3 s. 0 = the chip isn't fit for this clock */
+uint8_t video_sdram_tap_for_clock(void) {
+    uint8_t tap;
+    if (vid_dbg_pll2_fast == SDRAM_273) {
+        if (sdram_dbg_cal[SDRAM_273].win == 0xFFu) video_sdram_calibrate();
+        if (sdram_dbg_cal[SDRAM_273].win < SDRAM_WIN_MIN) return 0u;
+    }
+    tap = sdram_dbg_cal[vid_dbg_pll2_fast].tap;
     if (tap == 0xFFu) tap = sdram_dbg_cal[SDRAM_180].tap;
     sdram_tap_load((tap == 0xFFu) ? 0u : tap);   /* 0xFF: stock's fallback tap 0 */
+    return 1u;
 }
 
 /*
