@@ -21,6 +21,14 @@ SRCS = src/main.c src/hw.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/
 ifeq ($(BOARD),ms2131)
 SRCS += src/hdmitx.c src/codec.c
 endif
+# Restart through the mask ROM's flash loader (src/reload.h), on both boards: two short pieces of code at
+# fixed addresses, which line up with the ROM's code. The image reaches up to the second one, so it is 0xF6EB
+# bytes of code whatever the firmware's own size; the bytes in between stay 0xFF, which the flash tool does
+# not write.
+# PACK_CHECK: `make verify` fails when the bytes are not there, or when the firmware has grown into them.
+SRCS += src/reload.c src/reload_catch.c
+LDFLAGS += -Wl-bRLDSW=0xF20B -Wl-bRLDCATCH=0xF6E3
+PACK_CHECK = --pin F20B=F000000000000080FE --pin F6E3=90FFFF7401F080FE --code-len F6EB
 # The flash is nearly full, so each file gets the optimizations that make it smallest, as far as the
 # direct-addressed internal RAM allows: SDCC's spill locations (sloc) for gcse / loop invariants go in DSEG
 # (0x08..0x7F, ~110 B left after bits/overlay), which the linker must fit. Picked by trying all 16 combinations
@@ -47,7 +55,8 @@ OUTLINE_KEEP = aclk_t0_isr evt_waiting evt_next video_genlock_poll gl_time gl_av
             dwc3_uframe dwc3_reg_read dwc3_reg_write dwc3_mem_read32 dwc3_mem_write32 \
             spi_xfer spi_read_end spi_flash_write_page dwc3_mem_read_bytes ep0_put ep0_flush \
             dwc_hdmi_read32 dwc_hdmi_write32 dwc_hdmi_mod32 \
-            hdmirx_get_pixclk_raw video_pkt_progress hdmitx_poll hdmitx_has_monitor
+            hdmirx_get_pixclk_raw video_pkt_progress hdmitx_poll hdmitx_has_monitor \
+            reload_switch reload_go reload_catch
 RELS = $(patsubst src/%.c,$(B)/%.rel,$(SRCS))
 
 all: $(B)/open_ms2130.bin
@@ -80,10 +89,10 @@ $(B)/open_ms2130.ihx: $(RELS)
 
 $(B)/open_ms2130.bin: $(B)/open_ms2130.ihx tools/pack_fw.py
 	$(PYTHON) tools/pack_fw.py $< $@
-	$(PYTHON) tools/pack_fw.py --verify $@
+	$(PYTHON) tools/pack_fw.py --verify $(PACK_CHECK) $@
 
 verify: $(B)/open_ms2130.bin
-	$(PYTHON) tools/pack_fw.py --verify $<
+	$(PYTHON) tools/pack_fw.py --verify $(PACK_CHECK) $<
 
 # Our own flasher. Linux/macOS: libusb-1.0. Windows: no libusb, it uses the Windows HID driver
 # like open-ms2130-ctl below, and so only the slow HID protocol; `make flash-tool` in MSYS2, or
@@ -163,7 +172,7 @@ ctl-win-test: tests/ctl_win_test.c tools/open_ms2130_ctl.c | $(B)
 
 # Host-side test of the HDMI OUT hot-plug / EDID code with simulated registers
 TEST_CC = $(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= -D__data= '-D__interrupt(n)=' -D__naked= -DBOARD_MS2131 -Isrc
-test: tests/hdmitx_test.c tests/codec_test.c tests/settings_test.c tests/audio_clock_test.c tests/nosig_test.c tests/nosig_check.py tools/nosig_jpeg.py src/hdmitx.c src/codec.c src/audio.c src/hw.c src/settings.c src/nosig.c $(wildcard src/*.h) | $(B)
+test: tests/hdmitx_test.c tests/codec_test.c tests/settings_test.c tests/audio_clock_test.c tests/nosig_test.c tests/nosig_check.py tests/pack_fw_test.py tools/pack_fw.py tools/nosig_jpeg.py src/hdmitx.c src/codec.c src/audio.c src/hw.c src/settings.c src/nosig.c $(wildcard src/*.h) | $(B)
 	$(TEST_CC) tests/hdmitx_test.c -o $(B)/hdmitx_test
 	$(TEST_CC) tests/codec_test.c -o $(B)/codec_test
 	$(TEST_CC) tests/settings_test.c -o $(B)/settings_test
@@ -182,6 +191,7 @@ test: tests/hdmitx_test.c tests/codec_test.c tests/settings_test.c tests/audio_c
 	$(B)/usb_hid_test
 	$(TEST_CC) -UBOARD_MS2131 -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast tests/usb_hid_test.c -o $(B)/usb_hid_test_ms2130
 	$(B)/usb_hid_test_ms2130
+	$(PYTHON) tests/pack_fw_test.py
 test: tests/usb_hid_test.c src/usb_hid.c $(B)/fw_version.h
 
 clean:
