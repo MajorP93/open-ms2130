@@ -17,6 +17,7 @@
 #define LOG_MAX 256
 #define SENT_MAX 0x40000                /* above the longest flashread; the stick leaves USB there */
 static int sim_n = 1, sim_lists, sim_list_errors, n_sent;   /* errors: the next lists that fail */
+static int sim_duplicate_serial;
 static int sim_ms2131;                  /* one-based device number, 0 for none */
 static const char *sim_maker;            /* NULL simulates a failed manufacturer read */
 static unsigned sim_locked;             /* bit n: stick n cannot be opened */
@@ -114,6 +115,7 @@ static int sim_open(libusb_device *d, libusb_device_handle **h) {
 }
 static int sim_string(libusb_device_handle *h, uint8_t i, unsigned char *b, int n) {
     if (i == 1) return sim_maker ? snprintf((char *)b, (size_t)n, "%s", sim_maker) : LIBUSB_ERROR_IO;
+    if (sim_duplicate_serial) return snprintf((char *)b, (size_t)n, "00000001");
     return snprintf((char *)b, (size_t)n, "SIM%d", (int)(intptr_t)h - 1);
 }
 
@@ -465,6 +467,20 @@ static void test_reload(void) {
     CHECK(run("-i 1 restart --reload") == 0 && count(1, 0xA4, 1) == 1 && count(0, -1, -1) == 0);
     sim_back = BACK_NEVER;
     CHECK(run("-s SIM0 restart --reload") == 1 && count(0, 0xA4, 1) == 1 && count(1, -1, -1) == 0);
+
+    /* Both sticks use the fallback serial. The one left on USB cannot confirm a reload. */
+    sim_duplicate_serial = 1;
+    for (int i = 0; i < 2; i++) {
+        int code;
+        const char *cmd = i ? "-i 1 restart --reload" : "-i 0 restart --reload";
+        sim_back = BACK_NEVER;
+        CHECK(run(cmd) == 1 && sim_lists > 50 && count(i, 0xA4, 1) == 1);
+        sim_back = BACK_ROM;
+        CHECK(messages(cmd, "-b ms2130 IMAGE", &code) == 1 && code == 1);
+        sim_back = BACK_FW;
+        CHECK(run(cmd) == 0 && sim_away_lists >= 3);
+    }
+    sim_duplicate_serial = 0;
     sim_n = 1;
 
     /* the same on both boards (the sticks above are MS2130s): an MS2131 gets the request too,

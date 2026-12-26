@@ -465,7 +465,7 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
     return ret;
 }
 
-/* Whether the open-ms2130 stick with this serial is on USB, and how many ROM loaders are
+/* Count sticks with the selected product ID and serial, and count ROM loaders
    (counted per HID interface; only a change of the number is used). Opens nothing for I/O. */
 static int scan_cards(const char *serial, int *roms) {
     GUID guid;
@@ -473,7 +473,7 @@ static int scan_cards(const char *serial, int *roms) {
     *roms = 0;
     HidD_GetHidGuid(&guid);
     HDEVINFO set = SetupDiGetClassDevsW(&guid, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-    if (set == INVALID_HANDLE_VALUE) return 0;
+    if (set == INVALID_HANDLE_VALUE) return -1;
     SP_DEVICE_INTERFACE_DATA ifd;
     ifd.cbSize = sizeof(ifd);
     for (DWORD i = 0; SetupDiEnumDeviceInterfaces(set, NULL, &guid, i, &ifd); i++) {
@@ -492,11 +492,11 @@ static int scan_cards(const char *serial, int *roms) {
             char sn[64] = "";
             if (a.VendorID == VID_ROM && a.ProductID == PID_ROM) {
                 (*roms)++;
-            } else if (a.VendorID == VID && (a.ProductID == PID || a.ProductID == PID_MS2131) && is_if4(d->DevicePath)
+            } else if (a.VendorID == VID && a.ProductID == dev_pid && is_if4(d->DevicePath)
                        && (a.ProductID != PID_MS2131
                            || (HidD_GetManufacturerString(h, w, sizeof(w)) && wcscmp(w, L"open-ms2130") == 0))) {
                 if (HidD_GetSerialNumberString(h, w, sizeof(w))) utf8_of(w, sn, sizeof(sn));
-                if (strcmp(sn, serial) == 0) found = 1;
+                if (strcmp(sn, serial) == 0) found++;
             }
         }
         if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
@@ -637,14 +637,14 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
     return 0;
 }
 
-/* Whether the open-ms2130 stick with this serial is on USB, and how many ROM loaders are.
+/* Count sticks with the selected product ID and serial, and count ROM loaders.
    A stick that cannot be opened yet (just enumerated) is not there yet. */
 static int scan_cards(const char *serial, int *roms) {
     libusb_device **list;
     ssize_t n = libusb_get_device_list(NULL, &list);
     int found = 0;
     *roms = 0;
-    if (n < 0) return 0;
+    if (n < 0) return -1;
     for (ssize_t i = 0; i < n; i++) {
         struct libusb_device_descriptor dd;
         libusb_device_handle *h;
@@ -654,12 +654,12 @@ static int scan_cards(const char *serial, int *roms) {
             (*roms)++;
             continue;
         }
-        if (dd.idVendor != VID || (dd.idProduct != PID && dd.idProduct != PID_MS2131)) continue;
+        if (dd.idVendor != VID || dd.idProduct != dev_pid) continue;
         if (libusb_open(list[i], &h) != 0) continue;
         if (dd.iManufacturer) libusb_get_string_descriptor_ascii(h, dd.iManufacturer, (unsigned char *)mf, sizeof(mf));
         if (dd.iSerialNumber) libusb_get_string_descriptor_ascii(h, dd.iSerialNumber, (unsigned char *)sn, sizeof(sn));
         libusb_close(h);
-        if ((dd.idProduct != PID_MS2131 || strcmp(mf, "open-ms2130") == 0) && strcmp(sn, serial) == 0) found = 1;
+        if ((dd.idProduct != PID_MS2131 || strcmp(mf, "open-ms2130") == 0) && strcmp(sn, serial) == 0) found++;
     }
     libusb_free_device_list(list, 1);
     return found;
@@ -955,7 +955,7 @@ static int read_status(status_t *s);
 static int reload_cmd(void) {
     uint8_t cmd[8] = { OP_RELOAD, 1, 'L', 'D' }, resp[8], d[6];
     status_t s;
-    int r, roms_before, roms, i;
+    int r, same_before, roms_before, roms, i;
     if ((r = read_status(&s)) != 0) return r;
     if (s.proto < 19) {
         fprintf(stderr, "Firmware status protocol %u cannot load the flash image again (needs >= 19).\n"
@@ -967,7 +967,12 @@ static int reload_cmd(void) {
                         "Unplug and replug the card to start a new image.\n");
         return 3;
     }
-    (void)scan_cards(dev_serial, &roms_before);
+    /* Cards without a flash UID share a fallback serial. Wait for the full count to return. */
+    same_before = scan_cards(dev_serial, &roms_before);
+    if (same_before < 1) {
+        fprintf(stderr, "Cannot locate the selected card before reload. Nothing was restarted.\n");
+        return 3;
+    }
     if ((r = hid_xfer(cmd, resp, 1000)) < 0) return r;
     if (resp[0] != OP_RELOAD || resp[1] != 1) return 1;
     if (resp[2] != 0) {
@@ -995,7 +1000,8 @@ static int reload_cmd(void) {
         return 3;
     }
     for (i = 0; i < RELOAD_BACK_STEPS; i++) {
-        if (scan_cards(dev_serial, &roms)) {
+        int same = scan_cards(dev_serial, &roms);
+        if (same >= same_before) {
             printf("Reloaded: the card is back and runs the image from the flash, with its saved settings.\n");
             return 0;
         }
