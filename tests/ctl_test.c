@@ -53,7 +53,7 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
     reply[0] = c[0];
     reply[1] = c[1];
     switch (c[0]) {
-    case 0xA1: if (c[1] == 4) { reply[2] = sim_proto; reply[6] = sim_build; } break;   /* everything else 0 */
+    case 0xA1: if (c[1] == 4) { reply[2] = sim_proto; reply[5] = cfg[0][1] == 2 ? 3 : 0; reply[6] = sim_build; } break;   /* everything else 0 */
     case 0xA4:
         reply[2] = c[2] == 'L' && c[3] == 'D' && c[1] <= 1 ? sim_reload_result : 2;
         sim_armed = c[1] == 1 && reply[2] == 0;
@@ -454,6 +454,22 @@ static void test_fast_usb(void) {
     sim_proto = 17;
 }
 
+/* The individual switches cannot disable an option forced on by extreme. */
+static void test_extreme_override(void) {
+    int code;
+    sim_n = 1;
+    sim_proto = 20;
+    memset(cfg, 0, sizeof cfg);
+    CHECK(run("latency extreme --save") == 0);
+    CHECK(messages("fast-usb off --save", "extreme overrides", &code) == 1 && code == 0);
+    CHECK(messages("fast-sdram off --save", "latency low --save", &code) == 1 && code == 0);
+    CHECK(messages("first-copy off", "extreme overrides", &code) == 1 && code == 0);
+    CHECK(cfg[0][1] == 2 && cfg[1][1] == 2);
+    CHECK(run("latency low --save") == 0);
+    CHECK(messages("fast-usb off", "extreme overrides", &code) == 0 && code == 0);
+    sim_proto = 17;
+}
+
 /* restart --reload: only sent to firmware that says it can, and what the stick does afterwards */
 static void test_reload(void) {
     sim_n = 1;
@@ -572,6 +588,7 @@ int main(void) {
     test_blank_arguments();
     test_latency();
     test_fast_usb();
+    test_extreme_override();
     test_reload();
     remove(name);
     if (!failed) fputs("ctl: all tests passed\n", report);

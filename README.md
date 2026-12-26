@@ -77,11 +77,21 @@ Measured in all three modes (Intel iGPU source on the same PC, MS2130, YUY2, med
 | `4K30` → `2560×1440` 30 fps | 32.9 ms | 32.9 ms | 32.9 ms |
 | `4K30` → `1080p30` | 65.8 ms | 32.4 ms | 32.5 ms |
 
-**Fast SDRAM clock (off by default).** The 20.7 ms need the stick's SDRAM at 282 MHz, an overclock of 57 % (stock runs it at 180, the other `2560×1440` modes at 210). So far this has been tested on one MS2130 and one MS2131 stick, for minutes at a time. To try it: `open-ms2130-ctl fast-sdram on --save`, then replug the stick. Chips differ, so with this setting saved the firmware tests at every boot whether this one is fit for it, with a margin (at 306 MHz), and otherwise stays at 210 MHz. `open-ms2130-ctl status` shows the result and the clock in use. It only runs that fast in a `2560×1440` stream that was started with `low`. If you see speckles or garbled blocks there, turn it off again with `open-ms2130-ctl fast-sdram off --save`; the SDRAM then never runs above 210 MHz, not even for the test.
+**Fast SDRAM clock (off by default).** The 20.7 ms need the stick's SDRAM at 282 MHz, an overclock of 57 % (stock runs it at 180, the other `2560×1440` modes at 210). So far this has been tested on one MS2130 and one MS2131 stick, for minutes at a time. To try it: `open-ms2130-ctl fast-sdram on --save`, then replug the stick. Chips differ, so with this setting saved the firmware tests at every boot whether this one is fit for it, with a margin (at 306 MHz), and otherwise stays at 210 MHz. `open-ms2130-ctl status` shows the result and the clock in use. It only runs that fast in a `2560×1440` stream that was started with `low`. If you see speckles or garbled blocks, follow the recovery steps below.
 
 **Fast USB bus clock (off by default).** Without it, no more than 382 MB/s get out of the stick, less than USB 3.0 can take (~458 MB/s), so reading a `2560×1440` frame takes longer than the source needs to send it. The limit is the clock of the USB core's bus inside the chip, normally 250 MHz. `open-ms2130-ctl fast-usb on` runs it at 320 MHz, an overclock of 28 %, and the frame is read at 447 MB/s, about as fast as it comes in: **17.0 ms** instead of 20.7 with `fast-sdram on`, and 24.8 instead of 26.6 without it. The source alone needs 16.2 ms of that to send the frame. It works from the next stream start, needs no replug, and `--save` keeps it. The USB link itself isn't overclocked. A USB port or hub that can't take 447 MB/s gets a slower read after a second or two, down to the times without `fast-usb`.
 
-The stick only runs this way during a `2560×1440` YUY2 stream that was started with `low`, and it always boots at 250 MHz. So if a chip can't take it and USB fails, replug the stick and run `open-ms2130-ctl fast-usb off --save` before the next stream. So far it has been tested on one MS2130 stick, which still worked at 517 MHz.
+The USB bus always boots at 250 MHz. It switches to 320 MHz only for a `2560×1440` YUY2 stream started with `low` and `fast-usb on`, or with `extreme`. So far it has been tested on one MS2130 stick, which still worked at 517 MHz.
+
+**To disable both overclocks**, close the capture app first. If USB stopped responding, unplug and reconnect the stick. Run these commands before reopening the stream. **`extreme` overrides both individual switches**, so leave that mode even if the switches already say `off`.
+
+```sh
+open-ms2130-ctl latency low --save
+open-ms2130-ctl fast-usb off --save
+open-ms2130-ctl fast-sdram off --save
+```
+
+For double buffering, use `open-ms2130-ctl latency tearfree --save` in the first step. The next stream uses the normal clocks. Saving these settings also disables the fast SDRAM test at the next boot.
 
 ```bash
 make ctl                                      # builds build/open-ms2130-ctl (needs libusb-1.0; Windows: see below)

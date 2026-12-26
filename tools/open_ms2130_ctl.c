@@ -900,6 +900,17 @@ static int setting_cmd(uint8_t key, const char *on_word, const char *off_word, c
     return 0;
 }
 
+/* These switches keep their own values even while extreme forces them on. */
+static int latency_option_cmd(const status_t *s, uint8_t key, const char *on, const char *off,
+                              int argc, char **argv, int argi) {
+    int r = setting_cmd(key, "on", "off", on, off, argc, argv, argi);
+    if (r == 0 && s->extreme)
+        fprintf(stderr, "Latency extreme overrides this setting. To use the individual settings, run\n"
+                        "  open-ms2130-ctl latency low --save\n"
+                        "or choose latency tearfree --save, then reopen the stream.\n");
+    return r;
+}
+
 static int read_status(status_t *s);
 
 /* The same for the three values of the latency setting */
@@ -1078,11 +1089,11 @@ static int reload_cmd(void) {
 #define FIT_ON_DESC "on (over-budget inputs are stored narrower: softer, but shown)"
 #define FIT_OFF_DESC "off (over-budget inputs show OUT OF RANGE)"
 #define FS_ON_DESC "on (282 MHz SDRAM clock at 2560x1440 with latency low, if the chip passed the boot test)"
-#define FS_OFF_DESC "off (SDRAM never above 210 MHz)"
+#define FS_OFF_DESC "off (up to 210 MHz unless latency is extreme)"
 #define FU_ON_DESC "on (320 MHz USB bus clock at 2560x1440 YUY2 with latency low)"
-#define FU_OFF_DESC "off (USB bus clock always 250 MHz)"
+#define FU_OFF_DESC "off (250 MHz unless latency is extreme)"
 #define FC_ON_DESC "on (finds the first copy of 30 fps games in 30 fps YUY2 with latency low)"
-#define FC_OFF_DESC "off (no search, no torn search frames with 60 fps content)"
+#define FC_OFF_DESC "off (no search unless latency is extreme)"
 #define HPD_ON_DESC "on-stream (HPD only while a UVC/UAC stream is open, lowest idle power)"
 #define HPD_OFF_DESC "always (source always sees a display)"
 #define HDR_ON_DESC "on (the source sees the HDMI OUT monitor's HDR support)"
@@ -1952,17 +1963,19 @@ static void usage(const char *p) {
         "  first-copy [on|off] [--save]\n"
         "                With latency low, 30 fps YUY2 from a 60 Hz source: search for the first copy of\n"
         "                a 30 fps game (built-in default: on). off avoids the search frames, whose bottom lines can\n"
-        "                be one input frame newer with 60 fps content\n"
+        "                be one input frame newer with 60 fps content. extreme forces the search on\n"
         "  fast-sdram [on|off] [--save]\n"
         "                At 2560x1440 with latency low: run the SDRAM at 282 MHz instead of 210, for\n"
         "                ~6 ms less latency. An overclock (stock: 180), so off by default. To turn it\n"
         "                on, save it and replug: the stick then tests its chip at every boot, and only\n"
-        "                uses 282 MHz if that passes (see 'status'). off works from the next stream start\n"
+        "                uses 282 MHz if that passes (see 'status'). extreme overrides off\n"
         "  fast-usb [on|off] [--save]\n"
         "                At 2560x1440 YUY2 with latency low on USB 3.0: run the bus of the USB core at\n"
         "                320 MHz instead of 250 while the stream runs, for ~3 ms less latency together\n"
         "                with fast-sdram on. An overclock, so off by default; works from the next stream\n"
-        "                start. If USB fails with it: replug, then turn it off before the next stream\n"
+        "                start. extreme overrides off. If USB fails, close the capture app, replug and\n"
+        "                run latency low --save, fast-usb off --save and fast-sdram off --save\n"
+        "                before reopening the stream\n"
         "  hdr [on|off] [--save]\n"
         "                MS2131: on = the source sees the HDR support of the monitor on HDMI OUT and\n"
         "                can send HDR, which the monitor then gets with its metadata; the capture\n"
@@ -2098,14 +2111,14 @@ int main(int argc, char **argv) {
             fprintf(stderr, "Firmware status protocol %u has no first-copy setting (needs >= 15)\n", s.proto);
             r = 3;
         } else if (r == 0) {
-            r = setting_cmd(CFG_FIRST_COPY, "on", "off", FC_ON_DESC, FC_OFF_DESC, argc, argv, argi + 1);
+            r = latency_option_cmd(&s, CFG_FIRST_COPY, FC_ON_DESC, FC_OFF_DESC, argc, argv, argi + 1);
         }
     } else if (strcmp(cmd, "fast-sdram") == 0) {
         if ((r = read_status(&s)) == 0 && s.proto < 16) {
             fprintf(stderr, "Firmware status protocol %u has no fast-sdram setting (needs >= 16)\n", s.proto);
             r = 3;
         } else if (r == 0) {
-            r = setting_cmd(CFG_FAST_SDRAM, "on", "off", FS_ON_DESC, FS_OFF_DESC, argc, argv, argi + 1);
+            r = latency_option_cmd(&s, CFG_FAST_SDRAM, FS_ON_DESC, FS_OFF_DESC, argc, argv, argi + 1);
             uint8_t v = 0;
             if (r == 0 && !(s.sdram_clock & 0x40u) && config_op(CFG_FAST_SDRAM, 0, 0, &v) == 0 && v)
                 printf("Not tested for 282 MHz yet, so it stays at 210. The test runs at boot: use --save and replug.\n");
@@ -2115,7 +2128,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "Firmware status protocol %u has no fast-usb setting (needs >= 20)\n", s.proto);
             r = 3;
         } else if (r == 0) {
-            r = setting_cmd(CFG_FAST_USB, "on", "off", FU_ON_DESC, FU_OFF_DESC, argc, argv, argi + 1);
+            r = latency_option_cmd(&s, CFG_FAST_USB, FU_ON_DESC, FU_OFF_DESC, argc, argv, argi + 1);
         }
     } else if (strcmp(cmd, "hdr") == 0) {
         r = setting_cmd(CFG_HDR, "on", "off", HDR_ON_DESC, HDR_OFF_DESC, argc, argv, argi + 1);
