@@ -57,6 +57,12 @@ void    video_want_fast(uint16_t out_w);    /* sets sd_level and usb_level */
 uint8_t video_is_60(void);                  /* 2560x1440 at the input's rate */
 
 /* --- video_timing.c: output timing, input fit, scaler ---------------------------------- */
+/* match_in.low */
+#define MATCH_LOW    0x01u   /* low-latency setting */
+#define MATCH_SS     0x02u   /* USB SuperSpeed */
+#define MATCH_MJPEG  0x04u
+#define MATCH_SMALL  0x08u   /* gl_dbg_small */
+#define MATCH_60     0x10u   /* video_is_60() */
 typedef struct {
     uint16_t w, h;
     uint8_t  is_120hz;       /* 720p YUY2 at 120 fps */
@@ -69,6 +75,7 @@ extern __xdata uint8_t  match_f006;
 extern __xdata uint16_t match_htot, match_vtot;
 extern __xdata uint8_t  match_n;
 extern __xdata uint8_t  match_gl;           /* 1 = the genlock may run with this timing (<= 1080p) */
+extern __xdata uint8_t  match_cad;          /* m: m output frames in m + 1 input periods, 0 = whole periods */
 extern __data  uint32_t match_tmp;          /* scratch */
 extern __xdata uint32_t match_num;
 extern __xdata uint8_t  vid_dbg_big_div;
