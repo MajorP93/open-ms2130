@@ -287,12 +287,6 @@ uint16_t uvc_max_payload(void) {
     return usb_hid_is_superspeed() ? (uint16_t)UVC_MAX_PAYLOAD_SIZE : (uint16_t)UVC_MAX_PAYLOAD_SIZE_HS;
 }
 
-static void uvc_get_frame_dims(uint8_t fmt, uint8_t idx, uint16_t *w, uint16_t *h) {
-    if (!uvc_frame(fmt, idx)) uvc_frame(fmt, 1u);
-    *w = fr_w;
-    *h = fr_h;
-}
-
 /* Listed interval of the current frame closest to ival (the default for 0); iv_lo / iv_hi =
  * fastest / slowest listed */
 static __xdata uint32_t iv_lo, iv_hi;
@@ -312,8 +306,9 @@ static uint32_t uvc_snap_interval(uint32_t ival) {
     return best;
 }
 
-static void uvc_cur_dims(uint16_t *w, uint16_t *h) {
-    uvc_get_frame_dims(uvc_state.format_index, uvc_state.frame_index, w, h);
+/* The size of the stream's mode, in fr_w and fr_h */
+static void uvc_cur_dims(void) {
+    if (!uvc_frame(uvc_state.format_index, uvc_state.frame_index)) uvc_frame(uvc_state.format_index, 1u);
 }
 
 static __xdata uint8_t  stream_active;
@@ -358,51 +353,39 @@ void uvc_init(void) {
     nosig_init();
 }
 
-/* Clamp a (format, frame, interval) request to something the active descriptors list; leaves
- * the frame in fr_* */
-static void uvc_resolve(uint8_t *fmt, uint8_t *fidx, uint32_t *ival) {
-    if (*fmt < 1u || *fmt > 2u) *fmt = 1u;
-    if (!uvc_frame(*fmt, *fidx)) {
-        *fidx = 1u;
-        uvc_frame(*fmt, 1u);
+/* Clamp a mode to something the active descriptors list; leaves the frame in fr_* */
+static void uvc_resolve(__xdata uvc_state_t *m) {
+    if ((uint8_t)(m->format_index - 1u) >= 2u) m->format_index = 1u;
+    if (!uvc_frame(m->format_index, m->frame_index)) {
+        m->frame_index = 1u;
+        uvc_frame(m->format_index, 1u);
     }
-    *ival = uvc_snap_interval(*ival);
+    m->frame_interval = uvc_snap_interval(m->frame_interval);
 }
 
+/* bFormatIndex (1 = YUY2, 2 = MJPEG), bFrameIndex and dwFrameInterval of a probe / commit block */
+#define PROBE_MODE(buf) ((__xdata uvc_state_t *)((buf) + 2))
+
 void uvc_fill_probe(__xdata uint8_t *buf, uint8_t req_code) {
-    uint8_t fmt  = uvc_probe.format_index;
-    uint8_t fidx = uvc_probe.frame_index;
-    uint32_t ival = uvc_probe.frame_interval;
+    __xdata uvc_state_t *m = PROBE_MODE(buf);
 
     for (uint8_t i = 0; i < UVC_PROBE_LEN; i++) buf[i] = 0u;
 
-    if (req_code == UVC_GET_DEF) {
-        fmt  = 1u;
-        fidx = 1u;
-        ival = 0uL;
-    }
-    uvc_resolve(&fmt, &fidx, &ival);
-    if (req_code == UVC_GET_MIN) ival = iv_lo;
-    else if (req_code == UVC_GET_MAX) ival = iv_hi;
+    if (req_code != UVC_GET_DEF) *m = uvc_probe;     /* else 0, which uvc_resolve() makes the default */
+    uvc_resolve(m);
+    if (req_code == UVC_GET_MIN) m->frame_interval = iv_lo;
+    else if (req_code == UVC_GET_MAX) m->frame_interval = iv_hi;
 
     buf[0] = 0x01; /* bmHint = dwFrameInterval */
-    buf[2] = fmt;  /* bFormatIndex: 1 = YUY2, 2 = MJPEG */
-    buf[3] = fidx;
-    LE32(buf + 4) = ival;
     LE32(buf + 18) = fr_px << 1;
     LE32(buf + 22) = uvc_max_payload();
 }
 
-void uvc_apply_probe(const __xdata uint8_t *buf, uint8_t is_commit) {
-    uint8_t fmt  = buf[2];
-    uint8_t fidx = buf[3];
-    uint32_t ival = LE32(buf + 4);
-    uvc_resolve(&fmt, &fidx, &ival);
-
-    uvc_probe.format_index   = fmt;
-    uvc_probe.frame_index    = fidx;
-    uvc_probe.frame_interval = ival;
-    if (is_commit || !stream_active) uvc_state = uvc_probe;
+void uvc_apply_probe(__xdata uint8_t *buf, uint8_t is_commit) {
+    __xdata uvc_state_t *m = PROBE_MODE(buf);
+    uvc_resolve(m);
+    uvc_probe = *m;
+    if (is_commit || !stream_active) uvc_state = *m;
 }
 
 /* --- UVC 1.10 Processing Unit (Unit ID 3: Brightness, Contrast, Hue, Saturation) --- */
@@ -474,10 +457,9 @@ void uvc_pu_set(uint8_t cs, const __xdata uint8_t *buf) {
 /* Live video when HDMI is locked and the input can be shown at the committed mode; otherwise
  * the CPU-drawn screen, whose message this selects (applied at its next start). */
 static uint8_t uvc_input_live(void) {
-    uint16_t w, h;
     uint8_t st;
-    uvc_cur_dims(&w, &h);
-    st = video_check_input(w, h, uvc_state.frame_interval, (uvc_state.format_index == 2u) ? 1u : 0u);
+    uvc_cur_dims();
+    st = video_check_input(fr_w, fr_h, uvc_state.frame_interval, (uvc_state.format_index == 2u) ? 1u : 0u);
     nosig_set_message((st == VID_IN_OOR_SIZE || st == VID_IN_OOR_BW)
                       ? NOSIG_MSG_OUT_OF_RANGE : NOSIG_MSG_NO_SIGNAL);
     return (st == VID_IN_LIVE || st == VID_IN_FITTED) ? 1u : 0u;
@@ -486,14 +468,13 @@ static uint8_t uvc_input_live(void) {
 /* Start live hardware video, or with live = 0 the CPU-drawn screen. The screen doesn't need the SDRAM, so it
  * is also shown when the SDRAM clock didn't lock; the next input change or stream start tries that again. */
 static void uvc_start_as(uint8_t live) {
-    uint16_t w, h;
     uint8_t is_mjpeg = (uvc_state.format_index == 2u) ? 1u : 0u;
-    uvc_cur_dims(&w, &h);
+    uvc_cur_dims();
     if (live) {
         nosig_invalidate_sram();
-        if (video_stream_start(w, h, uvc_state.frame_interval, is_mjpeg)) return;
+        if (video_stream_start(fr_w, fr_h, uvc_state.frame_interval, is_mjpeg)) return;
     }
-    nosig_stream_start(w, h, is_mjpeg, uvc_state.frame_interval);
+    nosig_stream_start(fr_w, fr_h, is_mjpeg, uvc_state.frame_interval);
 }
 
 /* Whichever uvc_input_live() picks */
@@ -515,7 +496,7 @@ static void uvc_switch_to_screen(void) {
 void uvc_stream_start(void) {
     if (stream_active) return;
     /* Committed without a probe, or the link speed changed the lists: resolve against them */
-    uvc_resolve(&uvc_state.format_index, &uvc_state.frame_index, &uvc_state.frame_interval);
+    uvc_resolve(&uvc_state);
     stream_active = 1u;
     switch_to_nosig = 0u;
     big_60_off = 0u;
