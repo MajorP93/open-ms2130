@@ -469,8 +469,33 @@ void dwc3_set_address(uint8_t addr) {
     dwc3_reg_write(DWC3_DCFG, dcfg);
 }
 
-/* PLL1: 250 MHz USB3 clock */
-static const __code uint8_t pll1_cfg[6] = { 0x02, 0x01, 0x2E, 0xF2, 0x02, 0x00 };
+/*
+ * PLL1: the clock of the USB core's bus and SRAM and of the 0xF120 packetizer (not of the USB link: that has
+ * its own). Fout = 24 MHz / 3 x N / 3 with N - 1 = 0xD113 << 1 | 0xD112: stock N = 94 = 250.7 MHz.
+ * The packetizer moves 1.527 B per clock, so this is what limits a video stream: 383 MB/s at 250.7 MHz, 429 at
+ * 283, 452 at 309, and from 320 MHz on the 458 MB/s that the USB link takes.
+ */
+#define PLL1_N_LOW   0x01u               /* 0xD112 */
+#define PLL1_N_250   0x2Eu               /* 0xD113 */
+#define PLL1_N_320   0x3Bu
+static const __code uint8_t pll1_cfg[6] = { 0x02, PLL1_N_LOW, PLL1_N_250, 0xF2, 0x02, 0x00 };
+__xdata uint8_t usb_dbg_pll1_n = PLL1_N_320;   /* 0xD113 of the fast clock: MHz = 16 x (n + 1) / 3 */
+
+/* 1 = the fast bus clock, 0 = the normal one. Works with USB up and transfers running: the PLL stays locked
+ * and is moved in steps of 5.3 MHz, so it doesn't overshoot */
+void dwc3_bus_clock(uint8_t fast) {
+    uint8_t to = fast ? usb_dbg_pll1_n : PLL1_N_250;
+    uint8_t n = XREG(0xD113);
+    while (n != to) {
+        if (n < to) n++; else n--;
+        XREG(0xD113) = n;
+        delay_10us(5u);
+    }
+}
+
+uint8_t dwc3_bus_is_fast(void) {
+    return XREG(0xD113) != PLL1_N_250;
+}
 
 static void ms2130_dwc3_sram_init(void) {
     /* Pre-stamp video UVC ping-pong headers & zero audio ping-pong buffers */
@@ -485,7 +510,7 @@ static void ms2130_dwc3_sram_init(void) {
 void dwc3_core_init(void) {
     uint32_t r;
 
-    /* 1. Power up & lock USB3 250 MHz PLL1, enable USB3 clocks & PHY wrappers */
+    /* 1. Power up & lock PLL1 (250 MHz), enable USB3 clocks & PHY wrappers */
     pll_start(0xD110u, 0x01u, 0x04u, pll1_cfg);
     REG_CLK_SYS0 &= (uint8_t)~0x04;
     REG_CLK_USB0 |= 0x40;

@@ -35,10 +35,11 @@ typedef struct {
 extern __xdata sdram_cal_t sdram_dbg_cal[3];
 extern __xdata uint8_t vid_dbg_pll2_fast;   /* clock now, SDRAM_* */
 extern __xdata uint8_t sd_level;            /* clock of the stream, SDRAM_* */
+extern __xdata uint8_t usb_level;           /* 1 = this stream runs with the fast USB bus clock */
 extern __xdata uint8_t frc_low_latency;     /* the latency setting */
 extern __xdata uint8_t vid_dbg_pwr_save, vid_dbg_pwr_gated;
 void    video_clock_init(void);
-void    video_want_fast(uint16_t out_w);    /* sets sd_level */
+void    video_want_fast(uint16_t out_w);    /* sets sd_level and usb_level */
 uint8_t video_pll2_rate(uint8_t fast);
 void    video_apply_pixel_clock(uint8_t f006_val);
 void    video_power_down(void);
@@ -82,6 +83,6 @@ void video_genlock_retime(void);
 extern __bit gl_latched;
 extern __bit low_retime;
 extern __xdata uint8_t  rd_state;
-extern __xdata uint16_t rd_dbg_htot, rd_htot;
+extern __xdata uint16_t rd_dbg_htot, rd_dbg_htot_usb, rd_htot;
 
 #endif /* VIDEO_INT_H */

@@ -226,8 +226,9 @@ static __xdata uint8_t setup_pkt[8];
  * 16: fast SDRAM clock (HID_CFG_FAST_SDRAM; page 9 d3)
  * 17: page 17 (TMDS errors per channel)
  * 18: 88.2 / 96 kHz HDMI audio (page 14 d3 b1 is set above 96 kHz only)
- * 19: HID_OP_RELOAD; page 4 d4 b2 = this build can restart through the ROM's flash loader (hosts test the bit) */
-#define HID_STATUS_PROTO_VER    19u
+ * 19: HID_OP_RELOAD; page 4 d4 b2 = this build can restart through the ROM's flash loader (hosts test the bit)
+ * 20: fast USB bus clock (HID_CFG_FAST_USB; page 9 d4), HID_CFG_LOW_LATENCY = 2 (page 4 d3 b1) */
+#define HID_STATUS_PROTO_VER    20u
 #define HID_STATUS_NUM_PAGES    18u
 #define HID_BUILD_RELOAD        0x04u  /* page 4 d4 b2 */
 
@@ -235,7 +236,8 @@ static __xdata uint8_t setup_pkt[8];
  * HID_OP_CONFIG keys. 0x01..0x7F act on the live setting (RAM only); key | 0x80 is the saved
  * boot default for the same setting (SPI flash, 0xFF = not saved, set 0xFF to clear it).
  */
-#define HID_CFG_LOW_LATENCY     0x01u  /* 1 = single-buffer FRC (low latency, can tear), 0 = double-buffer (tear-free) */
+#define HID_CFG_LOW_LATENCY     0x01u  /* 1 = single-buffer FRC (low latency, can tear), 0 = double-buffer (tear-free),
+                                        * 2 = extreme: 1, and keys 0x06, 0x09 and 0x0C count as on */
 #define HID_CFG_PILLARBOX       0x02u  /* 1 = pillarbox/letterbox, 0 = stretch (= UVC Backlight Compensation) */
 #define HID_CFG_FORCE_USB2      0x03u  /* 1 = High-Speed forced at boot (DCFG), 0 = SuperSpeed capable.
                                         * Live value is read-only (what this boot used); the saved
@@ -251,6 +253,7 @@ static __xdata uint8_t setup_pkt[8];
 #define HID_CFG_BLANK           0x0Bu  /* live only: bits 2:0 = 0 off, 1..5 black/white/red/green/blue; bit 4 = HDMI OUT,
                                         * bit 5 = USB capture (neither = both); bit 6 = their audio too. Read back:
                                         * what is blanked now, and bit 7 = this chip has an HDMI OUT */
+#define HID_CFG_FAST_USB        0x0Cu  /* 1 = 320 MHz USB bus clock for 2560x1440 YUY2 with low latency, 0 = 250; from the next stream start */
 #define HID_CFG_SAVED           0x80u
 #define HID_CFG_RESET_SAVED     0xFEu  /* set: clear every saved default; value = settings store state */
 
@@ -341,6 +344,7 @@ static void hid_fill_status(uint8_t page) {
             d[1] = HID_STATUS_NUM_PAGES;
             d[2] = flash_uid_valid;
             d[3] = video_get_low_latency();
+            if (lat_extreme) d[3] |= 0x02u;
             d[4] = (uint8_t)((FW_GIT_DIRTY ? 0x01u : 0u) | (FW_GIT_VALID ? 0x02u : 0u) | HID_BUILD_RELOAD);
             d[5] = (uint8_t)(edid_live_source() | (edid_has_saved() ? 0x04u : 0u)
                              | (hdmirx_hpd_pending() ? 0x08u : 0u)
@@ -366,6 +370,7 @@ static void hid_fill_status(uint8_t page) {
         case 9u:
             put_le24(&d[0], video_get_jpeg_peak());
             d[3] = video_get_sdram_clock();
+            d[4] = dwc3_bus_is_fast();
             break;
         case 11u:
             LE32(&d[0]) = FW_GIT_HASH;
@@ -512,8 +517,8 @@ static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
 
     switch (key) {
         case HID_CFG_LOW_LATENCY:
-            if (set) video_set_low_latency(val);
-            hid_resp_buf[2] = video_get_low_latency();
+            if (set) video_set_latency(val);
+            hid_resp_buf[2] = video_get_latency();
             return;
         case HID_CFG_PILLARBOX:
             if (set) uvc_set_pillarbox(val);
@@ -534,6 +539,10 @@ static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
         case HID_CFG_FAST_SDRAM:
             if (set) video_set_fast_sdram(val);
             hid_resp_buf[2] = video_get_fast_sdram();
+            return;
+        case HID_CFG_FAST_USB:
+            if (set) video_set_fast_usb(val);
+            hid_resp_buf[2] = video_get_fast_usb();
             return;
         case HID_CFG_PATTERN:
             if (set) video_set_pattern(val);
@@ -561,6 +570,7 @@ static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
         case HID_CFG_SAVED | HID_CFG_FIT:           field = SETTING_FIT;           break;
         case HID_CFG_SAVED | HID_CFG_FIRST_COPY:    field = SETTING_FIRST_COPY;    break;
         case HID_CFG_SAVED | HID_CFG_FAST_SDRAM:    field = SETTING_FAST_SDRAM;    break;
+        case HID_CFG_SAVED | HID_CFG_FAST_USB:      field = SETTING_FAST_USB;      break;
 #ifdef BOARD_MS2131
         case HID_CFG_HDR:
             if (set) hdmitx_set_hdr(val);
@@ -1416,8 +1426,9 @@ uint8_t usb_hid_audio_alt(void) {
     return audio_alt;
 }
 
-/* Most events found waiting (write 0 over HID to restart). The buffer holds 64. When it overflows, USB is
- * dead until a replug, so 64 minus this is the margin of the longest time without a poll or drain */
+/* Most events found waiting (write 0 over HID to restart). The buffer holds 64, but no more than 49 were ever
+ * seen, not even after 50 ms without a poll, so a reading in the forties can already be a full one. With
+ * events lost USB can be dead until a replug */
 __xdata uint8_t usb_dbg_evt_max;
 #define EVT_BUF_ENTRIES ((uint8_t)(DWC3_DMA_EVT_SIZE / 4u))
 /* Events the drains took, for the loop below. Stops at a full buffer: usb_hid_drain_long() can take more
@@ -1436,9 +1447,9 @@ static void evt_next(void) {
 }
 
 /*
- * For code that keeps the main loop busy for milliseconds. While video streams, EP 7 raises an
- * XFERNOTREADY for about every 30 KB payload (8 per ms at 1080p60 YUY2, up to 12 at 2560x1440), so the
- * event buffer is full after 5..8 ms. They mean nothing then (uvc_stream_start() returns at once). This
+ * For code that keeps the main loop busy for milliseconds. While the CPU-drawn screen streams,
+ * EP 7 raises XFERNOTREADY events. (Live video did too, for about every 30 KB payload, and filled the event buffer in
+ * 4..8 ms; they are off there now, see bulk_events() in dwc3.c.) They mean nothing then (uvc_stream_start() returns at once). This
  * takes them out up to the first event that does mean something. Unlike usb_hid_poll() it handles nothing,
  * so it can't start or stop a stream or answer a request under the caller, and is safe anywhere.
  */
@@ -1500,6 +1511,9 @@ void usb_hid_poll(void) {
         n = (evt_drained >= n) ? 0u : (uint8_t)(n - evt_drained);   /* the handler drained these */
     }
     /* HID_OP_RELOAD: the host has read the answer and that transfer's status stage is through */
-    if (reload_state == RELOAD_ANSWERED && ep0_state == EP0_SETUP) reload_go();
+    if (reload_state == RELOAD_ANSWERED && ep0_state == EP0_SETUP) {
+        dwc3_bus_clock(0u);                  /* the loader expects the normal clock */
+        reload_go();
+    }
     in_usb_poll = 0u;
 }

@@ -424,6 +424,36 @@ static void test_blank_arguments(void) {
     cfg[0][0x0B] = 0xFF;
 }
 
+/* latency: three values, extreme only on firmware that has it */
+static void test_latency(void) {
+    sim_n = 1;
+    memset(cfg, 0, sizeof cfg);
+    sim_proto = 19;
+    CHECK(run("latency extreme --save") == 1 && count(-1, 0xA2, -1) == 0);
+    CHECK(run("latency low") == 0 && cfg[0][1] == 1);
+    sim_proto = 20;
+    CHECK(run("latency extreme") == 0 && cfg[0][1] == 2 && cfg[1][1] == 0);
+    CHECK(run("latency --save") == 0 && cfg[0][1] == 2 && cfg[1][1] == 2);
+    CHECK(run("latency low --save") == 0 && cfg[0][1] == 1 && cfg[1][1] == 1);
+    CHECK(run("latency tearfree") == 0 && cfg[0][1] == 0 && cfg[1][1] == 1);
+    CHECK(run("latency low extreme") == 1 && run("latency fast") == 1 && cfg[0][1] == 0);
+    sim_proto = 17;
+}
+
+/* fast-usb: key 0x0C live and 0x8C saved, and nothing is set on firmware without it */
+static void test_fast_usb(void) {
+    sim_n = 1;
+    memset(cfg, 0, sizeof cfg);
+    sim_proto = 19;
+    CHECK(run("fast-usb on --save") == 1 && count(-1, 0xA2, -1) == 0);
+    sim_proto = 20;
+    CHECK(run("fast-usb on") == 0 && cfg[0][0x0C] == 1 && cfg[1][0x0C] == 0);
+    CHECK(run("fast-usb --save") == 0 && cfg[0][0x0C] == 1 && cfg[1][0x0C] == 1);
+    CHECK(run("fast-usb off --save") == 0 && cfg[0][0x0C] == 0 && cfg[1][0x0C] == 0);
+    CHECK(run("fast-usb fast") == 1 && cfg[0][0x0C] == 0);
+    sim_proto = 17;
+}
+
 /* restart --reload: only sent to firmware that says it can, and what the stick does afterwards */
 static void test_reload(void) {
     sim_n = 1;
@@ -540,6 +570,8 @@ int main(void) {
     test_export_file_name();
     test_flashread_arguments();
     test_blank_arguments();
+    test_latency();
+    test_fast_usb();
     test_reload();
     remove(name);
     if (!failed) fputs("ctl: all tests passed\n", report);

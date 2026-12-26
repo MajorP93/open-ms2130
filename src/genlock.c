@@ -90,6 +90,7 @@ static __xdata uint8_t  gl_no_avi;        /* ... and since the last AVI InfoFram
 static __xdata uint16_t gl_p;             /* input period */
 static __data int16_t  gl_e;             /* phase or phase error */
 static __xdata uint16_t gl_line;          /* output line time, 1/64 uframe */
+static __xdata uint16_t gl_line4;         /* four of them: gl_line alone is up to 17 % short (5.87 -> 5 with htot 2750) */
 static __xdata uint16_t gl_raw;           /* input pixel clock, hdmirx_get_pixclk_raw() */
 static __xdata uint8_t  gl_e0, gl_e1, gl_settle, gl_big;
 static __xdata uint16_t gl_goal;          /* output VSYNC after the input VSYNC (> 1080p), 1/64 uframe */
@@ -132,7 +133,7 @@ static void gl_arm(uint16_t vtot) {
  * frame stay there until the next one overwrites them, ~0.6 ms after the output VSYNC. What
  * they show depends on when they are read: normally they belong to input frame N, but read as late as
  * the end of the output period the input has already overwritten them with N + 1 (PROBE). So:
- *   - probe: the last part of one output frame is read at half the pixel clock, so that it ends
+ *   - probe: the last part of one output frame is read at half the pixel clock (a third at 240 MHz), so that it ends
  *     PAR_LATE after its period. Works at any read clock. The next frame starts late by that much
  *     and the genlock catches up in its blanking;
  *   - compare line PAR_LINE: PROBE (frame N + 1) with the next frame (N + 2), which are
@@ -195,6 +196,7 @@ static __xdata uint8_t  par_cls[3];           /* PAR_* of the frame in each slot
 static __xdata uint8_t  par_i;                /* slot of the frame being output */
 static __xdata uint8_t  par_cmp = PAR_N;      /* next sample to compare; PAR_N = idle */
 #define PAR_LATE     307u                     /* 0.6 ms, 1/64 uframe */
+static __xdata uint8_t  par_div;              /* 0xF006 of a probe after that line */
 static __xdata uint16_t par_sw;               /* line at which a probe slows down */
 static __xdata uint16_t par_t;                /* that time after the output VSYNC, 1/64 uframe */
 static __xdata uint8_t  par_due;              /* the last line of this frame: 1 = to be read, 2 = when 0xF1AC changes */
@@ -466,6 +468,10 @@ __xdata uint8_t  rd_dbg_div = 1u;             /* 0xF006 of the fast read: 1 = 24
  * A host that is slower gets RD_HTOT_SAFE first (361 MB/s) */
 __xdata uint16_t rd_dbg_htot = 3350u;
 #define RD_HTOT_SAFE 3400u
+/* The same with the fast USB bus clock (fast-usb): 447 MB/s, so the read takes about as long as the write of a
+ * 1440p60 input (htot 2703). The USB link takes ~458. A slower host gets RD_HTOT_MID first (396 MB/s) */
+__xdata uint16_t rd_dbg_htot_usb = 2750u;
+#define RD_HTOT_MID  3100u
 __xdata uint16_t rd_htot = 3350u;             /* the one this stream uses: rd_dbg_htot at its start */
 __xdata uint8_t  rd_dbg_long = 26u;           /* lines the long line of rd_long_line takes on top of its
                                                * own, about 65536 / 2636 (measured: no phase error) */
@@ -640,7 +646,7 @@ static void rd_probe(void) {
         par_due = 0u;
         return;
     }
-    XREG(0xF006) = (uint8_t)(cur_f006 << 1) | 1u;            /* half the clock */
+    XREG(0xF006) = par_div;
     gl_arm(cur_out_h + 28u);
     rd_state = 5u;
 }
@@ -692,7 +698,8 @@ static void rd_check(int16_t l) {
     if (rd_dbg_slow < RD_SLOW_MAX) return;
     rd_dbg_slow = 0u;
     if (rd_htot < RD_HTOT_SAFE && (cur_f006 == 1u || rd_dbg_now == 1u)) {
-        rd_htot = RD_HTOT_SAFE;              /* the first step: a bit slower at the same clock */
+        /* the first step, or two: a bit slower at the same clock */
+        rd_htot = (rd_htot < RD_HTOT_MID) ? RD_HTOT_MID : RD_HTOT_SAFE;
         if (cur_f006 != 1u) return;          /* only the second part of the read uses it */
         video_big_calc();
         low_next = 0x80u | frc_low_latency;
@@ -735,12 +742,30 @@ static void gl_period(void) {
     if (gl_p == 0u) gl_p = 0xFFFFu;          /* can't be (match_n is 0 then), but it would hang the poll */
     gl_line = (uint16_t)gl_out_lines(1u);
     if (gl_line == 0u) gl_line = 1u;
+    gl_line4 = (uint16_t)gl_out_lines(4u);
+    if (gl_line4 == 0u) gl_line4 = 1u;
 }
 
 /* One input line x n, 1/64 uframe: pixel clock = gl_raw x 375/64 kHz; 32768/375 ~ 437/5. (/ 4 and x 4:
  * 2160 lines of 5500 pixels (4K24) x 437 is more than 32 bits) */
 static uint32_t gl_in_lines(uint16_t n) {
     return ((((uint32_t)n * hdmirx_get_input_htot()) >> 2) * 437uL / gl_raw << 2) / 5uL;
+}
+
+/* A probe frame: lines x at the base clock and the others at half of it give the output period + PAR_LATE.
+ * ~60 Hz inputs only (gl_p: 17.6 ms). At 240 MHz a third: with short lines (fast-usb) a whole frame at half
+ * the clock is over before the period is */
+static void gl_probe_setup(void) {
+    par_div = (uint8_t)(cur_f006 << 1) | 1u;
+    par_sw = cur_out_h + 28u;
+    par_sw <<= 1;
+    if (cur_f006 == 1u) {
+        par_div = 5u;
+        par_sw += cur_out_h + 28u;
+    }
+    par_sw -= cur_vtot;
+    par_sw -= (PAR_LATE << 2) / gl_line4;
+    if (cur_f006 == 1u) par_sw >>= 1;
 }
 
 /* What gl_on_output() needs of the input and output timing. ~10 slow divisions (~2 ms), so not at the output
@@ -768,12 +793,10 @@ static void gl_big_setup(void) {
     gl_e += (int16_t)(gl_p - gl_goal);
     gl_goal += gl_dbg_slow;
     if (frc_low_latency && match_n >= 2u && usb_hid_is_superspeed()
-        && ih == cur_out_h && cur_out_w == 2560u && gl_e > (int16_t)(gl_p >> 6)) {
+        && (ih == cur_out_h || cur_f006 == 1u) && cur_out_w == 2560u && gl_e > (int16_t)(gl_p >> 6)) {
         rd_dbg_ok = rd_dbg_mode;
-        /* Lines x at the base clock and the others at half of it give the output period
-         * + PAR_LATE. ~60 Hz inputs only (gl_p: 17.6 ms) */
-        par_sw = (cur_out_h + 28u) * 2u - cur_vtot - PAR_LATE / gl_line;
-        if (par_dbg_on && match_n == 2u && !cur_is_mjpeg && gl_p < 9000u
+        gl_probe_setup();
+        if ((par_dbg_on || lat_extreme) && match_n == 2u && !cur_is_mjpeg && gl_p < 9000u
             && par_sw < cur_out_h) par_dbg_ok = 1u;
         par_t = (uint16_t)gl_out_lines(par_sw);
     }
@@ -796,12 +819,15 @@ static int16_t gl_error(uint16_t goal) {
     if (gl_e > (int16_t)(gl_p >> 1)) gl_e -= (int16_t)gl_p;
     else if (gl_e < -(int16_t)(gl_p >> 1)) gl_e += (int16_t)gl_p;
     gl_dbg_err = gl_e;
-    return gl_e / (int16_t)gl_line;
+    /* A correction that is too large makes the output early, and that tears at the top. 16 bits are enough up
+     * to 16 ms, more only happens with inputs of 30 Hz and less */
+    if (gl_e > 8191 || gl_e < -8191) return gl_e / (int16_t)gl_line;
+    return (int16_t)(gl_e * 4) / (int16_t)gl_line4;
 }
 
 /* The same error, but waiting for the next input frame instead of catching up */
 static int16_t gl_error_wait(void) {
-    return (gl_e - (int16_t)gl_p) / (int16_t)gl_line;
+    return -(int16_t)(((uint16_t)(gl_p - (uint16_t)gl_e) / gl_line4) << 2);   /* up to 3 lines short: a step follows */
 }
 
 /* The proportional step: half of the error, at most lo lines longer or hi shorter */
@@ -1168,6 +1194,15 @@ void video_set_low_latency(uint8_t enabled) {
         }
     }
     video_low_apply(enabled);
+}
+
+void video_set_latency(uint8_t mode) {
+    lat_extreme = (mode == VID_LAT_EXTREME);
+    video_set_low_latency(mode);
+}
+
+uint8_t video_get_latency(void) {
+    return lat_extreme ? VID_LAT_EXTREME : video_get_low_latency();
 }
 
 uint8_t video_get_low_latency(void) {

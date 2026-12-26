@@ -49,6 +49,8 @@ uint8_t uvc_is_streaming(void) { return streaming; }
 uint8_t dwc3_ep_bulk_in_is_ending(void) { return ending; }
 void uvc_init(void) {}
 void dwc3_core_init(void) {}
+static uint8_t bus_fast;
+void dwc3_bus_clock(uint8_t fast) { bus_fast = fast; }
 void uvc_stream_stop(void) {}
 void audio_stream_stop(void) {}
 void dwc3_ep_bulk_in_reset_state(void) {}
@@ -307,9 +309,10 @@ static void test_reload(void) {
     ep0_state = EP0_STATUS_ACTIVE;
     usb_hid_poll();
     CHECK(reload_calls == 0u);
+    bus_fast = 1u;                                      /* as during a stream with fast-usb */
     ep0_state = EP0_SETUP;                              /* status stage complete */
     usb_hid_poll();
-    CHECK(reload_calls == 1u);
+    CHECK(reload_calls == 1u && bus_fast == 0u);        /* the loader gets the normal clock */
 
     /* a GET_REPORT without an agreed reload starts nothing, nor does a check after one was agreed */
     reload_state = RELOAD_IDLE;
@@ -321,7 +324,7 @@ static void test_reload(void) {
     CHECK(reload_state == RELOAD_IDLE);
     /* "not in this build" is a number hosts know, and nothing here answers it */
     CHECK(RELOAD_ERR_BOARD == 1u);
-    CHECK(HID_STATUS_PROTO_VER == 19u);
+    CHECK(HID_STATUS_PROTO_VER == 20u);
 }
 
 int main(void) {
