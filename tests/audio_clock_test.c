@@ -232,9 +232,9 @@ static void pll_test(void) {
 #define MID_BAND_05 0x06
 #define MID_BAND_08 0x00
 #else
-    /* up to 48 kHz: by the TMDS band, as before */
-#define LOW_BAND_05 0x04
-#define LOW_BAND_08 0x40
+    /* up to 48 kHz: 05/80 from 50 to 100 MHz as before, and not 04/40 below it any more */
+#define LOW_BAND_05 0x06
+#define LOW_BAND_08 0x00
 #define MID_BAND_05 0x05
 #define MID_BAND_08 0x80
 #endif

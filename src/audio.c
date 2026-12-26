@@ -113,11 +113,13 @@ static uint32_t audio_detect_hdmi_rate(void) {
  *                         supported: nothing says the resampler takes them. Health b1 is set)
  * With the first row, 88.2 kHz and up wedge the FIFO (0xE27C = 0x1D, see audio_poll_rate()); with
  * the second, 96 kHz plays at the right pitch and level and the picture stays locked.
- * On the MS2130 the values for up to 48 kHz still follow the TMDS clock as they always did (04/40
- * below 50 MHz, 05/80 below 100 MHz): its audio is clean with them (measured at 480p60 and 720p60).
- * On the MS2131 they don't any more: with 04/40, 48 kHz at 480p60 was disturbed in every recording
- * (0.5 to 3 s of 8 s), and clean with the first row written in its place, picture and link error
- * counters unchanged. Stock takes the row from the sample rate alone, too.
+ * Up to 48 kHz the values used to follow the TMDS clock (04/40 below 50 MHz, 05/80 below 100 MHz).
+ * Below 50 MHz that is wrong on both chips: with 04/40, 48 kHz at 480p was disturbed in every
+ * recording on an MS2131 (0.5 to 3 s of 8 s) and distorted and off pitch on an MS2130 (with a
+ * Raspberry Pi 5 as the source; another MS2130 with a laptop was clean), and clean with the first
+ * row written in its place, picture and link error counters unchanged. So the first row is used
+ * there on both. On the MS2131 it is used below 100 MHz as well (05/80 was no better at 720p60);
+ * the MS2130 keeps 05/80 in that band, where its audio measured clean.
  * 0xFC16 reads 7 with a setting that fits the rate, 3 with the first row at 48 kHz and 1 when wedged.
  * The steps are the ones of every lock, and take as long (delay_ms_approx(10u): it serves USB, but
  * the genlock isn't polled meanwhile). A lock writes the setting for up to 48 kHz, where and as it
@@ -140,7 +142,9 @@ static void audio_pll_set(void) {
 
     if (aud_pll_cls) k = 2u - aud_pll_cls;
 #ifdef BOARD_MS2131
-    else k = 2u;                    /* by the rate alone, as stock does: see above */
+    else k = 2u;                    /* by the rate alone: see above */
+#else
+    else if (k == 0u) k = 2u;       /* below 50 MHz 04/40 distorts 48 kHz here as well */
 #endif
     XREG(0xFC01) &= (uint8_t)~0x40; /* Clear PHY powerdown bit 6 */
     XREG(0xFC00) |= 0x07;           /* Assert PHY PLL reset */
