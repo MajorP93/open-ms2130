@@ -479,7 +479,7 @@ static int find_hid(libusb_device *dev) {
 static int open_card(const char *serial) {
     libusb_device **list;
     libusb_device_handle *found = NULL;
-    int count = 0;
+    int count = 0, unsure = 0;
     ssize_t n = libusb_get_device_list(NULL, &list);
     for (ssize_t i = 0; i < n; i++) {
         struct libusb_device_descriptor dd;
@@ -488,11 +488,19 @@ static int open_card(const char *serial) {
         char mf[64] = "", name[64] = "", sn[64] = "";
         if (libusb_get_device_descriptor(list[i], &dd) || !find_card(dd.idVendor, dd.idProduct, &c)) continue;
         int r = libusb_open(list[i], &h);
-        if (r) { fprintf(stderr, "Found a card but cannot open it: %s\n", usb_strerror(r)); continue; }
+        /* A card that cannot be opened, or that does not give the serial number -s asks about,
+         * must not be left out of the count: another card would then look like the only one. */
+        if (r) { fprintf(stderr, "Found a card but cannot open it: %s\n", usb_strerror(r)); unsure = 1; break; }
         if (dd.iManufacturer) libusb_get_string_descriptor_ascii(h, dd.iManufacturer, (unsigned char *)mf, sizeof mf);
         if (dd.iProduct) libusb_get_string_descriptor_ascii(h, dd.iProduct, (unsigned char *)name, sizeof name);
-        if (serial && dd.iSerialNumber) libusb_get_string_descriptor_ascii(h, dd.iSerialNumber, (unsigned char *)sn, sizeof sn);
         fprintf(stderr, "%s: %s %s\n", c.board ? c.board->name : "ROM loader", mf, name);
+        if (serial && dd.iSerialNumber
+            && (r = libusb_get_string_descriptor_ascii(h, dd.iSerialNumber, (unsigned char *)sn, sizeof sn)) < 0) {
+            fprintf(stderr, "Cannot read this card's serial number: %s\n", usb_strerror(r));
+            libusb_close(h);
+            unsure = 1;
+            break;
+        }
         if (serial && strcmp(serial, sn)) { libusb_close(h); continue; }
         count++;
         if (found) { libusb_close(h); continue; }
@@ -501,6 +509,12 @@ static int open_card(const char *serial) {
         iface = find_hid(list[i]);
     }
     if (n >= 0) libusb_free_device_list(list, 1);
+    if (unsure) {
+        fprintf(stderr, "So it is not certain which card would be used. Nothing was opened.\n"
+                        "Unplug the other cards or replug this one.\n");
+        if (found) libusb_close(found);
+        return -1;
+    }
     if (count != 1) {
         fprintf(stderr, count ? "Several cards match. Choose one with -s SERIAL.\n" : "No matching card or ROM loader found\n");
         if (found) libusb_close(found);
