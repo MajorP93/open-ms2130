@@ -278,7 +278,10 @@ void uvc_put_config(void) {
     if (ss) ep0_put_bytes(cfg_comp_84, sizeof(cfg_comp_84));
 }
 
+/* uvc_state: the mode of the stream, for all its restarts (signal lost, watchdog). uvc_probe: what the host negotiates.
+ * Not the same while a stream runs: another program may ask for a format then (VIDIOC_TRY_FMT) */
 __xdata uvc_state_t uvc_state;
+static __xdata uvc_state_t uvc_probe;
 
 uint16_t uvc_max_payload(void) {
     return usb_hid_is_superspeed() ? (uint16_t)UVC_MAX_PAYLOAD_SIZE : (uint16_t)UVC_MAX_PAYLOAD_SIZE_HS;
@@ -345,11 +348,10 @@ static uint8_t pu_find(uint8_t cs) {
 }
 
 void uvc_init(void) {
-    uvc_state.format_index   = 1u;
-    uvc_state.frame_index    = 1u;
-    uvc_state.frame_interval = 0uL; /* set from the descriptor by the first probe/commit */
-    uvc_state.max_frame_size = UVC_FRAME_1080P_SIZE;
-    uvc_state.committed      = 0u;
+    uvc_probe.format_index   = 1u;
+    uvc_probe.frame_index    = 1u;
+    uvc_probe.frame_interval = 0uL; /* set from the descriptor by the first probe/commit */
+    uvc_state                = uvc_probe;
     stream_active            = 0u;
     switch_to_nosig          = 0u;
     for (uint8_t i = 0u; i < PU_NUM; i++) pu_val[i] = pu_info[i].def;
@@ -368,9 +370,9 @@ static void uvc_resolve(uint8_t *fmt, uint8_t *fidx, uint32_t *ival) {
 }
 
 void uvc_fill_probe(__xdata uint8_t *buf, uint8_t req_code) {
-    uint8_t fmt  = uvc_state.format_index;
-    uint8_t fidx = uvc_state.frame_index;
-    uint32_t ival = uvc_state.frame_interval;
+    uint8_t fmt  = uvc_probe.format_index;
+    uint8_t fidx = uvc_probe.frame_index;
+    uint32_t ival = uvc_probe.frame_interval;
 
     for (uint8_t i = 0; i < UVC_PROBE_LEN; i++) buf[i] = 0u;
 
@@ -397,13 +399,10 @@ void uvc_apply_probe(const __xdata uint8_t *buf, uint8_t is_commit) {
     uint32_t ival = LE32(buf + 4);
     uvc_resolve(&fmt, &fidx, &ival);
 
-    uvc_state.format_index   = fmt;
-    uvc_state.frame_index    = fidx;
-    uvc_state.frame_interval = ival;
-    uvc_state.max_frame_size = fr_px << 1;
-    if (is_commit) {
-        uvc_state.committed = 1u;
-    }
+    uvc_probe.format_index   = fmt;
+    uvc_probe.frame_index    = fidx;
+    uvc_probe.frame_interval = ival;
+    if (is_commit || !stream_active) uvc_state = uvc_probe;
 }
 
 /* --- UVC 1.10 Processing Unit (Unit ID 3: Brightness, Contrast, Hue, Saturation) --- */
@@ -528,7 +527,6 @@ void uvc_stream_start(void) {
 void uvc_stream_stop(void) {
     stream_active = 0u;
     switch_to_nosig = 0u;
-    uvc_state.committed = 0u;
     nosig_stream_stop();
     video_stream_stop();
 }

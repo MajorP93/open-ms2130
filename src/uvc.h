@@ -53,8 +53,6 @@ typedef struct {
     uint8_t  format_index;
     uint8_t  frame_index;
     uint32_t frame_interval;
-    uint32_t max_frame_size;
-    uint8_t  committed;
 } uvc_state_t;
 
 extern __xdata uvc_state_t uvc_state;
