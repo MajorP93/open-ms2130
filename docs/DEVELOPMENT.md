@@ -9,7 +9,7 @@ This guide documents the complete workflow, tools, live-register debugging techn
 ### Required Toolchain
 - **SDCC 4.2.0 or newer** — 8051 C compiler (`--model-large`); the build also runs its `sdas8051` assembler directly (`SDAS=` to override). Code size of the MS2130 / MS2131 build: 48,919 / 52,530 B with 4.6.0 and 49,976 / 53,712 B with 4.2.0, of the 64,512-byte limit; releases are built with 4.6.0.
 - **Python 3** — used by `tools/pack_fw.py` and test scripts
-- **libusb-1.0** development files, for our flasher (`make flash-tool`) and `open-ms2130-ctl`
+- **libusb-1.0** development files, for our flasher (`make flash-tool`) and `open-ms2130-ctl` (not for their Windows builds, `make flash-tool-win` and `make ctl-win`, which need mingw-w64)
 - **[`ms213x_flash`](https://github.com/steve-m/ms213x_flash)** — USB HID SPI NOR flasher (`ms213x_flash -r` / `-w`), an alternative without a board check
 
 ### Recommended Linux Testing & Debug Tools
@@ -42,7 +42,7 @@ python3 tools/stack_depth.py build-ms2131 --summary MS2131
 
 CI runs both boards in parallel compiler jobs. Ubuntu 24.04 supplies SDCC 4.2.0 for minimum-version compatibility. The release job uses the checksum-verified upstream SDCC 4.6.0 archive. Run the firmware commands above with each version on `PATH` to reproduce both reports. The **Firmware and host tests** check requires both jobs to pass.
 
-Each passing run keeps its builds for 30 days as downloads on the run's summary page, including runs for pull requests. `open-ms2130-firmware` holds the SDCC 4.6.0 firmware for both boards, `open_ms2130.bin` and `open_ms2131.bin`, with `SHA256SUMS`. `open-ms2130-ctl.exe` is the Windows control tool from the compatibility job. GitHub asks you to sign in before downloading.
+Each passing run keeps its builds for 30 days as downloads on the run's summary page, including runs for pull requests. `open-ms2130-firmware` holds the SDCC 4.6.0 firmware for both boards, `open_ms2130.bin` and `open_ms2131.bin`, with `SHA256SUMS`. `open-ms2130-ctl.exe` and `open-ms2130-flash.exe` are the Windows control and flash tools from the compatibility job. GitHub asks you to sign in before downloading.
 
 The HDMI transmitter and codec simulations run once in the compatibility job. Each board gets its own firmware build, checksum verification and stack check. The stack check fails if the call graph is incomplete, the linker report is missing stack information or estimated use exceeds the available bytes. CI never flashes a device.
 
@@ -165,6 +165,17 @@ Windows allows multiple clients to open the same HID interface. A second SET_REP
 4. Acquire the mutex before the first SET_REPORT and hold it through the last GET_REPORT of a command, including any verification. Release it before sleeping between polls. The CLI waits up to three seconds and accepts ownership after an abandoned wait.
 
 Run `make ctl-win-test` with MinGW and Wine, or `make ctl-win-test WINE=` in MSYS2, to test locking and simulated reply collisions.
+
+### The flash tool on Windows
+
+`tools/open_ms2130_flash.c` has two transports behind the same few functions (`open_card`, `close_card`, `hid_set`, `hid_get`, `vendor`, `usb_strerror`): libusb, and the Windows HID driver (`make flash-tool-win`).
+
+- **Slow protocol only.** `hidclass.sys` passes feature reports on and nothing else, so `vendor()` returns an error there, the `REQ_STATUS` probe fails and the tool takes the HID protocol (`0xF7`/`0xF8`/`0xFE`) for every card. open-ms2130 serves it next to the fast one (`hid_handle_set_report()` in `src/usb_hid.c`). Measured on Windows 11 with an MS2131 and a 62 KiB image: write 10 s and read 15 s with open-ms2130 on the card, 16 s and 22 s through the ROM loader (the same as on Linux), and 37 s and 55 s with the stock firmware on the card.
+- **Report framing comes from the card's report descriptor.** The driver wants the report ID in front of the 8 data bytes and refuses anything else. A descriptor without report IDs (stock MS2130 and MS2131 firmware) takes ID 0, which the driver leaves off the wire, so those cards get the same 8 bytes as from libusb. open-ms2130 declares ID 1 and gets 9 bytes; both framings are accepted there. The tool reads the ID and length with `HidP_GetCaps` / `HidP_GetValueCaps` and finds the interface by its USB ID and feature report, not by `&MI_04`.
+- **The card is held for the whole run.** It is opened without sharing (an open handle of another program makes that fail, and the tool stops before it sends anything), and the named mutex of the section above is taken once and kept until the end.
+- **A check before anything else.** Firmware that doesn't know the framing answers with zeros. The tool reads the first 8 bytes of the flash first and refuses a card that returns only zeros, so that it neither saves a backup of zeros nor erases a card it can't read.
+
+`make flash-test` runs the simulated cards twice: with libusb replaced, and with `-DFLASH_SIM_HIDCLASS`, where the tool is built as for Windows and the test plays the HID class driver (reports must match the descriptor, no vendor requests). It runs on Linux and needs no Wine. The Win32 calls themselves (SetupAPI listing, `CreateFileW`, the feature report ioctls, the mutex) are only compiled, not run.
 
 ### Key Live-Debug Registers
 
