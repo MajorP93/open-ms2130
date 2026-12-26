@@ -10,24 +10,42 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 /* --- the simulated sticks (the subset of usb_hid.c the commands below need) --- */
 #define LOG_MAX 256
 #define SENT_MAX 0x40000                /* above the longest flashread; the stick leaves USB there */
 static int sim_n = 1, sim_lists, sim_list_errors, n_sent;   /* errors: the next lists that fail */
+static int sim_duplicate_serial;
 static int sim_ms2131;                  /* one-based device number, 0 for none */
 static const char *sim_maker;            /* NULL simulates a failed manufacturer read */
 static unsigned sim_locked;             /* bit n: stick n cannot be opened */
 static struct { int dev; uint8_t c[8]; } sent[LOG_MAX];
 static uint8_t reply[8], staged[256], live_edid[256], page_buf[256], cfg[2][16];
+/* restart --reload: what status page 4 says, the firmware's answer to A4, and what the stick does
+   after an agreed reload once that answer was read: stay silent for some requests, leave USB, and
+   be listed again some listings later as itself, as the ROM loader, or never */
+enum { BACK_FW, BACK_ROM, BACK_NEVER, BACK_STAYS };
+static uint8_t sim_proto = 17, sim_build, sim_reload_result;
+static int sim_back, sim_armed, sim_away, sim_silent, sim_away_lists, sim_roms;
 
 static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint16_t value, uint16_t index,
                         unsigned char *d, uint16_t len, unsigned timeout) {
     const uint8_t *c = d;
     (void)req; (void)value; (void)timeout;
     if (index != 4 || len != 8) return LIBUSB_ERROR_PIPE;
-    if (type & 0x80) { memcpy(d, reply, 8); return 8; }
+    if (sim_away == (int)(intptr_t)h) {
+        if (sim_silent > 0) { sim_silent--; return LIBUSB_ERROR_TIMEOUT; }
+        return LIBUSB_ERROR_NO_DEVICE;
+    }
+    if (type & 0x80) {
+        memcpy(d, reply, 8);
+        if (sim_armed && sim_back != BACK_STAYS) { sim_away = (int)(intptr_t)h; sim_away_lists = 0; }
+        sim_armed = 0;
+        return 8;
+    }
+    sim_armed = 0;                                          /* any request calls a reload off */
     if (n_sent >= SENT_MAX) return LIBUSB_ERROR_NO_DEVICE;
     if (n_sent < LOG_MAX) { sent[n_sent].dev = (int)(intptr_t)h - 1; memcpy(sent[n_sent].c, c, 8); }
     n_sent++;
@@ -35,7 +53,11 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
     reply[0] = c[0];
     reply[1] = c[1];
     switch (c[0]) {
-    case 0xA1: if (c[1] == 4) reply[2] = 17; break;         /* status protocol 17, everything else 0 */
+    case 0xA1: if (c[1] == 4) { reply[2] = sim_proto; reply[6] = sim_build; } break;   /* everything else 0 */
+    case 0xA4:
+        reply[2] = c[2] == 'L' && c[3] == 'D' && c[1] <= 1 ? sim_reload_result : 2;
+        sim_armed = c[1] == 1 && reply[2] == 0;
+        break;
     case 0xA2:
         if (c[1] == 0xFE) { if (c[2]) memset(cfg[1], 0xFF, 16); reply[2] = 1; }
         else { if (c[2]) cfg[c[1] >> 7][c[1] & 15] = c[3]; reply[2] = cfg[c[1] >> 7][c[1] & 15]; }
@@ -57,18 +79,33 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
     return 8;
 }
 
+/* Without hotplug notifications only a new context discovers the returning card. */
+static int sim_init(libusb_context **ctx) {
+    if (ctx) *ctx = (libusb_context *)&sim_away;
+    return 0;
+}
 static ssize_t sim_list(libusb_context *c, libusb_device ***l) {
-    static libusb_device *devs[5];
-    (void)c;
+    static libusb_device *devs[8];
+    if (sim_away && !c) return LIBUSB_ERROR_NO_DEVICE;
     sim_lists++;
     if (sim_list_errors > 0) { sim_list_errors--; return LIBUSB_ERROR_IO; }
-    for (int i = 0; i < sim_n; i++) devs[i] = (libusb_device *)(intptr_t)(i + 1);
-    devs[sim_n] = NULL;
+    int n = 0;
+    if (sim_away) sim_away_lists++;
+    for (int i = 0; i < sim_n; i++) {       /* away: not listed, then back in the third listing */
+        if (i + 1 == sim_away && (sim_back == BACK_NEVER || sim_away_lists < 3)) continue;
+        devs[n++] = (libusb_device *)(intptr_t)(i + 1);
+    }
+    for (int i = 0; i < sim_roms; i++) devs[n++] = (libusb_device *)(intptr_t)100;   /* someone else's */
+    devs[n] = NULL;
     *l = devs;
-    return sim_n;
+    return n;
 }
 static int sim_desc(libusb_device *d, struct libusb_device_descriptor *dd) {
     memset(dd, 0, sizeof *dd);
+    if ((intptr_t)d == 100 || ((intptr_t)d == sim_away && sim_back == BACK_ROM)) {
+        dd->idVendor = 0x534D; dd->idProduct = 0x2130;      /* the ROM loader */
+        return 0;
+    }
     dd->idVendor = 0x345F; dd->idProduct = 0x2130; dd->iSerialNumber = 3;
     if ((intptr_t)d == sim_ms2131) {
         dd->idProduct = 0x2131;
@@ -83,9 +120,12 @@ static int sim_open(libusb_device *d, libusb_device_handle **h) {
 }
 static int sim_string(libusb_device_handle *h, uint8_t i, unsigned char *b, int n) {
     if (i == 1) return sim_maker ? snprintf((char *)b, (size_t)n, "%s", sim_maker) : LIBUSB_ERROR_IO;
+    if (sim_duplicate_serial) return snprintf((char *)b, (size_t)n, "00000001");
     return snprintf((char *)b, (size_t)n, "SIM%d", (int)(intptr_t)h - 1);
 }
 
+static int sim_sleep(const struct timespec *t, struct timespec *left) { (void)t; (void)left; return 0; }
+#define nanosleep sim_sleep
 #define libusb_control_transfer sim_transfer
 #define libusb_get_device_list sim_list
 #define libusb_free_device_list(l, u) (void)(l)
@@ -98,7 +138,7 @@ static int sim_string(libusb_device_handle *h, uint8_t i, unsigned char *b, int 
 #define libusb_release_interface(h, i) (void)(h)
 #define libusb_get_bus_number(d) 1
 #define libusb_get_device_address(d) ((int)(intptr_t)(d))
-#define libusb_init(c) 0
+#define libusb_init sim_init
 #define libusb_exit(c) (void)0
 #define libusb_strerror(e) ((void)(e), "simulated")
 #define main ctl_main
@@ -118,6 +158,7 @@ static int run(const char *line) {
     snprintf(buf, sizeof buf, "%s", line);
     for (char *w = strtok(buf, " "); w && argc < 12; w = strtok(NULL, " ")) argv[argc++] = w;
     n_sent = sim_lists = 0;
+    sim_armed = sim_away = 0;
     devh = NULL;
     return ctl_main(argc, argv);
 }
@@ -383,6 +424,92 @@ static void test_blank_arguments(void) {
     cfg[0][0x0B] = 0xFF;
 }
 
+/* restart --reload: only sent to firmware that says it can, and what the stick does afterwards */
+static void test_reload(void) {
+    sim_n = 1;
+    /* plain restart: unchanged, and no reload request */
+    CHECK(run("restart") == 1 && count(0, 0xB6, 0xFF) == 1 && count(-1, 0xA4, -1) == 0);   /* the stick still answers */
+    CHECK(run("restart now") == 1 && n_sent == 0);
+    CHECK(run("restart --reload now") == 1 && n_sent == 0);
+    CHECK(run("restart --reboot") == 1 && n_sent == 0);
+
+    /* older firmware, and firmware without the capability bit: nothing is sent */
+    sim_proto = 18; sim_build = 0x07;
+    CHECK(run("restart --reload") == 1 && count(-1, 0xA4, -1) == 0 && count(-1, 0xB6, -1) == 0);
+    sim_proto = 19; sim_build = 0x03;
+    CHECK(run("restart --reload") == 1 && count(-1, 0xA4, -1) == 0 && count(-1, 0xB6, -1) == 0);
+
+    /* the firmware refuses (no image, image without the catch, chip state, anything new) */
+    sim_build = 0x06;
+    for (sim_reload_result = 1; sim_reload_result <= 6; sim_reload_result++)
+        CHECK(run("restart --reload") == 1 && count(0, 0xA4, 1) == 1 && !sim_away);
+    sim_reload_result = 0;
+
+    /* agreed: 'L' 'D', and the stick comes back */
+    sim_back = BACK_FW; sim_silent = 0;
+    CHECK(run("restart --reload") == 0 && count(0, 0xA4, 1) == 1 && last(0xA4, 1)[2] == 'L' && last(0xA4, 1)[3] == 'D');
+    CHECK(count(-1, 0xB6, -1) == 0);                        /* never the plain reset on top */
+    sim_silent = 5;                                         /* silent while the loader reads the flash */
+    CHECK(run("restart --reload") == 0);
+    /* it comes back as the ROM loader; one that was there before does not count */
+    sim_back = BACK_ROM; sim_silent = 2;
+    CHECK(run("restart --reload") == 1 && sim_away == 1);
+    sim_back = BACK_FW; sim_roms = 1;
+    CHECK(run("restart --reload") == 0);
+    sim_back = BACK_NEVER;
+    CHECK(run("restart --reload") == 1 && sim_lists > 50);
+    sim_roms = 0;
+    CHECK(run("restart --reload") == 1 && sim_lists > 50);
+    /* it never leaves: silent for good, or still answering */
+    sim_back = BACK_FW; sim_silent = 1000;
+    CHECK(run("restart --reload") == 1 && sim_lists == 2);  /* opened, ROM loaders counted, no search */
+    sim_back = BACK_STAYS; sim_silent = 0;
+    CHECK(run("restart --reload") == 1 && sim_lists == 2);
+
+    /* two sticks: only the chosen one, known again by its serial */
+    sim_n = 2; sim_back = BACK_FW;
+    CHECK(run("restart --reload") == 1 && n_sent == 0);
+    CHECK(run("-i 1 restart --reload") == 0 && count(1, 0xA4, 1) == 1 && count(0, -1, -1) == 0);
+    sim_back = BACK_NEVER;
+    CHECK(run("-s SIM0 restart --reload") == 1 && count(0, 0xA4, 1) == 1 && count(1, -1, -1) == 0);
+
+    /* Both sticks use the fallback serial. The one left on USB cannot confirm a reload. */
+    sim_duplicate_serial = 1;
+    for (int i = 0; i < 2; i++) {
+        int code;
+        const char *cmd = i ? "-i 1 restart --reload" : "-i 0 restart --reload";
+        sim_back = BACK_NEVER;
+        CHECK(run(cmd) == 1 && sim_lists > 50 && count(i, 0xA4, 1) == 1);
+        sim_back = BACK_ROM;
+        CHECK(messages(cmd, "-b ms2130 IMAGE", &code) == 1 && code == 1);
+        sim_back = BACK_FW;
+        CHECK(run(cmd) == 0 && sim_away_lists >= 3);
+    }
+    sim_duplicate_serial = 0;
+    sim_n = 1;
+
+    /* the same on both boards (the sticks above are MS2130s): an MS2131 gets the request too,
+       and a card that comes back as the ROM loader is told the board to name to the flash tool */
+    for (sim_ms2131 = 0; sim_ms2131 <= 1; sim_ms2131++) {
+        int code;
+        sim_maker = "open-ms2130";
+        sim_back = BACK_FW; sim_silent = 2;
+        CHECK(run("restart --reload") == 0 && count(0, 0xA4, 1) == 1 && count(-1, 0xB6, -1) == 0);
+        sim_back = BACK_ROM;
+        CHECK(messages("restart --reload", sim_ms2131 ? "-b ms2131 IMAGE" : "-b ms2130 IMAGE", &code) == 1 && code == 1);
+        CHECK(messages("restart --reload", sim_ms2131 ? "-b ms2130 IMAGE" : "-b ms2131 IMAGE", &code) == 0 && code == 1);
+        sim_build = 0x03;                                   /* a build without the bit: nothing is sent */
+        CHECK(run("restart --reload") == 1 && count(-1, 0xA4, -1) == 0);
+        sim_build = 0x06;
+        sim_reload_result = 1;                              /* "not in this build": refused, the stick stays */
+        CHECK(messages("restart --reload", "Refused by the firmware", &code) == 1 && code == 1 && !sim_away);
+        sim_reload_result = 0;
+    }
+    sim_ms2131 = 0; sim_maker = NULL;
+    sim_proto = 17; sim_build = 0; sim_back = BACK_FW;
+    sim_armed = sim_away = 0;
+}
+
 int main(void) {
     const char *dir = getenv("TMPDIR");
     int fd;
@@ -413,6 +540,7 @@ int main(void) {
     test_export_file_name();
     test_flashread_arguments();
     test_blank_arguments();
+    test_reload();
     remove(name);
     if (!failed) fputs("ctl: all tests passed\n", report);
     return failed;

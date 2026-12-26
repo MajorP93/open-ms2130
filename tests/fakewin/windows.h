@@ -30,6 +30,9 @@ typedef struct { ULONG_PTR Internal, InternalHigh; DWORD Offset, OffsetHigh; HAN
 #define ERROR_INSUFFICIENT_BUFFER 122u
 #define ERROR_NO_MORE_ITEMS       259u
 #define ERROR_IO_PENDING          997u
+#define ERROR_SEM_TIMEOUT         121u
+#define ERROR_OPERATION_ABORTED   995u
+#define ERROR_DEVICE_NOT_CONNECTED 1167u
 #define ERROR_TIMEOUT             1460u
 
 #define GENERIC_READ         0x80000000u

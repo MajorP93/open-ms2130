@@ -13,7 +13,7 @@
  *                   blank [off|on|COLOUR] [--out|--capture] [--mute]|pattern [off|NAME]|
  *                   jack-level [DB|mute] [--save]|
  *                   edid [info|get [FILE]|set PRESET|FILE [--save]|default [--save]|presets|
- *                   export PRESET FILE]|flashread ADDR LEN]
+ *                   export PRESET FILE]|flashread ADDR LEN|restart [--reload]]
  *
  * Linux/macOS: libusb (claims IF 4). Windows: the Windows HID driver through hid.dll, so no
  * libusb and no driver change; build with `make ctl-win` (mingw-w64 or zig) or `make ctl` in MSYS2.
@@ -51,6 +51,10 @@
 #define OP_STATUS 0xA1
 #define OP_CONFIG 0xA2
 #define OP_EDID 0xA3
+#define OP_RELOAD 0xA4           /* protocol >= 19: restart through the ROM's flash loader */
+#define BUILD_RELOAD 0x04        /* status page 4 d4: this firmware can do it */
+#define VID_ROM 0x534d           /* the mask ROM's own USB device, which a card with an invalid image starts as */
+#define PID_ROM 0x2130
 #define CFG_LOW_LATENCY 0x01
 #define CFG_PILLARBOX 0x02
 #define CFG_FORCE_USB2 0x03 /* live = this boot's link mode (read-only); saved = next boot */
@@ -112,6 +116,9 @@ typedef struct {
 } status_t;
 
 static const char *edid_src_name(uint8_t src);
+
+static char dev_serial[64]; /* iSerial of the opened stick: how `restart --reload` knows it again */
+static uint16_t dev_pid;    /* its product ID: which board to name when it comes back as the ROM loader */
 
 static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 static uint32_t le24(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16); }
@@ -234,11 +241,11 @@ static int win_ioctl(DWORD code, uint8_t *buf, DWORD len, unsigned timeout_ms) {
 }
 
 /* Whether resp is the reply to cmd, for the requests whose reply echoes them: A1/A2 op and
-   page/key, A3 op and sub (and the offset for 01/02/04), DA op. Other replies can't be told
+   page/key, A3 op and sub (and the offset for 01/02/04), A4 op and go, DA op. Other replies can't be told
    apart from another program's, so they always count as ours. */
 static int reply_matches(const uint8_t cmd[8], const uint8_t resp[8]) {
     switch (cmd[0]) {
-    case OP_STATUS: case OP_CONFIG: return resp[0] == cmd[0] && resp[1] == cmd[1];
+    case OP_STATUS: case OP_CONFIG: case OP_RELOAD: return resp[0] == cmd[0] && resp[1] == cmd[1];
     case OP_EDID:
         return resp[0] == cmd[0] && resp[1] == cmd[1]
             && (cmd[1] == 0x00 || cmd[1] == 0x03 || resp[2] == cmd[2]);
@@ -247,11 +254,12 @@ static int reply_matches(const uint8_t cmd[8], const uint8_t resp[8]) {
     }
 }
 
-/* Requests that change nothing when run twice: reads, and EDID staging (RAM, at a fixed offset).
+/* Requests that change nothing when run twice: reads, EDID staging (RAM, at a fixed offset), and
+   a reload, which only starts once its own answer has been read.
    Setting writes (A2 with set = 1) and EDID apply (A3 03) can erase and program flash. */
 static int safe_to_resend(const uint8_t cmd[8]) {
     switch (cmd[0]) {
-    case OP_STATUS: case 0xDA: return 1;
+    case OP_STATUS: case OP_RELOAD: case 0xDA: return 1;
     case OP_CONFIG: return cmd[2] == 0;
     case OP_EDID: return cmd[1] != 0x03;
     default: return 0;
@@ -343,6 +351,7 @@ static int open_path(const wchar_t *path, const char *sn, int exclusive) {
             report_len = caps.FeatureReportByteLength;
         HidD_FreePreparsedData(pp);
     }
+    snprintf(dev_serial, sizeof(dev_serial), "%s", sn);
     device_mutex = open_mutex(path);
     int r = device_mutex ? hid_claim() : -(int)GetLastError();
     if (r < 0) {
@@ -434,6 +443,7 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
             printf("%d: serial %s\n", seen, sn);
         } else if (!pick && (serial ? strcmp(sn, serial) == 0 : seen == (only ? 0 : index))) {
             pick = d;   /* opened below, once the listing is complete */
+            dev_pid = a.ProductID;
             memcpy(pick_sn, sn, sizeof(pick_sn));
         }
         seen++;
@@ -453,6 +463,47 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
                 PID_MS2131, seen);
     free(pick);
     return ret;
+}
+
+/* Count sticks with the selected product ID and serial, and count ROM loaders
+   (counted per HID interface; only a change of the number is used). Opens nothing for I/O. */
+static int scan_cards(const char *serial, int *roms) {
+    GUID guid;
+    int found = 0;
+    *roms = 0;
+    HidD_GetHidGuid(&guid);
+    HDEVINFO set = SetupDiGetClassDevsW(&guid, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    if (set == INVALID_HANDLE_VALUE) return -1;
+    SP_DEVICE_INTERFACE_DATA ifd;
+    ifd.cbSize = sizeof(ifd);
+    for (DWORD i = 0; SetupDiEnumDeviceInterfaces(set, NULL, &guid, i, &ifd); i++) {
+        DWORD need = 0;
+        SetupDiGetDeviceInterfaceDetailW(set, &ifd, NULL, 0, &need, NULL);
+        SP_DEVICE_INTERFACE_DETAIL_DATA_W *d = need ? malloc(need) : NULL;
+        if (!d) continue;
+        d->cbSize = sizeof(*d);
+        HANDLE h = SetupDiGetDeviceInterfaceDetailW(set, &ifd, d, need, NULL, NULL)
+            ? CreateFileW(d->DevicePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL)
+            : INVALID_HANDLE_VALUE;
+        HIDD_ATTRIBUTES a;
+        a.Size = sizeof(a);
+        if (h != INVALID_HANDLE_VALUE && HidD_GetAttributes(h, &a)) {
+            wchar_t w[128];
+            char sn[64] = "";
+            if (a.VendorID == VID_ROM && a.ProductID == PID_ROM) {
+                (*roms)++;
+            } else if (a.VendorID == VID && a.ProductID == dev_pid && is_if4(d->DevicePath)
+                       && (a.ProductID != PID_MS2131
+                           || (HidD_GetManufacturerString(h, w, sizeof(w)) && wcscmp(w, L"open-ms2130") == 0))) {
+                if (HidD_GetSerialNumberString(h, w, sizeof(w))) utf8_of(w, sn, sizeof(sn));
+                if (strcmp(sn, serial) == 0) found++;
+            }
+        }
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        free(d);
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    return found;
 }
 
 static void hid_close(void) {
@@ -553,6 +604,8 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
             libusb_close(h);
         } else if (ret != 0 && (serial ? strcmp(sn, serial) == 0 : seen == (only ? 0 : index))) {
             devh = h;
+            dev_pid = dd.idProduct;
+            snprintf(dev_serial, sizeof(dev_serial), "%s", sn);
             ret = 0;
         } else {
             libusb_close(h);
@@ -582,6 +635,39 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         return -1;
     }
     return 0;
+}
+
+/* Count sticks with the selected product ID and serial, and count ROM loaders.
+   A stick that cannot be opened yet (just enumerated) is not there yet. */
+static int scan_cards(const char *serial, int *roms) {
+    libusb_device **list;
+    /* Without hotplug events (e.g. in a container), the original context can keep
+       listing the disconnected device. A new context enumerates the current bus. */
+    libusb_context *ctx = NULL;
+    int found = 0;
+    *roms = 0;
+    if (libusb_init(&ctx) < 0) return -1;
+    ssize_t n = libusb_get_device_list(ctx, &list);
+    if (n < 0) { libusb_exit(ctx); return -1; }
+    for (ssize_t i = 0; i < n; i++) {
+        struct libusb_device_descriptor dd;
+        libusb_device_handle *h;
+        char sn[64] = "", mf[32] = "";
+        if (libusb_get_device_descriptor(list[i], &dd) != 0) continue;
+        if (dd.idVendor == VID_ROM && dd.idProduct == PID_ROM) {
+            (*roms)++;
+            continue;
+        }
+        if (dd.idVendor != VID || dd.idProduct != dev_pid) continue;
+        if (libusb_open(list[i], &h) != 0) continue;
+        if (dd.iManufacturer) libusb_get_string_descriptor_ascii(h, dd.iManufacturer, (unsigned char *)mf, sizeof(mf));
+        if (dd.iSerialNumber) libusb_get_string_descriptor_ascii(h, dd.iSerialNumber, (unsigned char *)sn, sizeof(sn));
+        libusb_close(h);
+        if ((dd.idProduct != PID_MS2131 || strcmp(mf, "open-ms2130") == 0) && strcmp(sn, serial) == 0) found++;
+    }
+    libusb_free_device_list(list, 1);
+    libusb_exit(ctx);
+    return found;
 }
 
 static void hid_close(void) {
@@ -853,8 +939,90 @@ static int restart_cmd(void) {
         return 3;
     }
     printf("Restarting: the card is back in a few seconds, with its saved settings.\n"
-           "It runs the firmware it already had in memory: after a flash, replug it instead.\n");
+           "It runs the firmware it already had in memory: after a flash, use restart --reload\n"
+           "or replug it.\n");
     return 0;
+}
+
+static int read_status(status_t *s);
+
+/*
+ * restart --reload: through the mask ROM's flash loader (HID op 0xA4), which loads the image in
+ * the flash again: what a replug does. The firmware checks the image before it agrees, then
+ * leaves once it has answered. While the loader reads the flash the card is still listed but
+ * does not answer; then it leaves USB and comes back about a second later, as itself with
+ * the new firmware, or as the ROM loader when the loader did not accept the image.
+ */
+#define RELOAD_STEP_MS 100
+#define RELOAD_LEAVE_STEPS 30   /* each up to CTRL_TIMEOUT_MS longer while the card is silent */
+#define RELOAD_BACK_STEPS 100   /* 10 s */
+
+static int reload_cmd(void) {
+    uint8_t cmd[8] = { OP_RELOAD, 1, 'L', 'D' }, resp[8], d[6];
+    status_t s;
+    int r, same_before, roms_before, roms, i;
+    if ((r = read_status(&s)) != 0) return r;
+    if (s.proto < 19) {
+        fprintf(stderr, "Firmware status protocol %u cannot load the flash image again (needs >= 19).\n"
+                        "Unplug and replug the card to start a new image.\n", s.proto);
+        return 3;
+    }
+    if (!(s.build_flags & BUILD_RELOAD)) {
+        fprintf(stderr, "This firmware cannot load the flash image again: this build has no reload.\n"
+                        "Unplug and replug the card to start a new image.\n");
+        return 3;
+    }
+    /* Cards without a flash UID share a fallback serial. Wait for the full count to return. */
+    same_before = scan_cards(dev_serial, &roms_before);
+    if (same_before < 1) {
+        fprintf(stderr, "Cannot locate the selected card before reload. Nothing was restarted.\n");
+        return 3;
+    }
+    if ((r = hid_xfer(cmd, resp, 1000)) < 0) return r;
+    if (resp[0] != OP_RELOAD || resp[1] != 1) return 1;
+    if (resp[2] != 0) {
+        fprintf(stderr, "%s\n",
+                resp[2] == 3 ? "Refused: the flash holds no firmware image (no header). Nothing was restarted.\n"
+                               "Write an image with open-ms2130-flash before you unplug the card."
+                : resp[2] == 4 ? "Refused: the image in the flash cannot be started this way (it lacks the code at\n"
+                                 "0xF6E3 that a reload needs, like releases before this feature).\n"
+                                 "Unplug and replug the card to start it."
+                : resp[2] == 5 ? "Refused: the chip is not in the state for a reload (0xFF10 is not 2).\n"
+                                 "Unplug and replug the card."
+                : "Refused by the firmware. Unplug and replug the card to start a new image.");
+        return 3;
+    }
+    for (i = 0, r = 0; i < RELOAD_LEAVE_STEPS && !hid_gone(r); i++) {
+        sleep_ms(RELOAD_STEP_MS);
+        r = read_page(0, d);
+    }
+    if (r >= 0) {
+        fprintf(stderr, "The card still answers: it did not reload\n");
+        return 3;
+    }
+    if (!hid_gone(r)) {
+        fprintf(stderr, "The card stopped answering but did not leave USB (%s).\nUnplug and replug it.\n", hid_strerror(r));
+        return 3;
+    }
+    for (i = 0; i < RELOAD_BACK_STEPS; i++) {
+        int same = scan_cards(dev_serial, &roms);
+        if (same >= same_before) {
+            printf("Reloaded: the card is back and runs the image from the flash, with its saved settings.\n");
+            return 0;
+        }
+        if (roms > roms_before) {
+            fprintf(stderr, "The card came back as the ROM loader (%04x:%04x): its loader did not accept the image\n"
+                            "in the flash (wrong checksum?). Write an image now with\n"
+                            "  open-ms2130-flash -b %s IMAGE\n"
+                            "No replug is needed for that.\n", VID_ROM, PID_ROM,
+                    dev_pid == PID_MS2131 ? "ms2131" : "ms2130");
+            return 3;
+        }
+        sleep_ms(RELOAD_STEP_MS);
+    }
+    fprintf(stderr, "The card did not come back within %d s. Unplug and replug it.\n",
+            RELOAD_BACK_STEPS * RELOAD_STEP_MS / 1000);
+    return 3;
 }
 
 #define FIT_ON_DESC "on (over-budget inputs are stored narrower: softer, but shown)"
@@ -1744,7 +1912,10 @@ static void usage(const char *p) {
         "                Show or set the HPD policy: always = source always sees a display (built-in\n"
         "                default); on-stream = like stock, HPD only while a UVC/UAC stream is open\n"
         "                (lowest idle power; the source re-modesets at each stream start)\n"
-        "  restart       Restart the firmware without a replug (not after a flash: that needs a replug)\n"
+        "  restart [--reload]\n"
+        "                Restart the firmware without a replug. It starts the firmware that is in\n"
+        "                memory, not a newly flashed one. --reload: load the image from the\n"
+        "                flash again first, as a replug does, and wait until the card is back\n"
         "  settings [reset]\n"
         "                Show the saved boot defaults (and saved EDID), or clear them all\n"
         "  edid [info]   Show the live EDID source and preferred mode\n"
@@ -1878,7 +2049,8 @@ int main(int argc, char **argv) {
     } else if (strcmp(cmd, "jack-level") == 0) {
         r = jack_level_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "restart") == 0) {
-        r = argi + 1 < argc ? 2 : restart_cmd();
+        if (argi + 1 == argc) r = restart_cmd();
+        else r = argi + 2 == argc && strcmp(argv[argi + 1], "--reload") == 0 ? reload_cmd() : 2;
     } else if (strcmp(cmd, "pattern") == 0) {
         r = pattern_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "blank") == 0) {

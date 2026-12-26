@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Host test for the event queue in src/usb_hid.c (usb_hid_poll() and the two drains): a simulated DWC3
- * event buffer that fails the test when an event that isn't there is read or acknowledged */
+ * event buffer that fails the test when an event that isn't there is read or acknowledged.
+ * Also the blank setting and the reload command (HID_OP_RELOAD) against a simulated flash. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +14,13 @@
 #define __sbit static volatile uint8_t
 #define USB_HID_TEST
 static void handle_dwc3_event(uint32_t ev);
+/* XDATA registers as an array, and the firmware's own hand-over catch as one (CODE 0xF6E3 in the image) */
+#include "../src/ms2130_regs.h"
+#undef XREG
+static uint8_t xreg[0x10000];
+#define XREG(addr) (xreg[(uint16_t)(addr)])
+static const uint8_t own_catch[8] = { 0x90, 0xFF, 0xFF, 0x74, 0x01, 0xF0, 0x80, 0xFE };
+#define RELOAD_CATCH_CODE own_catch
 #include "../src/usb_hid.c"
 
 /* --- the simulated event buffer: 64 entries, the controller writes at wr, `waiting` are not acknowledged --- */
@@ -41,6 +49,14 @@ uint8_t uvc_is_streaming(void) { return streaming; }
 uint8_t dwc3_ep_bulk_in_is_ending(void) { return ending; }
 void uvc_init(void) {}
 void dwc3_core_init(void) {}
+void uvc_stream_stop(void) {}
+void audio_stream_stop(void) {}
+void dwc3_ep_bulk_in_reset_state(void) {}
+void dwc3_ep_isoch_in_reset_state(void) {}
+void dwc3_set_address(uint8_t addr) { CHECK(addr == 0); }
+void dwc3_ep0_start_trb(uint8_t ep, uint16_t addr, uint16_t len, uint32_t type) {
+    CHECK(ep == 0 && addr == DWC3_DMA_EP0_SETUP && len == 8 && type == DWC3_TRBCTL_CONTROL_SETUP);
+}
 uint8_t spi_flash_read_uid(__xdata uint8_t *uid) { (void)uid; return 0; }
 
 /* --- events: EP 7 XFERNOTREADY is what the drains remove, the others mean something and carry a number --- */
@@ -52,6 +68,7 @@ static unsigned got[16], got_n, noise_handled;
 static void (*work)(void);
 static void handle_dwc3_event(uint32_t ev) {
     void (*w)(void) = work;
+    if (ev == (1u | (DWC3_DEVT_USBRST << 8))) { usb_bus_reset(); return; }
     if (ev == NOISE) { noise_handled++; return; }
     CHECK(((uint16_t)ev & 0x03FFu) == (uint16_t)EVENT(0) && got_n < 16u);
     got[got_n++] = (unsigned)(ev >> 16);
@@ -202,6 +219,111 @@ static void test_blank(void) {
 #endif
 }
 
+/* --- the reload command (hid_handle_reload()): what it answers, and when the firmware leaves --- */
+static uint8_t sim_flash[0x10000];
+static unsigned flash_reads, reload_calls;
+void spi_flash_read(uint32_t addr, __xdata uint8_t *buf, uint16_t len) {
+    CHECK(addr < sizeof sim_flash && len <= sizeof sim_flash - addr);
+    memcpy(buf, sim_flash + addr, len);
+    flash_reads++;
+}
+void reload_go(void) { reload_calls++; }
+
+/* One A4 request; returns the result byte of the answer */
+static uint8_t reload_request(uint8_t go, uint8_t k0, uint8_t k1) {
+    memset(hid_cmd, 0, sizeof hid_cmd);
+    memset(hid_resp_buf, 0xEE, sizeof hid_resp_buf);
+    hid_cmd[0] = HID_OP_RELOAD; hid_cmd[1] = go; hid_cmd[2] = k0; hid_cmd[3] = k1;
+    flash_reads = 0;
+    hid_handle_reload();
+    CHECK(hid_resp_buf[0] == HID_OP_RELOAD && hid_resp_buf[1] == go);
+    return hid_resp_buf[2];
+}
+
+static void test_reload(void) {
+    start();
+    streaming = 0;
+    reload_calls = 0;
+    /* the same in an MS2130 and an MS2131 build (the Makefile runs this test once for each) */
+    const unsigned at = 0x30u + RELOAD_CATCH_ADDR;      /* the catch in the flash image */
+    CHECK(RELOAD_CATCH_ADDR == 0xF6E3u && RELOAD_CATCH_LEN == sizeof own_catch);
+    CHECK(HID_BUILD_RELOAD == 0x04u);
+    /* an image as the build makes it: code length 0xF6EB, the catch its last 8 bytes */
+    memset(sim_flash, 0xFF, sizeof sim_flash);
+    sim_flash[0] = 0x3C; sim_flash[1] = 0xC3; sim_flash[2] = 0xF6; sim_flash[3] = 0xEB;
+    memcpy(sim_flash + at, own_catch, sizeof own_catch);
+    xreg[0xFF10] = 2;
+    flash_write_len = 77u;
+
+    /* a check alone never arms */
+    CHECK(reload_request(0, 'L', 'D') == RELOAD_OK && reload_state == RELOAD_IDLE && flash_reads == 2u);
+    CHECK(flash_write_len == 0u);                       /* the page buffer was used: a staged write is void */
+    /* wrong letters or another go value: refused before the flash is read */
+    CHECK(reload_request(1, 'L', 'X') == RELOAD_ERR_KEY && reload_request(1, 0, 0) == RELOAD_ERR_KEY);
+    CHECK(reload_request(2, 'L', 'D') == RELOAD_ERR_KEY && flash_reads == 0u && reload_state == RELOAD_IDLE);
+
+    /* what the flash can hold */
+    sim_flash[1] = 0xFF;                                /* no header: an erased or half-written flash */
+    CHECK(reload_request(1, 'L', 'D') == RELOAD_ERR_NO_IMAGE && reload_state == RELOAD_IDLE);
+    sim_flash[1] = 0xC3;
+    sim_flash[3] = 0xEA;                                /* one byte short of the catch's end */
+    CHECK(reload_request(1, 'L', 'D') == RELOAD_ERR_NO_CATCH && flash_reads == 1u);
+    sim_flash[2] = 0xE8; sim_flash[3] = 0xAE;           /* an older release: ends far below */
+    CHECK(reload_request(1, 'L', 'D') == RELOAD_ERR_NO_CATCH && reload_state == RELOAD_IDLE);
+    sim_flash[2] = 0xFC; sim_flash[3] = 0x00;           /* long enough, other code at the address */
+    for (unsigned i = 0; i < sizeof own_catch; i++) {
+        sim_flash[at + i] ^= 0x10;
+        CHECK(reload_request(1, 'L', 'D') == RELOAD_ERR_NO_CATCH && reload_state == RELOAD_IDLE);
+        sim_flash[at + i] ^= 0x10;
+    }
+    xreg[0xFF10] = 0;                                   /* the chip would not switch to its ROM */
+    CHECK(reload_request(1, 'L', 'D') == RELOAD_ERR_STATE && flash_reads == 0u && reload_state == RELOAD_IDLE);
+    xreg[0xFF10] = 2;
+
+    /* A bus reset aborts the request, even after GET_REPORT has started its data stage. */
+    for (int reading = 0; reading <= 1; reading++) {
+        CHECK(reload_request(1, 'L', 'D') == RELOAD_OK);
+        if (reading) {
+            reload_answer_read();
+            ep0_state = EP0_DATA_IN;
+            ep0_setup_armed = 0;
+        }
+        push(1u | (DWC3_DEVT_USBRST << 8));
+        usb_hid_poll();
+        CHECK(reload_calls == 0u && reload_state == RELOAD_IDLE && ep0_state == EP0_SETUP);
+    }
+
+    /* agreed: nothing happens until the host has read the answer and the transfer is through */
+    CHECK(reload_request(1, 'L', 'D') == RELOAD_OK && reload_state == RELOAD_ARMED);
+    ep0_state = EP0_SETUP;
+    usb_hid_poll();
+    CHECK(reload_calls == 0u);
+    reload_answer_read();                               /* GET_REPORT: its data stage starts */
+    CHECK(reload_state == RELOAD_ANSWERED);
+    ep0_state = EP0_DATA_IN;
+    usb_hid_poll();
+    ep0_state = EP0_STATUS3_OUT_WAIT;
+    usb_hid_poll();
+    ep0_state = EP0_STATUS_ACTIVE;
+    usb_hid_poll();
+    CHECK(reload_calls == 0u);
+    ep0_state = EP0_SETUP;                              /* status stage complete */
+    usb_hid_poll();
+    CHECK(reload_calls == 1u);
+
+    /* a GET_REPORT without an agreed reload starts nothing, nor does a check after one was agreed */
+    reload_state = RELOAD_IDLE;
+    reload_answer_read();
+    usb_hid_poll();
+    CHECK(reload_state == RELOAD_IDLE && reload_calls == 1u);
+    CHECK(reload_request(1, 'L', 'D') == RELOAD_OK && reload_state == RELOAD_ARMED);
+    usb_hid_init();                                     /* a start of the firmware forgets it */
+    CHECK(reload_state == RELOAD_IDLE);
+    /* "not in this build" is a number hosts know, and nothing here answers it */
+    CHECK(RELOAD_ERR_BOARD == 1u);
+    CHECK(HID_STATUS_PROTO_VER == 19u);
+}
+
 int main(void) {
     static const unsigned drained[] = { 1, 4, 63, 64, 65, 254, 255, 256, 257, 258, 259, 511, 512, 513, 1024 };
     unsigned i, numbered;
@@ -218,6 +340,7 @@ int main(void) {
     test_full();
     test_short();
     test_blank();
-    printf("usb_hid event queue: ok\n");
+    test_reload();
+    printf("usb_hid event queue, blank, reload: ok\n");
     return 0;
 }

@@ -30,6 +30,9 @@ def parse_ihex(text: str) -> bytes:
         if rec_type == 0x00:
             base = ext_base + addr
             for i, val in enumerate(data):
+                # Two segments at one address: code has grown into a segment with a fixed place
+                if base + i in mem:
+                    raise ValueError(f"Intel HEX line {line_no}: address 0x{base + i:04X} is written twice (segments overlap)")
                 mem[base + i] = val
             if base + length > max_addr:
                 max_addr = base + length
@@ -70,6 +73,36 @@ def pack_image(code: bytes) -> bytes:
     return bytes(hdr) + code + trailer
 
 
+def parse_pin(text: str) -> tuple:
+    """ADDR=BYTES, both hex: the code bytes an image must have at a CODE address."""
+    addr, _, want = text.partition("=")
+    try:
+        return int(addr, 16), bytes.fromhex(want)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not ADDR=BYTES in hex: {text}") from None
+
+
+def verify_layout(data: bytes, pins=(), code_len=None) -> bool:
+    """The code at fixed addresses (Makefile PACK_CHECK). The image has passed verify_image()."""
+    n = (data[2] << 8) | data[3]
+    code = data[HEADER_LEN : HEADER_LEN + n]
+    ok = True
+    if code_len is not None and n != code_len:
+        print(f"ERROR: code length is 0x{n:04X}, expected 0x{code_len:04X}", file=sys.stderr)
+        ok = False
+    for addr, want in pins:
+        got = code[addr : addr + len(want)]
+        if got != want:
+            print(f"ERROR: CODE 0x{addr:04X} holds {got.hex(' ').upper() or 'nothing'}, expected {want.hex(' ').upper()}", file=sys.stderr)
+            ok = False
+    if ok and pins:
+        # What is left for the firmware below the first fixed address: the 0xFF bytes in front of it
+        first = min(addr for addr, _ in pins)
+        free = first - len(code[:first].rstrip(b"\xff"))
+        print(f"[OK] fixed code at {', '.join(f'0x{addr:04X}' for addr, _ in pins)}; {free} B free below 0x{first:04X}")
+    return ok
+
+
 def verify_image(data: bytes) -> bool:
     if len(data) < HEADER_LEN + 4 or data[0] != 0x3C or data[1] != 0xC3:
         print("ERROR: Invalid magic or truncated image", file=sys.stderr)
@@ -95,12 +128,16 @@ def verify_image(data: bytes) -> bool:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Pack/verify MS2130 SPI flash images")
     ap.add_argument("--verify", action="store_true", help="Verify an existing MS2130 .bin image")
+    ap.add_argument("--pin", type=parse_pin, action="append", default=[], metavar="ADDR=BYTES",
+                    help="With --verify: the code must have these bytes at this CODE address (hex)")
+    ap.add_argument("--code-len", type=lambda v: int(v, 16), metavar="LEN", help="With --verify: the code length (hex)")
     ap.add_argument("input", type=Path, help="Input .ihx/.bin file")
     ap.add_argument("output", type=Path, nargs="?", help="Output MS2130 .bin file")
     args = ap.parse_args()
 
     if args.verify:
-        return 0 if verify_image(args.input.read_bytes()) else 1
+        data = args.input.read_bytes()
+        return 0 if verify_image(data) and verify_layout(data, args.pin, args.code_len) else 1
 
     if not args.output:
         ap.error("output path required unless --verify is set")

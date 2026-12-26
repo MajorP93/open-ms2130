@@ -10,6 +10,7 @@
 #include "video.h"
 #include "settings.h"
 #include "edid.h"
+#include "reload.h"
 #ifdef BOARD_MS2131
 #include "hdmitx.h"
 #include "codec.h"
@@ -71,6 +72,7 @@
 #define HID_OP_STATUS           0xA1u  /* open-ms2130 telemetry: A1 page -> resp = A1 page d0..d5 (see docs) */
 #define HID_OP_CONFIG           0xA2u  /* open-ms2130 settings: A2 key set val -> resp = A2 key val known (see docs) */
 #define HID_OP_EDID             0xA3u  /* open-ms2130 live/saved EDID: A3 sub ... (see hid_handle_edid) */
+#define HID_OP_RELOAD           0xA4u  /* open-ms2130 restart through the ROM's flash loader: A4 go 'L' 'D' (see hid_handle_reload) */
 #define HID_OP_READ_XDATA       0xB5u
 #define HID_OP_WRITE_XDATA      0xB6u
 #define HID_OP_READ_SFR         0xC5u
@@ -223,9 +225,11 @@ static __xdata uint8_t setup_pkt[8];
  * 15: first-copy search (HID_CFG_FIRST_COPY)
  * 16: fast SDRAM clock (HID_CFG_FAST_SDRAM; page 9 d3)
  * 17: page 17 (TMDS errors per channel)
- * 18: 88.2 / 96 kHz HDMI audio (page 14 d3 b1 is set above 96 kHz only) */
-#define HID_STATUS_PROTO_VER    18u
+ * 18: 88.2 / 96 kHz HDMI audio (page 14 d3 b1 is set above 96 kHz only)
+ * 19: HID_OP_RELOAD; page 4 d4 b2 = this build can restart through the ROM's flash loader (hosts test the bit) */
+#define HID_STATUS_PROTO_VER    19u
 #define HID_STATUS_NUM_PAGES    18u
+#define HID_BUILD_RELOAD        0x04u  /* page 4 d4 b2 */
 
 /*
  * HID_OP_CONFIG keys. 0x01..0x7F act on the live setting (RAM only); key | 0x80 is the saved
@@ -264,7 +268,8 @@ static void put_le24(__xdata uint8_t *p, uint32_t v) {
  *   2 audio  : d0..3 detected HDMI sample rate (Hz), d4 UAC mute, d5 UAC alt setting
  *   3 output : d0 UVC format index (1 YUY2, 2 MJPEG), d1 frame index, d2..5 interval (100 ns)
  *   4 info   : d0 protocol version, d1 page count, d2 flash UID valid,
- *              d3 settings (b0 low-latency single-buffer FRC), d4 build (b0 git dirty, b1 git ID valid),
+ *              d3 settings (b0 low-latency single-buffer FRC), d4 build (b0 git dirty, b1 git ID valid,
+ *              protocol >= 19: b2 HID_OP_RELOAD works in this build),
  *              d5 (protocol >= 6) EDID: b0..1 live source (EDID_SRC_*), b2 saved EDID present,
  *              b3 HPD pulse in progress, (protocol >= 10) b4 HPD policy on-stream, b5 HPD high now
  *   5/6/10 uid: d0..5 = UID bytes 0..5 / 6..11, page 10 d0..3 = UID bytes 12..15
@@ -336,7 +341,7 @@ static void hid_fill_status(uint8_t page) {
             d[1] = HID_STATUS_NUM_PAGES;
             d[2] = flash_uid_valid;
             d[3] = video_get_low_latency();
-            d[4] = (uint8_t)((FW_GIT_DIRTY ? 0x01u : 0u) | (FW_GIT_VALID ? 0x02u : 0u));
+            d[4] = (uint8_t)((FW_GIT_DIRTY ? 0x01u : 0u) | (FW_GIT_VALID ? 0x02u : 0u) | HID_BUILD_RELOAD);
             d[5] = (uint8_t)(edid_live_source() | (edid_has_saved() ? 0x04u : 0u)
                              | (hdmirx_hpd_pending() ? 0x08u : 0u)
                              | (hdmirx_get_hpd_policy() ? 0x10u : 0u)
@@ -629,6 +634,74 @@ static void hid_handle_edid(void) {
     }
 }
 
+/*
+ * HID_OP_RELOAD: restart through the mask ROM's flash loader, which loads the image in the SPI
+ * flash again. What a replug does, without the replug (src/reload.c). On both boards: the two
+ * CODE addresses it needs were measured on an MS2131, and the same two work on an MS2130.
+ *   A4 go 'L' 'D' -> A4 go result
+ *   go = 0 only checks; go = 1 with result 0 starts the reload. The two letters keep a stray
+ *   or foreign report from starting one.
+ *   result: RELOAD_OK, or why not (RELOAD_ERR_*).
+ * The reload does not run from here: the host first reads this answer (GET_REPORT), and
+ * usb_hid_poll() leaves once that transfer is complete. Any other SET_REPORT before that calls
+ * it off. The card then leaves USB and comes back with the new firmware about a second
+ * later (measured on an MS2131), or as the ROM's own device (534d:2130) if the loader does not
+ * accept the image, e.g. for a wrong checksum.
+ *
+ * Before it agrees, the firmware looks at the image in the flash, because a reload into an
+ * image without the hand-over catch (src/reload_catch.c: an older release) ends in a card that
+ * hangs until a replug: the image must have its magic, reach past the catch, and have the same
+ * bytes there as this firmware. The checksums are left to the loader: with a wrong one the
+ * card is still reachable over USB.
+ */
+#define RELOAD_OK            0u
+#define RELOAD_ERR_BOARD     1u /* not in this build: reserved for a build without reload.c, never sent from here */
+#define RELOAD_ERR_KEY       2u /* not 'L' 'D', or go is not 0 or 1 */
+#define RELOAD_ERR_NO_IMAGE  3u /* the flash does not start with an image header */
+#define RELOAD_ERR_NO_CATCH  4u /* the image in the flash has no hand-over catch */
+#define RELOAD_ERR_STATE     5u /* 0xFF10 is not 2: the chip would not switch to its ROM (see ROADMAP.md) */
+
+#define FLASH_HEADER_LEN 0x30u
+#define REG_ROM_SWITCH_OK 0xFF10u
+#ifndef RELOAD_CATCH_CODE       /* tests/usb_hid_test.c has its own */
+#define RELOAD_CATCH_CODE ((const __code uint8_t *)RELOAD_CATCH_ADDR)
+#endif
+
+enum { RELOAD_IDLE = 0, RELOAD_ARMED, RELOAD_ANSWERED };
+static __xdata uint8_t reload_state;
+
+static uint8_t reload_check(void) {
+    uint8_t i;
+    if (XREG(REG_ROM_SWITCH_OK) != 0x02u) return RELOAD_ERR_STATE;
+    flash_write_len = 0u; /* flash_page_buf is used here */
+    spi_flash_read(0uL, flash_page_buf, 4u);
+    if (flash_page_buf[0] != 0x3Cu || flash_page_buf[1] != 0xC3u) return RELOAD_ERR_NO_IMAGE;
+    /* code length, big-endian: the catch is CODE RELOAD_CATCH_ADDR .. + RELOAD_CATCH_LEN - 1 */
+    if ((uint16_t)(((uint16_t)flash_page_buf[2] << 8) | flash_page_buf[3]) < (uint16_t)(RELOAD_CATCH_ADDR + RELOAD_CATCH_LEN))
+        return RELOAD_ERR_NO_CATCH;
+    spi_flash_read((uint32_t)FLASH_HEADER_LEN + RELOAD_CATCH_ADDR, flash_page_buf, RELOAD_CATCH_LEN);
+    for (i = 0u; i < RELOAD_CATCH_LEN; i++) {
+        if (flash_page_buf[i] != RELOAD_CATCH_CODE[i]) return RELOAD_ERR_NO_CATCH;
+    }
+    return RELOAD_OK;
+}
+
+/* The host has taken an answer (GET_REPORT): a reload that was agreed to may run */
+static void reload_answer_read(void) {
+    if (reload_state == RELOAD_ARMED) reload_state = RELOAD_ANSWERED;
+}
+
+static void hid_handle_reload(void) {
+    uint8_t r = RELOAD_ERR_KEY;
+    hid_resp_buf[0] = HID_OP_RELOAD;
+    hid_resp_buf[1] = hid_cmd[1];
+    if (hid_cmd[1] <= 1u && hid_cmd[2] == 'L' && hid_cmd[3] == 'D') {
+        r = reload_check();
+        if (r == RELOAD_OK && hid_cmd[1]) reload_state = RELOAD_ARMED;
+    }
+    hid_resp_buf[2] = r;
+}
+
 /* The answer to a read starts with the request's op code and address */
 static void hid_resp_head(void) {
     hid_resp_buf[0] = hid_cmd[0];
@@ -668,6 +741,7 @@ static void hid_handle_set_report(void) {
     uint16_t addr16 = ((uint16_t)hid_cmd[1] << 8) | hid_cmd[2];
     uint16_t len = ((uint16_t)hid_cmd[5] << 8) | hid_cmd[6];
 
+    reload_state = RELOAD_IDLE; /* any request calls off a reload that has not started */
     switch (op) {
         case HID_OP_STATUS: /* Telemetry: A1 page -> resp[0..7] */
             hid_fill_status(hid_cmd[1]);
@@ -679,6 +753,10 @@ static void hid_handle_set_report(void) {
 
         case HID_OP_EDID: /* Live/saved EDID: A3 sub ... (see hid_handle_edid) */
             hid_handle_edid();
+            break;
+
+        case HID_OP_RELOAD: /* Restart through the ROM's flash loader: A4 go 'L' 'D' -> resp = A4 go result */
+            hid_handle_reload();
             break;
 
         case HID_OP_READ_XDATA: /* Read XDATA: B5 hi lo -> resp[3] */
@@ -976,6 +1054,7 @@ static uint8_t ep0_class_request(void) {
                 if (ep0_lim > 8u) ep0_put(HID_REPORT_ID); /* host wants it first (Windows, hidraw) */
                 ep0_put_bytes(hid_resp_buf, 8u);
                 ep0_end();
+                reload_answer_read();
                 return 1u;
             }
             if (bReq == HID_REQ_SET_REPORT && !in) {
@@ -1183,6 +1262,21 @@ static void ep0_handle_data_out(void) {
     }
 }
 
+static void usb_bus_reset(void) {
+    /* Returning to SETUP here aborts GET_REPORT without completing its status stage. */
+    reload_state = RELOAD_IDLE;
+    ep7_start_pending = 0u;
+    ep5_start_pending = 0u;
+    audio_alt = 0u;
+    uvc_stream_stop();
+    audio_stream_stop();
+    dwc3_ep_bulk_in_reset_state();
+    dwc3_ep_isoch_in_reset_state();
+    dwc3_set_address(0u);
+    usb_config_val = 0u;
+    ep0_arm_setup();
+}
+
 #ifndef USB_HID_TEST /* tests/usb_hid_test.c has its own */
 static void handle_dwc3_event(uint32_t ev) {
     /* Bits 15:0 say what happened, 31:16 are the event's parameter */
@@ -1194,16 +1288,7 @@ static void handle_dwc3_event(uint32_t ev) {
         /* Device Event */
         ev_type = (uint8_t)(what >> 8) & 0x0Fu;
         if (ev_type == DWC3_DEVT_USBRST) {
-            ep7_start_pending = 0u;
-            ep5_start_pending = 0u;
-            audio_alt = 0u;
-            uvc_stream_stop();
-            audio_stream_stop();
-            dwc3_ep_bulk_in_reset_state();
-            dwc3_ep_isoch_in_reset_state();
-            dwc3_set_address(0u);
-            usb_config_val = 0u;
-            ep0_arm_setup();
+            usb_bus_reset();
         } else if (ev_type == DWC3_DEVT_CONNECTDONE) {
             uint16_t mps;
             usb_is_ss = (((uint8_t)dwc3_reg_read(DWC3_DSTS) & 0x07u) == DWC3_DSTS_SUPERSPEED) ? 1u : 0u;
@@ -1321,6 +1406,7 @@ void usb_hid_init(void) {
     audio_alt = 0u;
     usb_is_ss = 0;
     usb_config_val = 0;
+    reload_state = RELOAD_IDLE;
     build_serial_from_uid(); /* before dwc3_core_init(): the host reads iSerial during enumeration */
     uvc_init();
     dwc3_core_init();
@@ -1413,5 +1499,7 @@ void usb_hid_poll(void) {
         handle_dwc3_event(ev);
         n = (evt_drained >= n) ? 0u : (uint8_t)(n - evt_drained);   /* the handler drained these */
     }
+    /* HID_OP_RELOAD: the host has read the answer and that transfer's status stage is through */
+    if (reload_state == RELOAD_ANSWERED && ep0_state == EP0_SETUP) reload_go();
     in_usb_poll = 0u;
 }

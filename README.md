@@ -132,7 +132,7 @@ sudo apt install sdcc python3
 ```bash
 make
 ```
-Compiles the 8051 C firmware (~49 KB of code for MS2130 and ~53 KB for MS2131; the linker allows 64,512 bytes, `--code-size 0xFC00`) with `sdcc` and packs `build/open_ms2130.bin` in the MS2130 `3C C3` flash image format with verified header and code checksums (`make verify` re-checks an existing image).
+Compiles the 8051 C firmware (~49 KB of code for MS2130 and ~53 KB for MS2131; the linker allows 64,512 bytes, `--code-size 0xFC00`; an image for either chip is always 63,263 bytes, because 8 bytes of it sit at a fixed address near the end) with `sdcc` and packs `build/open_ms2130.bin` in the MS2130 `3C C3` flash image format with verified header and code checksums (`make verify` re-checks an existing image).
 
 Back up your existing firmware, then flash over USB with our own tool (Linux and macOS, needs the libusb-1.0 development files; for Windows see [below](#open-ms2130-flash-on-windows)):
 ```bash
@@ -151,6 +151,8 @@ On MS2130 and MS2131, both protocols write the header last. The HID path checks 
 [`ms213x_flash`](https://github.com/steve-m/ms213x_flash) still works, on Windows too, but **does not check the board**. Its `-r` leaves out the MS2131's serial number ([steve-m/ms213x_flash#4](https://github.com/steve-m/ms213x_flash/issues/4)), and the first flash from stock firmware erases it. Version 0.10 exits with a non-zero code after a successful write; the write is good when it prints `Successfully written and verified flash`.
 
 Unplug and replug the stick to boot the new firmware.
+
+**No replug after a flash (MS2130 and MS2131).** When the card already runs an open-ms2130 build with the reload command, the flasher starts the new firmware itself: after `Verified` it asks the running firmware to restart through the chip's ROM loader, which loads the flash again as a replug does, waits, and prints `The card restarted and runs the new firmware`. The card is off USB for about a second (measured on an MS2131). `-n` skips this. It is the old firmware that does the restart, so the first flash of a build with this feature still needs one replug; so does a card on stock firmware or in the ROM loader, an image without the feature (an older release), and every MS2130S. `open-ms2130-ctl restart --reload` does the same without flashing. If the ROM loader does not accept the image, the card comes back as the ROM loader (`534d:2130`) and both tools say so: flash again with `-b ms2130` or `-b ms2131` (the tools name the one), no replug needed. If the card does not come back at all, replug it. The Windows build of the flasher does the same, with the same messages; there this step has only run against simulated cards so far (`open-ms2130-ctl.exe restart --reload` has run on Windows 11 with a card). Measured on one MS2131 so far. On one MS2130 the same code worked in a shorter test: `restart --reload` had the card back after 2.4 s, and an image written without a replug was the one that ran afterwards. Details in [DEVELOPMENT.md](docs/DEVELOPMENT.md#restart-through-the-roms-flash-loader).
 
 ### `open-ms2130-ctl` on Windows
 The control CLI uses the Windows HID driver that already serves the stick, so it needs no libusb, no Zadig and no driver change, and it can run while a viewer or llmon uses the stick. Build one static `open-ms2130-ctl.exe` (Windows 10 or newer) by cross-compiling from Linux, or natively in MSYS2:
@@ -171,7 +173,7 @@ The flasher also builds as one static `open-ms2130-flash.exe` that uses the Wind
 make flash-tool-win                                   # mingw-w64, or WIN_CC="zig cc -target x86_64-windows-gnu"
 make flash-tool                                       # in an MSYS2 UCRT64 shell
 ```
-The options and all checks are the same as on Linux: the board check, the image checks, `-r` backups that never go over an existing file, the MS2131 serial number, the header page last and the verify pass.
+The options and all checks are the same as on Linux: the board check, the image checks, `-r` backups that never go over an existing file, the MS2131 serial number, the header page last, the verify pass, and on an MS2130 or MS2131 the start of the new firmware without a replug (`-n` skips it). For that last step the tool closes the card, so other programs can open it from then on.
 
 The Windows HID driver only passes 8-byte feature reports on to the card, so this build uses the slow HID protocol for every card, including ones that run open-ms2130 (`-c` changes nothing there). For a 62 KiB image on an MS2131 that took about 10 s to write and 15 s to read back with open-ms2130 on the card, 16 s and 22 s through the ROM loader, and 37 s and 55 s with the stock firmware on the card (which answers that slowly on Linux too). The fast protocol is only in the libusb build.
 
