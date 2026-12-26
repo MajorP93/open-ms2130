@@ -244,7 +244,7 @@ static __xdata uint8_t setup_pkt[8];
                                         * key 0x83 takes effect at the next replug. */
 #define HID_CFG_HPD_ON_STREAM   0x04u  /* 1 = HPD high only while a UVC/UAC stream is open (stock), 0 = always */
 #define HID_CFG_FIT             0x05u  /* 1 = fit over-budget inputs (narrower SDRAM copy), 0 = OUT OF RANGE */
-#define HID_CFG_FIRST_COPY      0x06u  /* 1 = search for the first copy of a 30 fps game (2560x1440, low latency), 0 = don't */
+#define HID_CFG_FIRST_COPY      0x06u  /* 1 = search for the first copy of a 30 fps game (low latency), 0 = don't */
 #define HID_CFG_HDR             0x07u  /* MS2131: 1 = pass the monitor's HDR support on to the source */
 #define HID_CFG_OUT_LEVEL       0x08u  /* MS2131 with a codec: output jack level (codec.h), unknown otherwise */
 #define HID_CFG_FAST_SDRAM      0x09u  /* 1 = 282 MHz SDRAM clock for 2560x1440 with low latency, if the chip passed the test at boot
