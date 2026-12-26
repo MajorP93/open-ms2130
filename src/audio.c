@@ -112,10 +112,13 @@ static uint32_t audio_detect_hdmi_rate(void) {
  *   176.4 / 192 kHz       0xFC05 = 04, 0xFC08 = 40, 0xFC00 = 1x   (not tried on hardware, and not
  *                         supported: nothing says the resampler takes them. Health b1 is set)
  * With the first row, 88.2 kHz and up wedge the FIFO (0xE27C = 0x1D, see audio_poll_rate()); with
- * the second, 96 kHz plays at the right pitch and level and the picture stays locked. Up to 48 kHz
- * the values still follow the TMDS clock as they always did (04/40 below 50 MHz, 05/80 below
- * 100 MHz): those modes are in wide use with them. 0xFC16 reads 7 with a setting that fits the
- * rate, 3 with the first row at 48 kHz and 1 when wedged.
+ * the second, 96 kHz plays at the right pitch and level and the picture stays locked.
+ * On the MS2130 the values for up to 48 kHz still follow the TMDS clock as they always did (04/40
+ * below 50 MHz, 05/80 below 100 MHz): its audio is clean with them (measured at 480p60 and 720p60).
+ * On the MS2131 they don't any more: with 04/40, 48 kHz at 480p60 was disturbed in every recording
+ * (0.5 to 3 s of 8 s), and clean with the first row written in its place, picture and link error
+ * counters unchanged. Stock takes the row from the sample rate alone, too.
+ * 0xFC16 reads 7 with a setting that fits the rate, 3 with the first row at 48 kHz and 1 when wedged.
  * The steps are the ones of every lock, and take as long (delay_ms_approx(10u): it serves USB, but
  * the genlock isn't polled meanwhile). A lock writes the setting for up to 48 kHz, where and as it
  * always did; a higher rate found after it, or later, brings its own (audio_update_rate()).
@@ -136,6 +139,9 @@ static void audio_pll_set(void) {
     uint8_t k = aud_pll_band;
 
     if (aud_pll_cls) k = 2u - aud_pll_cls;
+#ifdef BOARD_MS2131
+    else k = 2u;                    /* by the rate alone, as stock does: see above */
+#endif
     XREG(0xFC01) &= (uint8_t)~0x40; /* Clear PHY powerdown bit 6 */
     XREG(0xFC00) |= 0x07;           /* Assert PHY PLL reset */
     XREG(0xF063) &= (uint8_t)~0x04;

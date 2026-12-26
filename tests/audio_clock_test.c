@@ -225,8 +225,20 @@ static unsigned wedged_polls(unsigned n) {
 static void pll_test(void) {
     double t_was = t;
     tmds = 148500e3; acr_cts_ = 148500; acr_n_ = 6144;
+#ifdef BOARD_MS2131
+    /* up to 48 kHz: one setting in every TMDS band (04/40 disturbed the audio at 480p) */
+#define LOW_BAND_05 0x06
+#define LOW_BAND_08 0x00
+#define MID_BAND_05 0x06
+#define MID_BAND_08 0x00
+#else
     /* up to 48 kHz: by the TMDS band, as before */
-    pll_lock_is(0, 0x04, 0x40); pll_lock_is(1, 0x05, 0x80); pll_lock_is(2, 0x06, 0x00);
+#define LOW_BAND_05 0x04
+#define LOW_BAND_08 0x40
+#define MID_BAND_05 0x05
+#define MID_BAND_08 0x80
+#endif
+    pll_lock_is(0, LOW_BAND_05, LOW_BAND_08); pll_lock_is(1, MID_BAND_05, MID_BAND_08); pll_lock_is(2, 0x06, 0x00);
     pll_rate_is(1, 6144, 0, 0, 0, 0, 48000);
     pll_rate_is(0, 6144, 0, 0, 0, 0, 48000);
     pll_rate_is(0, 5645, 0, 0, 0, 0, 44100);   /* 44.1 kHz: the resampler only */
@@ -240,7 +252,7 @@ static void pll_test(void) {
     acr_cts_ = 0; pll_poll_waits(11290, 88200); acr_cts_ = 148500; /* nor is one poll without ACR values */
     pll_rate_is(0, 11290, 0, 0, 0, 0, 88200);
     /* a relock writes what it always did, in any band, and the lock after it finds the rate again */
-    pll_lock_is(0, 0x04, 0x40); pll_lock_is(2, 0x06, 0x00);
+    pll_lock_is(0, LOW_BAND_05, LOW_BAND_08); pll_lock_is(2, 0x06, 0x00);
     pll_rate_is(1, 11290, 1, 0x05, 0x80, 0x37, 88200);
     pll_rate_is(1, 11290, 0, 0, 0, 0, 88200);  /* a FIFO reset without a relock keeps it */
     /* above 96 kHz: not supported. The setting is a guess, the resampler stays on, health says so */
@@ -251,7 +263,7 @@ static void pll_test(void) {
     pll_rate_is(0, 6144, 1, 0x06, 0x00, 0x67, 48000); CHECK(!audio_get_health());  /* back to the band of the last lock */
     /* a source that is there with 96 kHz: the lock starts from the 48 kHz setting, and the rate found
      * while the FIFO is in reset brings its own. Signal loss in between changes nothing about that */
-    pll_lock_is(1, 0x05, 0x80);
+    pll_lock_is(1, MID_BAND_05, MID_BAND_08);
     pll_rate_is(1, 12288, 1, 0x05, 0x80, 0x37, 96000);
     audio_on_hdmi_unlock();
     pll_lock_is(2, 0x06, 0x00);
