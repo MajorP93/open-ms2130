@@ -99,7 +99,8 @@ typedef struct {
     uint32_t git_hash;
     uint16_t git_count;
     /* protocol >= 8: UAC volume (1/256 dB), 0xF0A3 gain, health (b0 RX FIFO wedged,
-     * b1 rate > 48 kHz unsupported), FIFO wedge recoveries, raw 0xE27C */
+     * b1 rate > 48 kHz unsupported; protocol >= 18: 88.2 / 96 kHz are resampled and b1 is
+     * set above 96 kHz only), FIFO wedge recoveries, raw 0xE27C */
     int16_t volume;
     uint8_t aud_gain, aud_health, aud_recovers, aud_fifo_sts;
     uint16_t link_err[3];   /* TMDS errors per channel since the last DMI reset; 0x7FFF = or more, 0xFFFF = no count */
@@ -1165,7 +1166,8 @@ static void print_status(const status_t *s) {
             }
         }
         printf("HDMI audio : %u Hz%s%s\n", s->audio_rate,
-               s->audio_rate > 48000 ? " (unsupported: the MS2130 audio path only takes <= 48 kHz)"
+               s->audio_rate > 48000 && s->proto < 18 ? " (unsupported: this firmware only takes <= 48 kHz)"
+               : s->audio_rate > 96000 ? " (unsupported)"
                : s->audio_rate != 48000 ? " (ASRC -> 48000 Hz)" : "",
                (s->aud_health & 1) ? ", RX audio FIFO stuck" : "");
     } else {

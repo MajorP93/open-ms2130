@@ -265,7 +265,7 @@ static uint8_t hdmirx_clk_band(uint16_t clk_rate) {
 }
 
 /* Synopsys Gen3 PHY MPLL + CH0/1/2 CDR & EQ init. Also the only known way to un-wedge the
- * RX audio FIFO after an 88.2..192 kHz stream (see audio_poll_rate()). */
+ * RX audio FIFO once it is wedged (see audio_poll_rate()). */
 static void hdmirx_phy_cdr_init(void) {
     dwc_phy_i2c_write_rst(0x08u, 0x0020u);
     dwc_phy_i2c_write_rst(0x31u, 0x001Fu);
@@ -282,28 +282,8 @@ static void hdmirx_dmi_reset(void) {
 }
 
 static void hdmirx_phy_tmds_lock(uint8_t band) {
-    uint8_t fc05 = (band == 0u) ? 0x04u : ((band == 1u) ? 0x05u : 0x06u);
-    uint8_t fc08 = (band == 0u) ? 0x40u : ((band == 1u) ? 0x80u : 0x00u);
-
-    /* 1. Lock TMDS analog PHY PLL (0xFC00..0xFC10) */
-    XREG(0xFC01) &= (uint8_t)~0x40; /* Clear PHY powerdown bit 6 */
-    XREG(0xFC00) |= 0x07;           /* Assert PHY PLL reset */
-    XREG(0xF063) &= (uint8_t)~0x04;
-    XREG(0xFC01) &= (uint8_t)~0x02;
-    XREG(0xFC00)  = 0x67;
-    XREG(0xFC02)  = 0xD0;
-    XREG(0xFC03)  = 0x20;
-    XREG(0xFC04)  = 0x10;
-    XREG(0xFC05)  = fc05;
-    XREG(0xFC06)  = 0x01;
-    XREG(0xFC07)  = 0x20;
-    XREG(0xFC08)  = fc08;
-    XREG(0xFC0F)  = 0x00;
-    XREG(0xFC00) &= (uint8_t)~0x07; /* Release PHY PLL reset -> 0x60 */
-    delay_ms_approx(10u);
-    XREG(0xF063) |= 0x14;
-    XREG(0xFC01) |= 0x02;
-    XREG(0xFC10)  = 0x01;
+    /* 1. Lock TMDS analog PHY PLL (0xFC00..0xFC10), audio FIFO in reset until audio_on_hdmi_lock() */
+    audio_rx_pll_lock(band);
 
     /* 2. Enable Synopsys Gen3 PHY MPLL + CH0/1/2 CDR & EQ */
     hdmirx_phy_cdr_init();

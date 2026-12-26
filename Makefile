@@ -141,6 +141,8 @@ test: tests/hdmitx_test.c tests/codec_test.c tests/settings_test.c tests/audio_c
 	$(B)/codec_test
 	$(B)/settings_test
 	$(B)/audio_clock_test
+	$(TEST_CC) -UBOARD_MS2131 -fno-sanitize=alignment,shift tests/audio_clock_test.c -o $(B)/audio_clock_test_ms2130 -lm
+	$(B)/audio_clock_test_ms2130
 	mkdir -p $(B)/nosig_frames
 	$(B)/nosig_test $(B)/nosig_frames
 	$(PYTHON) tests/nosig_check.py $(B)/nosig_frames

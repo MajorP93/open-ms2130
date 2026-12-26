@@ -221,8 +221,10 @@ static __xdata uint8_t setup_pkt[8];
  * 12: page 3 bFrameIndex 12..14 = 640x360, 384x216, 320x240 (small sizes after stock's 11)
  * 14: page 3 bFrameIndex 15 = 2560x1440
  * 15: first-copy search (HID_CFG_FIRST_COPY)
- * 16: fast SDRAM clock (HID_CFG_FAST_SDRAM; page 9 d3) */
-#define HID_STATUS_PROTO_VER    17u
+ * 16: fast SDRAM clock (HID_CFG_FAST_SDRAM; page 9 d3)
+ * 17: page 17 (TMDS errors per channel)
+ * 18: 88.2 / 96 kHz HDMI audio (page 14 d3 b1 is set above 96 kHz only) */
+#define HID_STATUS_PROTO_VER    18u
 #define HID_STATUS_NUM_PAGES    18u
 
 /*
@@ -276,7 +278,8 @@ static void put_le24(__xdata uint8_t *p, uint32_t v) {
  *              d1 AVI VIC, d2 b0 = RGB input treated as full range (CSC scales it to limited),
  *              (protocol >= 13) d3 input bits per component (8, 10, 12, 16: HDMI deep colour)
  *  14 audio2 : (protocol >= 8) d0..1 UAC volume (int16, 1/256 dB), d2 0xF0A3 hardware gain,
- *              d3 health (b0 RX audio FIFO wedged, b1 HDMI rate > 48 kHz = unsupported),
+ *              d3 health (b0 RX audio FIFO wedged, b1 HDMI rate > 48 kHz = unsupported; protocol >= 18:
+ *              88.2 / 96 kHz are resampled to 48 kHz and b1 is set above 96 kHz only, which stays unsupported),
  *              d4 FIFO wedge recoveries, d5 raw 0xE27C RX audio FIFO status
  *  15 fit    : (protocol >= 11) d0 input state for the committed mode (VID_IN_*: 0 no signal,
  *              1 live, 2 live fitted, 3 OUT OF RANGE size, 4 OUT OF RANGE bandwidth), d1 b0 fit
