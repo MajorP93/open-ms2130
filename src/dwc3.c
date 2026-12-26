@@ -227,6 +227,7 @@ typedef struct {
 static __xdata ep_xfer_t bulk;
 static __xdata ep_xfer_t isoch;
 static __xdata uint8_t bulk_clearstall_pending;
+static __xdata uint32_t bulk_p0;         /* DEPCFG parameter 0 of the bulk endpoint */
 
 static void ep_reset(__xdata ep_xfer_t *x) {
     x->active = 0u;
@@ -285,9 +286,24 @@ void dwc3_ep_bulk_in_cfg(uint16_t mps, uint8_t max_burst) {
      * DEPCFG: EPType=2 (Bulk, bits 2:1), MPS=[13:3], FIFONum=1 ([21:17]), BrstSiz=[25:22]
      * p1: XferCompleteEn (bit 8) | XferNotReadyEn (bit 10) | EPCmdCmpltEn (bit 13) | USB EP num
      */
-    ep_in_cfg(DWC3_EP_BULK_IN_PHYS, mps, (2uL << 1) | (1uL << 17) | ((uint32_t)(max_burst & 0x0Fu) << 22),
-              (1uL << 8) | (1uL << 10) | (1uL << 13));
+    bulk_p0 = (2uL << 1) | (1uL << 17) | ((uint32_t)(max_burst & 0x0Fu) << 22);
+    ep_in_cfg(DWC3_EP_BULK_IN_PHYS, mps, bulk_p0, (1uL << 8) | (1uL << 10) | (1uL << 13));
+    bulk_p0 |= ((uint32_t)mps << 3) | (2uL << 30);   /* Modify, for bulk_events() */
     dwc3_ep_bulk_in_reset_state();
+}
+
+/*
+ * XferNotReadyEn (bit 10) of the idle bulk endpoint, everything else unchanged. The event says that the host
+ * waits for data: it starts a stream. While the packetizer feeds the endpoint it came for nearly every payload
+ * and meant nothing: ~6000 per second at 2560x1440. A main loop busy for some ms then found the 64-entry event
+ * buffer full, and with EP 0 events lost USB can be dead until a replug. Only while no transfer runs: changed
+ * during one, no more data came.
+ */
+#define BULK_EV_IDLE  0x2500u     /* parameter 1, bits 15:0: XferComplete, XferNotReady, EPCmdCmplt */
+#define BULK_EV_LIVE  0x2100u     /* without XferNotReady */
+static void bulk_events(uint16_t ev) {
+    cfg_p1 = ((uint32_t)DWC3_EP_BULK_IN_PHYS << 25) | ev;
+    dwc3_ep_cmd(DWC3_EP_BULK_IN_PHYS, DWC3_DEPCMD_DEPCFG, bulk_p0, cfg_p1, 0uL);
 }
 
 void dwc3_ep_isoch_in_cfg(uint16_t mps, uint8_t binterval) {
@@ -350,6 +366,8 @@ void dwc3_ep_bulk_in_clear_halt(void) {
 void dwc3_ep_bulk_in_on_cmd_complete(void) {
     if (!bulk.ending) return;
     bulk.ending = 0u;
+    /* Before CLEARSTALL, which makes the core report again that the host waits: that starts the next stream */
+    bulk_events(BULK_EV_IDLE);
     if (bulk_clearstall_pending) {
         bulk_clearstall_pending = 0u;
         dwc3_ep_cmd0(DWC3_EP_BULK_IN_PHYS, DWC3_DEPCMD_CLEARSTALL);
@@ -367,6 +385,7 @@ void dwc3_ep_bulk_in_prepare_hw_ring(void) {
 void dwc3_ep_bulk_in_kick_hw_ring(uint8_t start_trb) {
     if (bulk.ending || bulk.active) return;
 
+    bulk_events(BULK_EV_LIVE);
     /* start_trb (0 = BUF0, 1 = BUF1) must match the half the 0xF120 packetizer
      * will fill next; the ring is TRB0 -> TRB1 -> LINK(TRB0) either way. */
     ep_start(&bulk, DWC3_EP_BULK_IN_PHYS, 0u, start_trb ? DWC3_DMA_BULK_TRB + 16u : DWC3_DMA_BULK_TRB);
