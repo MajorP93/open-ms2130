@@ -116,6 +116,12 @@ flash-test: tests/flash_tool_test.c tools/open_ms2130_flash.c | $(B)
 	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -DFLASH_SIM_HIDCLASS tests/flash_tool_test.c -o $(B)/flash_tool_hid_test $$(pkg-config --cflags libusb-1.0)
 	$(B)/flash_tool_hid_test
 
+# The libusb build's choice of a card, against a simulated list of USB devices
+flash-test: flash-select-test
+flash-select-test: tests/flash_select_test.c tools/open_ms2130_flash.c | $(B)
+	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all tests/flash_select_test.c -o $(B)/flash_select_test $$(pkg-config --cflags libusb-1.0)
+	cd $(B) && ./flash_select_test
+
 # The Windows build's choice of a card: its real _WIN32 code against a simulated Windows API
 # (tests/fakewin), for the cases no test machine has, like a card Windows gets no details from.
 # Not on Windows, where the real headers are in the way.
@@ -181,5 +187,5 @@ test: tests/usb_hid_test.c src/usb_hid.c $(B)/fw_version.h
 clean:
 	rm -rf build build-ms2131
 
-.PHONY: all verify flash flash-tool flash-tool-win flash-test flash-win-select-test ctl ctl-win ctl-test ctl-win-test test clean FORCE
+.PHONY: all verify flash flash-tool flash-tool-win flash-test flash-select-test flash-win-select-test ctl ctl-win ctl-test ctl-win-test test clean FORCE
 FORCE:
