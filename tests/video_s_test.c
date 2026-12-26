@@ -196,13 +196,26 @@ int main(void) {
     start(1280, 720, 166666);
     CHECK(r16(0xF614) == 960 && r16(0xF624) == 960 && r16(0xF640) == 290 && r16(0xF642) == 1250);
     video_stream_stop();
-    in_w = 1920; in_h = 1080;                               /* wider: stretched */
+    in_w = 1920; in_h = 1080;                               /* wider: one bar, below */
     start(1024, 768, 166666);
-    CHECK(r16(0xF628) == 768 && r16(0xF644) == 18 && r16(0xF646) == 786);
+    CHECK(r16(0xF616) == 576 && r16(0xF626) == 576 && r16(0xF628) == 576 && r16(0xF644) == 18 && r16(0xF646) == 594);
+    CHECK(r16(0xF64C) == 18 && r16(0xF64E) == 786 && r16(0xF65A) == 786 && r16(0xF624) == 1030);
+    CHECK((regs[0xF633] & 2) && !(regs[0xF634] & 7) && !video_aspect_changed());
+    video_set_pillarbox(0); CHECK(video_aspect_changed());
     video_stream_stop();
+    start(1024, 768, 166666);
+    CHECK(r16(0xF628) == 768 && r16(0xF646) == 786 && !video_aspect_changed());
+    video_stream_stop(); video_set_pillarbox(1);
+    in_w = 1280; in_h = 720;                                /* enlarged */
+    start(1600, 1200, 333333);
+    CHECK(r16(0xF616) == 720 && r16(0xF628) == 900 && r16(0xF646) == 920 && (regs[0xF634] & 7) == 1);
+    video_stream_stop();
+    in_w = 4096; in_h = 2160; ticks = 800000;
+    start(1920, 1080, 333333); CHECK(r16(0xF628) == 1012 && r16(0xF646) == 1032); video_stream_stop();
+    ticks = 400000;
     in_full_w = 1024; in_full_h = 768; out_fmt = VID_FMT_NV12;        /* no bars: they made the frame too short */
-    cur_mode = 0; aspect_size(); CHECK(disp_w == 1920);
-    out_fmt = VID_FMT_YUY2; aspect_size(); CHECK(disp_w == 1440);
+    cur_mode = 0; aspect_size(); CHECK(want_w == 1920 && want_h == 1080);
+    out_fmt = VID_FMT_YUY2; aspect_size(); CHECK(want_w == 1440 && want_h == 1080);
     in_w = 1366; in_h = 768;
     start(1920, 1080, 166666); CHECK(r16(0xF624) == 1920); video_stream_stop();
     in_w = 1280; in_h = 720; ticks = 200000;

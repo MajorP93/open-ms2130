@@ -49,7 +49,8 @@ static __xdata uint16_t src_w, src_h, mem_w, mem_h;
 static __xdata uint8_t  aspect_on = 1u;
 static __xdata uint8_t  cur_mode = 0u;         /* index into vmodes */
 static __xdata uint16_t in_full_w, in_full_h;  /* input size of the last start */
-static __xdata uint16_t disp_w;                /* width of the picture in the output frame, black beside it */
+static __xdata uint16_t disp_w, disp_h;        /* size of the picture in the output frame, black beside and below it */
+static __xdata uint16_t want_w, want_h;        /* the same as aspect_size() found it, before the path is known */
 
 /* Paths through the chip, the stock firmware's numbers. PIPE_FIT = the input is scaled on its way
  * to the encoder, and the output runs at the input's frame rate */
@@ -307,25 +308,39 @@ static __xdata uint16_t as_n, as_m;
 
 static void aspect_mul(void) { as_a = (uint32_t)as_n * as_m; }
 
-/* Width of the picture in the output frame: an input narrower than the frame gets bars left and right.
- * Not NV12: the last bar of a frame was never sent, so every frame was too short. A wider input is
- * stretched: with the picture's first line (0xF644) below the frame's (0xF64C) no frame came out,
- * neither when set on a running stream nor from its start. */
+/* as_n = as_a / as_m, even, or the whole frame (full) if less than 8 pixels are missing
+ * (1366 x 768 and the like) */
+static void aspect_div(uint16_t full) {
+    as_a /= as_m;
+    as_n = (uint16_t)as_a & (uint16_t)~1u;
+    if (as_n < 64u) as_n = 64u;
+    if (as_n + 8u >= full) as_n = full;
+}
+
+/* Size of the picture in the output frame: an input narrower than the frame gets bars left and right,
+ * a wider one a single bar below. It can't be centred: with the picture's first line (0xF644) more than
+ * one below the frame's (0xF64C) no frame comes out (docs/MS2130S.md).
+ * Not NV12: the last bar of a frame was never sent, so every frame was too short. */
 static void aspect_size(void) {
-    disp_w = vmodes[cur_mode].w;
+    want_w = vmodes[cur_mode].w;
+    want_h = vmodes[cur_mode].h;
     if (!aspect_on || !in_full_h || out_fmt == VID_FMT_NV12) return;
     as_n = in_full_w;
-    as_m = vmodes[cur_mode].h;
+    as_m = want_h;
     aspect_mul();
     as_b = as_a;
-    as_n = disp_w;
+    as_n = want_w;
     as_m = in_full_h;
     aspect_mul();
-    if (as_b >= as_a) return;
-    as_b /= in_full_h;
-    as_n = (uint16_t)as_b & (uint16_t)~3u;
-    if (as_n < 64u) as_n = 64u;
-    if (as_n + 8u < disp_w) disp_w = as_n;      /* else 1366 x 768 and the like */
+    if (as_b < as_a) {
+        as_a = as_b;
+        aspect_div(want_w);
+        if (as_n != want_w) want_w = as_n & (uint16_t)~3u;
+    } else {
+        as_m = in_full_w;
+        aspect_div(want_h);
+        want_h = as_n;
+    }
 }
 
 /* 1 = a size the output timing table knows: PIPE_JBUF needs the timing of a standard input */
@@ -500,7 +515,9 @@ static void pipeline_configure(uint16_t out_w, uint16_t out_h, uint8_t fps) {
     processing_init();
 
     mem_w = min16(src_w, disp_w);
-    mem_h = min16(src_h, out_h);
+    /* PIPE_JBUF scales on the way in, with the input's lines: no line is left for a bar */
+    if (vid_dbg_mode & PIPE_JBUF) disp_h = out_h;
+    mem_h = min16(src_h, disp_h);
     h_extra = 0u;
     if (vid_dbg_mode & PIPE_RAWIN) {
         set8(0xF06Cu, 0x01u);       /* input straight to the encoder; without it a flat grey or green picture */
@@ -556,13 +573,13 @@ static void pipeline_configure(uint16_t out_w, uint16_t out_h, uint8_t fps) {
     put16(0xF622u, mem_w);
     put16(0xF624u, disp_w + h_extra);
     put16(0xF626u, mem_h);
-    put16(0xF628u, out_h);
+    put16(0xF628u, disp_h);
     /* Taken off the stored size for the step of an enlargement: with 0 the last column or line
      * was blended with nothing and came out at half brightness. */
-    mod8(0xF634u, 0x07u, (mem_h < out_h && !(vid_dbg_mode & PIPE_FIT)) ? 1u : 0u);
+    mod8(0xF634u, 0x07u, (mem_h < disp_h && !(vid_dbg_mode & PIPE_FIT)) ? 1u : 0u);
     mod8(0xF635u, 0x07u, (mem_w < disp_w) ? 1u : 0u);
     mod8(0xF632u, 0x02u, (mem_w == disp_w + h_extra) ? 0x02u : 0u);
-    mod8(0xF633u, 0x02u, (mem_h == out_h) ? 0x02u : 0u);
+    mod8(0xF633u, 0x02u, (mem_h == disp_h) ? 0x02u : 0u);
 
     /* Tear-free switching between the two halves */
     q = (vid_dbg_mode == PIPE_TWO
@@ -743,6 +760,7 @@ static void timing_configure(const __code vmode_t *m, uint8_t fps) {
         put16(0xF640u, t[0]);
         put16(0xF642u, t[0] + disp_w);
     }
+    if (disp_h != m->h) put16(0xF646u, t[6] + disp_h);
     put16(0xF65Au, t[7]);
     put16(0xF65Cu, t[1] - t[7]);
     mod8(0xF04Cu, 0x02u, (out_fmt == VID_FMT_MJPEG) ? 0x02u : 0u);
@@ -899,6 +917,8 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
     src_h = in_full_h = height;
     cur_mode = i;
     aspect_size();
+    disp_w = want_w;
+    disp_h = want_h;
     usb_hid_drain();
     input_format();
     pipeline_configure(vmodes[i].w, vmodes[i].h, fps);
@@ -972,12 +992,12 @@ uint8_t  video_get_fit(void)         { return fit_policy; }
 void     video_set_pillarbox(uint8_t enabled) { aspect_on = enabled; }
 /* 1 = the running stream has to start again to show the picture as set now */
 uint8_t  video_aspect_changed(void) {
-    static __xdata uint16_t w;
+    static __xdata uint16_t w, h;
     if (!video_streaming) return 0u;
-    w = disp_w;
+    w = want_w;
+    h = want_h;
     aspect_size();
-    if (out_half) disp_w >>= 1;
-    return (w != disp_w) ? 1u : 0u;
+    return (w != want_w || h != want_h) ? 1u : 0u;
 }
 void     video_set_low_latency(uint8_t enabled) { (void)enabled; }
 uint8_t  video_get_low_latency(void) { return 0u; }
