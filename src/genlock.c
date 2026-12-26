@@ -784,11 +784,12 @@ static uint32_t gl_in_lines(uint16_t n) {
 /* The timing the search needs: how much a frame can be shortened, and a probe frame: lines x at the base clock and
  * the others at half of it give the output period + PAR_LATE. At a third if a whole frame at half the clock is
  * over before the period is: at 240 MHz, and up to 1080p, where the read takes only one of the two input periods.
- * Only every second frame of a ~60 Hz input (gl_p: 17.6 ms): that is what a 30 fps game sends twice */
+ * Only every second frame of a ~60 Hz input (gl_p between 15.6 and 17.6 ms, 57..64 Hz): that is what a 30 fps game
+ * sends twice. Not 120 Hz -> 60 fps: there it would only cost the bottom lines of the probe frames */
 static void par_setup(void) {
     par_dbg_ok = 0u;
     par_room = (uint16_t)gl_room();
-    if (!(par_dbg_on || lat_extreme) || !frc_low_latency || match_n != 2u || cur_is_mjpeg || gl_p >= 9000u
+    if (!(par_dbg_on || lat_extreme) || !frc_low_latency || match_n != 2u || cur_is_mjpeg || gl_p < 8000u || gl_p >= 9000u
         || !usb_hid_is_superspeed()) return;
     par_div = (uint8_t)(cur_f006 << 1) | 1u;
     par_sw = cur_out_h + 28u;
