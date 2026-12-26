@@ -59,10 +59,12 @@
 
 #ifdef BOARD_MS2130S
 #define UVC_FORMATS 4u       /* + NV12 and RGB24, as stock */
+#define UVC_FRAMES_MAX 20u
 #else
 #define UVC_FORMATS 2u
 #define UVC_FRAMES_NUM 14u   /* + 2560x1440 (15) where listed */
 #define UVC_FRAMES_MJPEG (UVC_FRAMES_NUM + 1u)
+#define UVC_FRAMES_MAX UVC_FRAMES_MJPEG
 #endif
 
 #ifndef BOARD_MS2130S
@@ -117,9 +119,11 @@ static const __code uint8_t hs_yuy2_rates[UVC_FRAMES_NUM] = {
  * MS2130S: everything the stock firmware lists (4 formats, 7 to 8 sizes, 25 to 240 fps), and in
  * YUY2 and MJPEG also this firmware's other sizes and its 20 and 10 fps.
  */
-static const __code uint16_t frame_size[14][2] = {
+#define FRAME_SIZES 20u
+static const __code uint16_t frame_size[FRAME_SIZES][2] = {
     {1920u, 1080u}, {1600u, 1200u}, {1360u, 768u}, {1280u, 1024u}, {1280u, 960u}, {1280u, 720u}, {1024u, 768u},
-    { 800u,  600u}, { 720u,  576u}, { 720u, 480u}, { 640u,  480u}, {2560u, 1440u}, {3840u, 2160u}, {4096u, 2160u}
+    { 800u,  600u}, { 720u,  576u}, { 720u, 480u}, { 640u,  480u}, {2560u, 1440u}, {3840u, 2160u}, {4096u, 2160u},
+    {2560u, 1080u}, {1920u, 1200u}, {1280u, 800u}, {640u, 360u}, {384u, 216u}, {320u, 240u}
 };
 /* Rate lists as above. The default is 60 fps where listed, else the first */
 #define RL_6     0u
@@ -153,21 +157,22 @@ static const __code uint8_t rate_lists[] = {
     2, 10, 5                                    /* RL_HS10 */
 };
 /* Per speed and format: the number of frames, then frame_size index and rate list of each */
-static const __code uint8_t frames_ss_yuy2[] = { 13,
+static const __code uint8_t frames_ss_yuy2[] = { 19,
     0, RL_6, 1, RL_6, 2, RL_6, 3, RL_6, 4, RL_6, 5, RL_120, 6, RL_6, 7, RL_6, 8, RL_6, 9, RL_6, 10, RL_6,
-    11, RL_3, 12, RL_2 };
-static const __code uint8_t frames_ss_mjpeg[] = { 14,
+    11, RL_3, 12, RL_2, 14, RL_6, 15, RL_6, 16, RL_6, 17, RL_6, 18, RL_6, 19, RL_6 };
+static const __code uint8_t frames_ss_mjpeg[] = { 20,
     0, RL_240, 1, RL_6, 2, RL_6, 3, RL_6, 4, RL_6, 5, RL_240, 6, RL_6, 7, RL_6, 8, RL_6, 9, RL_6, 10, RL_6,
-    11, RL_144, 12, RL_4, 13, RL_4 };
+    11, RL_144, 12, RL_4, 13, RL_4, 14, RL_6, 15, RL_6, 16, RL_6, 17, RL_6, 18, RL_6, 19, RL_6 };
 static const __code uint8_t frames_ss_nv12[] = { 7,
     0, RL_N120, 5, RL_4, 8, RL_4, 9, RL_4, 10, RL_4, 11, RL_4, 12, RL_2 };
 static const __code uint8_t frames_ss_rgb[] = { 6,
     0, RL_4, 5, RL_N120, 8, RL_4, 9, RL_4, 10, RL_4, 11, RL_2 };
-static const __code uint8_t frames_hs_yuy2[] = { 11,
+static const __code uint8_t frames_hs_yuy2[] = { 15,
     0, RL_HS10, 1, RL_HS10, 2, RL_HS15, 3, RL_HS15, 4, RL_HS15, 5, RL_HS25, 6, RL_HS20, 7, RL_HS30, 8, RL_HS50,
-    9, RL_6, 10, RL_6 };
-static const __code uint8_t frames_hs_mjpeg[] = { 11,
-    0, RL_6, 1, RL_6, 2, RL_6, 3, RL_6, 4, RL_6, 5, RL_6, 6, RL_6, 7, RL_6, 8, RL_6, 9, RL_6, 10, RL_6 };
+    9, RL_6, 10, RL_6, 16, RL_HS15, 17, RL_6, 18, RL_6, 19, RL_6 };
+static const __code uint8_t frames_hs_mjpeg[] = { 16,
+    0, RL_6, 1, RL_6, 2, RL_6, 3, RL_6, 4, RL_6, 5, RL_6, 6, RL_6, 7, RL_6, 8, RL_6, 9, RL_6, 10, RL_6,
+    15, RL_6, 16, RL_6, 17, RL_6, 18, RL_6, 19, RL_6 };
 static const __code uint8_t frames_hs_nv12[] = { 4, 5, RL_2, 8, RL_4, 9, RL_4, 10, RL_4 };
 static const __code uint8_t frames_hs_rgb[] = { 3, 8, RL_2, 9, RL_2, 10, RL_2 };
 static const __code uint8_t * const __code frame_lists[2][4] = {
@@ -193,8 +198,8 @@ static const __code uint8_t * const __code frame_lists[2][4] = {
 /* VS class-specific totals (wTotalLength of VS_INPUT_HEADER): header, YUY2 format + frames
  * + colour, MJPEG format + frames + colour */
 #ifdef BOARD_MS2130S
-#define UVC_VS_SS_TOTAL (17u + 3u * 27u + 11u + 4u * 6u + 626u + 708u + 290u + 248u)  /* 2005 */
-#define UVC_VS_HS_TOTAL (17u + 3u * 27u + 11u + 4u * 6u + 426u + 550u + 160u + 102u)  /* 1371 */
+#define UVC_VS_SS_TOTAL (17u + 3u * 27u + 11u + 4u * 6u + 926u + 1008u + 290u + 248u)  /* 2605 */
+#define UVC_VS_HS_TOTAL (17u + 3u * 27u + 11u + 4u * 6u + 610u + 800u + 160u + 102u)  /* 1805 */
 #else
 #define UVC_VS_SS_TOTAL (15u + 27u + 690u + 6u + 11u + 686u + 6u)  /* 1441 */
 #define UVC_VS_HS_TOTAL (15u + 27u + 540u + 6u + 11u + 686u + 6u)  /* 1291 */
@@ -359,7 +364,7 @@ static uint32_t fr_default(void) {
 
 /* VS_FRAME_UNCOMPRESSED (sub 0x05) / VS_FRAME_MJPEG (sub 0x07) for each listed size */
 static void put_frames(uint8_t fmt, uint8_t sub) {
-    for (uint8_t idx = 1u; idx <= 15u; idx++) {
+    for (uint8_t idx = 1u; idx <= UVC_FRAMES_MAX; idx++) {
         uint8_t n;
         if (!uvc_frame(fmt, idx)) continue;
         n = rate_lists[fr_rl];
@@ -490,13 +495,13 @@ static uint8_t pu_find(uint8_t cs) {
 
 uint8_t uvc_get_size_id(void) {
 #ifdef BOARD_MS2130S
-    /* The first 11 of frame_size[] have the MS2130's numbers */
+    /* The first 11 of frame_size[] have the MS2130's numbers, then 15 to 20. Its small sizes are 12 to 14 */
     uint8_t i;
     if (!uvc_frame(uvc_state.format_index, uvc_state.frame_index)) return 1u;
-    for (i = 0u; i < 11u; i++) {
-        if (frame_size[i][0] == fr_w && frame_size[i][1] == fr_h) return i + 1u;
+    for (i = 0u; i < FRAME_SIZES - 1u; i++) {
+        if (frame_size[i][0] == fr_w && frame_size[i][1] == fr_h) break;
     }
-    return (fr_w == 2560u) ? 15u : (fr_w == 3840u) ? 16u : 17u;
+    return (i < 11u) ? i + 1u : (i < 17u) ? i + 4u : i - 5u;
 #else
     return uvc_state.frame_index;
 #endif

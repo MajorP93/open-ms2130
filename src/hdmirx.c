@@ -44,7 +44,7 @@ static const __code uint8_t open_ms2130_edid[256] = {
     0xD1, 0xC0, 0x81, 0xC0, 0x81, 0x00, 0xA9, 0xC0, /* Standard: 1920x1080, 1280x720, 1280x800, 1600x900 @ 60 */
     0x95, 0x00, 0x81, 0x80,                         /* Standard: 1440x900, 1280x1024 @ 60 */
 #ifdef BOARD_MS2130S
-    0x81, 0x40, 0x01, 0x01,                         /* Standard: 1280x960 @ 60 */
+    0x81, 0x40, 0xD1, 0x00,                         /* Standard: 1280x960, 1920x1200 @ 60 */
 #else
     0x01, 0x01, 0x01, 0x01,
 #endif
@@ -63,11 +63,12 @@ static const __code uint8_t open_ms2130_edid[256] = {
 
 #ifdef BOARD_MS2130S
     /* --- Block 1: CEA-861 Extension: every video timing of the stock EDID, and this firmware's --- */
-    0x02, 0x03, 0x3C, 0xF1, /* CEA rev 3, DTD offset 60, underscan, YCbCr444/422 + Basic Audio */
-    /* Video Data Block (24 bytes: VIC 16*, 4, 63 (1080p120), 47, 31, 19, 34, 33, 32, 62, 61, 60, 5 and 20
-     * (1080i), 2, 3, 17, 1, 95, 94, 93, 100 and 98 (4096x2160 at 30 and 24)) */
-    0x57, 0x90, 0x04, 0x3F, 0x2F, 0x1F, 0x13, 0x22, 0x21, 0x20, 0x3E, 0x3D, 0x3C, 0x05, 0x14,
-    0x02, 0x03, 0x11, 0x01, 0x5F, 0x5E, 0x5D, 0x64, 0x62,
+    0x02, 0x03, 0x3D, 0xF1, /* CEA rev 3, DTD offset 61, underscan, YCbCr444/422 + Basic Audio */
+    /* Video Data Block (25 bytes: VIC 16*, 4, 63 (1080p120), 47, 31, 19, 34, 33, 32, 62, 61, 60, 5 and 20
+     * (1080i), 2, 3, 17, 1, 95, 94, 93, 100 and 98 (4096x2160 at 30 and 24),
+     * 90 (2560x1080)) */
+    0x58, 0x90, 0x04, 0x3F, 0x2F, 0x1F, 0x13, 0x22, 0x21, 0x20, 0x3E, 0x3D, 0x3C, 0x05, 0x14,
+    0x02, 0x03, 0x11, 0x01, 0x5F, 0x5E, 0x5D, 0x64, 0x62, 0x5A,
     /* Video Capability Data Block (3 bytes: QS = 1, CE + IT always underscanned) */
     0xE2, 0x00, 0x4A,
     /* Audio Data Block (4 bytes: 2ch LPCM 32/44.1/48 kHz 16-bit) */
@@ -87,8 +88,8 @@ static const __code uint8_t open_ms2130_edid[256] = {
     /* DTD #5: 2560x1440 @ 30 Hz CVT-RB (120.75 MHz, 2720x1481: DTD #2 at half the clock) */
     0x2B, 0x2F, 0x00, 0xA0, 0xA0, 0xA0, 0x29, 0x50,
     0x30, 0x20, 0x35, 0x00, 0x58, 0x54, 0x21, 0x00, 0x00, 0x1A,
-    /* Padding to 127 bytes (13 bytes) + checksum */
-    0,0,0,0,0,0,0,0,0,0,0,0,0,
+    /* Padding to 127 bytes (12 bytes) + checksum */
+    0,0,0,0,0,0,0,0,0,0,0,0,
     0x00  /* Checksum placeholder (computed on upload) */
 #else
     /* --- Block 1: CEA-861 Extension (128 bytes) --- */

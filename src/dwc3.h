@@ -93,7 +93,7 @@
 #endif
 /* EP0 IN overflow, up to 0xF7FF: chained 2nd data TRB */
 #ifdef BOARD_MS2130S
-#define DWC3_DMA_EP0_DATA2  0xF000u  /* 2 KB: four formats take 2239 B in all */
+#define DWC3_DMA_EP0_DATA2  0xF000u  /* 2 KB: four formats take 2839 B in all */
 #else
 #define DWC3_DMA_EP0_DATA2  0xF400u  /* 1 KB */
 #endif

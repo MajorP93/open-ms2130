@@ -336,6 +336,16 @@ int main(void) {
         video_stream_stop();
         CHECK((regs[0xF06C] & 6) == 6 && !(regs[0xF007] & ~0x0C) && !(regs[0xF660] & 1));
     }
+    /* 21:9 and 16:10: stored whole, one output pixel per input pixel */
+    static const uint16_t wide[][2] = {{2560, 1080}, {1920, 1200}, {1280, 800}};
+    fmt = VID_FMT_YUY2; ticks = 400000;
+    for (unsigned i = 0; i < 3; i++) {
+        unsigned w = in_w = wide[i][0], h = in_h = wide[i][1];
+        start(w, h, 166666);
+        CHECK(vid_dbg_mode == PIPE_TWO && r16(0xF614) == w && r16(0xF616) == h && r16(0xF624) == w && r16(0xF628) == h);
+        CHECK(r16(0xF642) - r16(0xF640) == w && r16(0xF646) - r16(0xF644) == h && r16(0xF65C) > 5);
+        video_stream_stop();
+    }
     /* RGB24 full scale, together with the user's picture settings; back to normal for the others */
     fmt = VID_FMT_RGB24; ticks = 400000; in_w = 1920; in_h = 1080;
     video_set_input_colorspace(HDMI_CS_RGB, 0);

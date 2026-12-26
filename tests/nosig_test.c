@@ -95,7 +95,7 @@ static void start_fmt(uint16_t w, uint16_t h, uint8_t msg, uint8_t mjpeg) {
 
 /* The UVC frame sizes (uvc.c) */
 #ifdef BOARD_MS2130S
-#define SIZES 17
+#define SIZES 20
 #else
 #define SIZES 15
 #endif
@@ -103,7 +103,7 @@ static const uint16_t sizes[SIZES][2] = {
     {1920, 1080}, {1600, 1200}, {1360, 768}, {1280, 1024}, {1280, 960}, {1280, 720}, {1024, 768}, {800, 600},
     {720, 576}, {720, 480}, {640, 480}, {640, 360}, {384, 216}, {320, 240}, {2560, 1440}
 #ifdef BOARD_MS2130S
-    , {3840, 2160}, {4096, 2160}
+    , {3840, 2160}, {4096, 2160}, {2560, 1080}, {1920, 1200}, {1280, 800}
 #endif
 };
 

@@ -1254,15 +1254,16 @@ static const char *cs_desc(const status_t *s) {
 }
 
 static void frame_dims(const status_t *s, unsigned *w, unsigned *h) {
-    /* protocol >= 9: stock's 11 sizes (>= 12: then 640x360, 384x216, 320x240; >= 14: 2560x1440);
+    /* protocol >= 9: stock's 11 sizes (>= 12: then 640x360, 384x216, 320x240; >= 14: 2560x1440 and the MS2130S sizes);
      * before: 1080p, 720p, 1024x768, 640x480 */
-    static const unsigned short sz9[17][2] = {
+    static const unsigned short sz9[20][2] = {
         {1920, 1080}, {1600, 1200}, {1360, 768}, {1280, 1024}, {1280, 960}, {1280, 720},
         {1024, 768}, {800, 600}, {720, 576}, {720, 480}, {640, 480},
-        {640, 360}, {384, 216}, {320, 240}, {2560, 1440}, {3840, 2160}, {4096, 2160}};
+        {640, 360}, {384, 216}, {320, 240}, {2560, 1440}, {3840, 2160}, {4096, 2160},
+        {2560, 1080}, {1920, 1200}, {1280, 800}};
     static const unsigned short sz8[4][2] = {{1920, 1080}, {1280, 720}, {1024, 768}, {640, 480}};
     unsigned i = s->frame_idx ? s->frame_idx - 1u : 0u;
-    unsigned n = s->proto >= 14 ? 17u : s->proto >= 12 ? 14u : 11u;
+    unsigned n = s->proto >= 14 ? 20u : s->proto >= 12 ? 14u : 11u;
     if (s->proto >= 9) { if (i >= n) i = 0; *w = sz9[i][0]; *h = sz9[i][1]; }
     else               { if (i >= 4) i = 0;  *w = sz8[i][0]; *h = sz8[i][1]; }
 }
