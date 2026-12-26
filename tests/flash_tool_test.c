@@ -135,10 +135,15 @@ static struct libusb_interface_descriptor sim_if = { .bInterfaceClass = LIBUSB_C
 static struct libusb_interface sim_ifs = { &sim_if, 1 };
 static struct libusb_config_descriptor sim_cfg = { .bNumInterfaces = 1, .interface = &sim_ifs };
 static int sim_config(libusb_device *d, struct libusb_config_descriptor **c) { (void)d; *c = &sim_cfg; return 0; }
+/* Without hotplug notifications only a new context discovers the returning card. */
+static int sim_init(libusb_context **ctx) {
+    if (ctx) *ctx = (libusb_context *)&sim_away;
+    return 0;
+}
 static ssize_t sim_list(libusb_context *c, libusb_device ***l) {
     static libusb_device *devs[4];
     int n = 0, other_rom, here = sim_listing(&other_rom);
-    (void)c;
+    if (sim_away && !c) return LIBUSB_ERROR_NO_DEVICE;
     if (other_rom) devs[n++] = (libusb_device *)&sim_ifs;
     if (here) devs[n++] = (libusb_device *)&sim_cfg;
     if (sim_twin && sim_lists > 1) devs[n++] = (libusb_device *)&sim_if;
@@ -181,7 +186,7 @@ __attribute__((unused)) static int sim_string(const void *b) { (void)b; return 0
 #define libusb_set_auto_detach_kernel_driver(h, v) (void)(h)
 #define libusb_claim_interface(h, i) 0
 #define libusb_release_interface(h, i) (void)(h)
-#define libusb_init(c) 0
+#define libusb_init sim_init
 #define libusb_exit(c) (void)0
 #define libusb_strerror(e) ((void)(e), "simulated")
 #define main flash_main

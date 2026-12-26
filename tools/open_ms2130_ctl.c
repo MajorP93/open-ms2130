@@ -641,10 +641,14 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
    A stick that cannot be opened yet (just enumerated) is not there yet. */
 static int scan_cards(const char *serial, int *roms) {
     libusb_device **list;
-    ssize_t n = libusb_get_device_list(NULL, &list);
+    /* Without hotplug events (e.g. in a container), the original context can keep
+       listing the disconnected device. A new context enumerates the current bus. */
+    libusb_context *ctx = NULL;
     int found = 0;
     *roms = 0;
-    if (n < 0) return -1;
+    if (libusb_init(&ctx) < 0) return -1;
+    ssize_t n = libusb_get_device_list(ctx, &list);
+    if (n < 0) { libusb_exit(ctx); return -1; }
     for (ssize_t i = 0; i < n; i++) {
         struct libusb_device_descriptor dd;
         libusb_device_handle *h;
@@ -662,6 +666,7 @@ static int scan_cards(const char *serial, int *roms) {
         if ((dd.idProduct != PID_MS2131 || strcmp(mf, "open-ms2130") == 0) && strcmp(sn, serial) == 0) found++;
     }
     libusb_free_device_list(list, 1);
+    libusb_exit(ctx);
     return found;
 }
 

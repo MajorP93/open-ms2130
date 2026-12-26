@@ -625,8 +625,12 @@ static int card_gone(int r) { return r == LIBUSB_ERROR_NO_DEVICE; }
 static int scan_cards(uint16_t pid, int *roms) {
     libusb_device **list;
     int same = 0;
-    ssize_t n = libusb_get_device_list(NULL, &list);
+    /* Without hotplug events (e.g. in a container), the original context can keep
+       listing the disconnected device. A new context enumerates the current bus. */
+    libusb_context *ctx = NULL;
     *roms = 0;
+    if (libusb_init(&ctx) < 0) return -1;
+    ssize_t n = libusb_get_device_list(ctx, &list);
     for (ssize_t i = 0; i < n; i++) {
         struct libusb_device_descriptor dd;
         libusb_device_handle *h;
@@ -639,7 +643,8 @@ static int scan_cards(uint16_t pid, int *roms) {
         if (!strcmp(sn, card_sn)) same++;
     }
     if (n >= 0) libusb_free_device_list(list, 1);
-    return same;
+    libusb_exit(ctx);
+    return n < 0 ? -1 : same;
 }
 
 #endif

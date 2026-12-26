@@ -79,9 +79,14 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
     return 8;
 }
 
+/* Without hotplug notifications only a new context discovers the returning card. */
+static int sim_init(libusb_context **ctx) {
+    if (ctx) *ctx = (libusb_context *)&sim_away;
+    return 0;
+}
 static ssize_t sim_list(libusb_context *c, libusb_device ***l) {
     static libusb_device *devs[8];
-    (void)c;
+    if (sim_away && !c) return LIBUSB_ERROR_NO_DEVICE;
     sim_lists++;
     if (sim_list_errors > 0) { sim_list_errors--; return LIBUSB_ERROR_IO; }
     int n = 0;
@@ -133,7 +138,7 @@ static int sim_sleep(const struct timespec *t, struct timespec *left) { (void)t;
 #define libusb_release_interface(h, i) (void)(h)
 #define libusb_get_bus_number(d) 1
 #define libusb_get_device_address(d) ((int)(intptr_t)(d))
-#define libusb_init(c) 0
+#define libusb_init sim_init
 #define libusb_exit(c) (void)0
 #define libusb_strerror(e) ((void)(e), "simulated")
 #define main ctl_main
