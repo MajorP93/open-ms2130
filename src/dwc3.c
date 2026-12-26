@@ -382,13 +382,12 @@ void dwc3_ep_bulk_in_prepare_hw_ring(void) {
     trb_ring(DWC3_DMA_VID_BUF0, DWC3_DMA_VID_BUF1, 0u);
 }
 
-void dwc3_ep_bulk_in_kick_hw_ring(uint8_t start_trb) {
+void dwc3_ep_bulk_in_kick_hw_ring(void) {
     if (bulk.ending || bulk.active) return;
 
     bulk_events(BULK_EV_LIVE);
-    /* start_trb (0 = BUF0, 1 = BUF1) must match the half the 0xF120 packetizer
-     * will fill next; the ring is TRB0 -> TRB1 -> LINK(TRB0) either way. */
-    ep_start(&bulk, DWC3_EP_BULK_IN_PHYS, 0u, start_trb ? DWC3_DMA_BULK_TRB + 16u : DWC3_DMA_BULK_TRB);
+    /* At BUF0, which the packetizer fills first too */
+    ep_start(&bulk, DWC3_EP_BULK_IN_PHYS, 0u, DWC3_DMA_BULK_TRB);
     bulk.active = 1u;
 }
 

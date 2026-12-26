@@ -463,11 +463,6 @@ progress:
     }
 }
 
-static __xdata uint16_t pkt_fill0;
-static __xdata uint16_t pkt_fill1;
-__xdata uint8_t vid_dbg_start_trb;      /* DWC3 start TRB chosen by the last video_stream_start */
-__xdata uint8_t vid_dbg_start_cnt[2]; /* starts at TRB0 / TRB1 (wrap-around) */
-
 uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_interval_100ns, uint8_t is_mjpeg) {
     uint8_t gated;
     video_set_mode(width, height, frame_interval_100ns, is_mjpeg);
@@ -539,26 +534,13 @@ again:
     wd_ticks = 0u;
     dwc3_ep_bulk_in_prepare_hw_ring();
 
-    /* 5. The 0xF120 packetizer keeps its BUF0/BUF1 ping-pong position across
-     *    0xF120=0x80 stops (neither 0xF120=0x00 nor an idle 0xF12A pulse resets it),
-     *    while DWC3 used to always restart at TRB0/BUF0. When the previous stream
-     *    stopped with BUF1 holding only its freshly stamped 12-byte header
-     *    (0xF136 == 0x000C) and BUF0 holding the previous frame's tail, the
-     *    packetizer resumes in BUF1: starting DWC3 at TRB0 then sent stale data and
-     *    wedged (0xF130 = 0, ~every other STREAMON) until a watchdog re-arm.
-     *    Start DWC3 on the half the packetizer will fill next instead.
-     *    BUF0 = 0x0000 (nothing stamped, e.g. after 1360x768 @15 or 640x480 @60) is not
-     *    "holding a tail": the packetizer fills BUF0 next. Reading it as one started DWC3 on
-     *    TRB1, and every following lower-rate stream began with a 4-byte error frame
-     *    and a VSYNC-stall bridge reset (10/10 for @15 -> @8 at High-Speed). */
-    pkt_fill0 = XREG16(0xF134);
-    pkt_fill1 = XREG16(0xF136);
-    vid_dbg_start_trb = (pkt_fill1 == 0x000Cu && pkt_fill0 > 0x000Cu) ? 1u : 0u;
-    vid_dbg_start_cnt[vid_dbg_start_trb]++;
-
+    /* 5. DWC3 and the packetizer have to start on the same half, or every frame is damaged. That is BUF0: the
+     *    flush after every stop (video_pkt_flush_begin) puts the packetizer back there. Before there was a flush
+     *    it could be BUF1, and the fill levels (0xF134, 0xF136) told which. They can't be asked: after a bridge
+     *    reset in the middle of a frame (VSYNC stall) 0xF135 can keep an old value for many streams. */
     video_streaming = 1u;
     XREG(REG_VID_PKT_CTRL) = VID_PKT_RUN;
-    dwc3_ep_bulk_in_kick_hw_ring(vid_dbg_start_trb);
+    dwc3_ep_bulk_in_kick_hw_ring();
     return 1u;
 }
 
