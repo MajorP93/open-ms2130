@@ -33,6 +33,8 @@
 #include <fcntl.h>
 #include <io.h>
 #include <sys/stat.h>
+#include <wchar.h>
+#include <wctype.h>
 #define strcasecmp _stricmp
 #else
 #include <strings.h>
@@ -244,28 +246,52 @@ static void utf8_of(const wchar_t *w, char *out, int n) {
     if (!WideCharToMultiByte(CP_UTF8, 0, w, -1, out, n, NULL, NULL)) out[0] = 0;
 }
 
-/* The length and ID of the feature report of the HID collection behind h, 0 = it has none
- * that holds 8 bytes */
-static unsigned feature_shape(HANDLE h, uint8_t *id) {
+/* The length and ID of the feature report of the HID collection behind h. 0 = the collection
+ * has no feature report that holds 8 bytes, so it is not the one to use. -1 = Windows did not
+ * say: the caller must not go on as if the collection were not there. */
+static int feature_shape(HANDLE h, uint8_t *id) {
     PHIDP_PREPARSED_DATA pp;
     HIDP_CAPS caps;
-    HIDP_VALUE_CAPS v[8];
-    HIDP_BUTTON_CAPS b[8];
-    USHORT nv = 8, nb = 8;
-    unsigned len = 0;
-    if (!HidD_GetPreparsedData(h, &pp)) return 0;
-    if (HidP_GetCaps(pp, &caps) == HIDP_STATUS_SUCCESS && caps.FeatureReportByteLength >= 9
-        && caps.FeatureReportByteLength <= REPORT_MAX) {
-        len = caps.FeatureReportByteLength;
-        *id = 0;
-        /* Both calls also succeed with "buffer too small" when there are more than 8 */
-        if (caps.NumberFeatureValueCaps && HidP_GetValueCaps(HidP_Feature, v, &nv, pp) != HIDP_STATUS_INVALID_PREPARSED_DATA && nv)
+    int len = -1;
+    if (!HidD_GetPreparsedData(h, &pp)) return -1;
+    if (HidP_GetCaps(pp, &caps) != HIDP_STATUS_SUCCESS) {
+        /* len stays -1 */
+    } else if (caps.FeatureReportByteLength < 9 || caps.FeatureReportByteLength > REPORT_MAX) {
+        len = 0;
+    } else if (caps.NumberFeatureValueCaps) {
+        USHORT n = caps.NumberFeatureValueCaps;
+        HIDP_VALUE_CAPS *v = calloc(n, sizeof *v);
+        if (v && HidP_GetValueCaps(HidP_Feature, v, &n, pp) == HIDP_STATUS_SUCCESS && n) {
             *id = v[0].ReportID;
-        else if (caps.NumberFeatureButtonCaps && HidP_GetButtonCaps(HidP_Feature, b, &nb, pp) != HIDP_STATUS_INVALID_PREPARSED_DATA && nb)
+            len = caps.FeatureReportByteLength;
+        }
+        free(v);
+    } else if (caps.NumberFeatureButtonCaps) {
+        USHORT n = caps.NumberFeatureButtonCaps;
+        HIDP_BUTTON_CAPS *b = calloc(n, sizeof *b);
+        if (b && HidP_GetButtonCaps(HidP_Feature, b, &n, pp) == HIDP_STATUS_SUCCESS && n) {
             *id = b[0].ReportID;
+            len = caps.FeatureReportByteLength;
+        }
+        free(b);
+    } else {
+        *id = 0;                /* only padding in it: nothing more to ask, and no ID known */
+        len = caps.FeatureReportByteLength;
     }
     HidD_FreePreparsedData(pp);
     return len;
+}
+
+/* The USB ID in a device path ("...vid_345f&pid_2131..."), for a device that does not answer */
+static int path_ids(const wchar_t *path, unsigned *vid, unsigned *pid) {
+    wchar_t low[sizeof "vid_0000&pid_0000"];
+    for (; *path; path++) {
+        size_t i;
+        for (i = 0; i < sizeof "vid_0000&pid_0000" - 1 && path[i]; i++) low[i] = (wchar_t)towlower((wint_t)path[i]);
+        low[i] = 0;
+        if (swscanf(low, L"vid_%4x&pid_%4x", vid, pid) == 2) return 1;
+    }
+    return 0;
 }
 
 static void close_card(void) {
@@ -283,7 +309,7 @@ static int open_card(const char *serial) {
     GUID guid;
     SP_DEVICE_INTERFACE_DATA ifd = { .cbSize = sizeof ifd };
     SP_DEVICE_INTERFACE_DETAIL_DATA_W *pick = NULL;
-    int count = 0, err = 0;
+    int count = 0, err = 0, unsure = 0;
     HidD_GetHidGuid(&guid);
     HDEVINFO set = SetupDiGetClassDevsW(&guid, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (set == INVALID_HANDLE_VALUE) {
@@ -297,7 +323,7 @@ static int open_card(const char *serial) {
         wchar_t w[128];
         char mf[64] = "", name[64] = "", sn[64] = "";
         uint8_t id = 0;
-        unsigned len;
+        int len;
         DWORD need = 0;
         if (!SetupDiEnumDeviceInterfaces(set, NULL, &guid, i, &ifd)) {
             if (GetLastError() != ERROR_NO_MORE_ITEMS) err = last_error();
@@ -309,10 +335,21 @@ static int open_card(const char *serial) {
         if (!SetupDiGetDeviceInterfaceDetailW(set, &ifd, d, need, NULL, NULL)) { err = last_error(); free(d); break; }
         /* No access rights: enough for the attribute and string queries, and never refused */
         HANDLE h = CreateFileW(d->DevicePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-        if (h == INVALID_HANDLE_VALUE || !HidD_GetAttributes(h, &a) || !find_card(a.VendorID, a.ProductID, &c)
-            || !(len = feature_shape(h, &id))) {
+        if (h == INVALID_HANDLE_VALUE || !HidD_GetAttributes(h, &a)) {
+            /* Not answering. If its path says it is a card, it must not be left out of the
+             * count: another card would then look like the only one. */
+            unsigned vid, pid;
+            if (path_ids(d->DevicePath, &vid, &pid) && find_card((uint16_t)vid, (uint16_t)pid, &c)) unsure = 1;
+            len = 0;
+        } else if (!find_card(a.VendorID, a.ProductID, &c)) {
+            len = 0;
+        } else if ((len = feature_shape(h, &id)) < 0) {
+            unsure = 1;
+        }
+        if (len <= 0) {
             if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
             free(d);
+            if (unsure) break;
             continue;
         }
         if (HidD_GetManufacturerString(h, w, sizeof w)) utf8_of(w, mf, sizeof mf);
@@ -324,11 +361,17 @@ static int open_card(const char *serial) {
         pick = d;
         card = c;
         feat_id = id;
-        feat_len = len;
+        feat_len = (unsigned)len;
     }
     SetupDiDestroyDeviceInfoList(set);
     if (err) {
         fprintf(stderr, "Cannot list HID devices: %s\n", usb_strerror(err));
+        free(pick);
+        return -1;
+    }
+    if (unsure) {
+        fprintf(stderr, "A card is connected that Windows gives no HID report details for, so it is not certain\n"
+                        "which card would be used. Nothing was opened. Unplug the other cards or replug this one.\n");
         free(pick);
         return -1;
     }
