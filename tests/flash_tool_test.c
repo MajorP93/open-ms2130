@@ -1,5 +1,10 @@
 /* SPDX-License-Identifier: MIT */
-/* tools/open_ms2130_flash.c against simulated cards: libusb is replaced by the functions below. */
+/*
+ * tools/open_ms2130_flash.c against simulated cards: libusb is replaced by the functions below.
+ * With -DFLASH_SIM_HIDCLASS the tool is built as for Windows, and the test is the HID class
+ * driver in between: reports must fit the card's report descriptor, and there are no vendor
+ * requests. Every check has to come out the same, over the slow protocol alone.
+ */
 #include <libusb.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -12,6 +17,8 @@ static int sim_fast, sim_break, sim_erases, sim_writes, sim_last_page;
 static uint8_t sim_flash[0x20000], page_buf[256];
 static unsigned page_no, page_pos;
 static int sim_keep, sim_busy, sim_early;
+static int sim_old;         /* open-ms2130 from before it knew the report ID in front */
+static int sim_vendor_reqs;
 
 static int sim_s(void) { return sim_vid == 0x345F && (sim_pid == 0x2132 || sim_pid == 1); }
 static void sim_erase(void) {
@@ -36,6 +43,7 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
     (void)h; (void)timeout;
     if (index != 4) return LIBUSB_ERROR_PIPE;
     if ((type & 0x60) == 0x40) {
+        sim_vendor_reqs++;
         if (!sim_fast) return LIBUSB_ERROR_PIPE;
         switch (req) {
             case 1:
@@ -48,14 +56,20 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
         }
         return LIBUSB_ERROR_PIPE;
     }
-    unsigned id = sim_s() ? 1 : 0;              /* the report ID only on the S chips */
+    /* the report ID on the S chips, and on open-ms2130 for a host that sends or asks for 9 bytes */
+    unsigned id = sim_s() || (sim_fast && len > 8) ? 1 : 0;
+    if (sim_old) {                              /* takes the ID for the op code, answers 8 bytes */
+        if (type & 0x80) memset(d, 0, len);
+        return len;
+    }
     if (type & 0x80) {
         if (len < 8 + id) return LIBUSB_ERROR_PIPE;
         memset(d, 0, len);
+        d[0] = (uint8_t)id;
         memcpy(d + id, resp, 8);
         return len;
     }
-    if (len != 8 + id) return LIBUSB_ERROR_PIPE;
+    if (len != 8 + id || (!sim_s() && id && d[0] != 1)) return LIBUSB_ERROR_PIPE;
     d += id;
     if (d[0] == 0xFE) {
         sim_erase();
@@ -76,6 +90,7 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
     return len;
 }
 
+#ifndef FLASH_SIM_HIDCLASS
 static struct libusb_interface_descriptor sim_if = { .bInterfaceClass = LIBUSB_CLASS_HID, .bInterfaceNumber = 4 };
 static struct libusb_interface sim_ifs = { &sim_if, 1 };
 static struct libusb_config_descriptor sim_cfg = { .bNumInterfaces = 1, .interface = &sim_ifs };
@@ -91,6 +106,7 @@ static int sim_desc(libusb_device *d, struct libusb_device_descriptor *dd) {
     return 0;
 }
 static int sim_open(libusb_device *d, libusb_device_handle **h) { *h = (libusb_device_handle *)d; return 0; }
+#endif
 
 /* Advance the erase timeout without waiting 15 seconds in the test. */
 static int sim_clock(clockid_t id, struct timespec *t) {
@@ -116,10 +132,39 @@ static int sim_clock(clockid_t id, struct timespec *t) {
 #define libusb_release_interface(h, i) (void)(h)
 #define libusb_init(c) 0
 #define libusb_exit(c) (void)0
-#define libusb_strerror(e) "simulated"
+#define libusb_strerror(e) ((void)(e), "simulated")
 #define main flash_main
 #include "../tools/open_ms2130_flash.c"
 #undef main
+
+#ifdef FLASH_SIM_HIDCLASS
+static int sim_bad_reports;
+
+/* What the card's report descriptor says: open-ms2130 and the S chips have report ID 1, the
+ * stock firmware and ROM loader of the MS2130 / MS2131 have none */
+static uint8_t sim_report_id(void) { return sim_s() || sim_fast || sim_old; }
+
+static int usb_init(void) { return 0; }
+static void close_card(void) {}
+static const char *usb_strerror(int r) { (void)r; return "simulated"; }
+
+static int open_card(const char *serial) {
+    (void)serial;
+    if (!find_card(sim_vid, sim_pid, &card)) return -1;
+    feat_id = sim_report_id();
+    feat_len = 9;
+    return 0;
+}
+
+/* As hidclass.sys: refuse what does not fit the descriptor, leave a report ID of 0 off the wire */
+static int os_feature(int get, uint8_t *b, unsigned len, unsigned timeout) {
+    unsigned skip = sim_report_id() ? 0 : 1;
+    if (len != 9 || b[0] != sim_report_id()) { sim_bad_reports++; return -87; }
+    int r = sim_transfer(NULL, get ? 0xA1 : 0x21, get ? 1 : 9, (uint16_t)(0x0300 | b[0]), 4, b + skip,
+                         (uint16_t)(len - skip), timeout);
+    return r == (int)(len - skip) ? 0 : r < 0 ? r : ERR_IO;
+}
+#endif
 
 static int failed;
 static FILE *report;
@@ -152,7 +197,7 @@ static void make_image(uint16_t pid, int s, unsigned code_len) {
 
 static void make_card(uint16_t vid, uint16_t pid, int fast) {
     sim_vid = vid; sim_pid = sim_board = pid; sim_fast = fast;
-    sim_keep = sim_busy = sim_early = 0;
+    sim_keep = sim_busy = sim_early = sim_old = 0;
     sim_break = sim_erases = sim_writes = 0;
     memset(sim_flash, 0x55, sizeof sim_flash);
 }
@@ -166,10 +211,32 @@ static int run(const char *board, const char *flag) {
     if (board) { argv[argc++] = (char *)"-b"; argv[argc++] = (char *)board; }
     if (flag) argv[argc++] = (char *)flag;
     argv[argc++] = name;
+#ifndef FLASH_SIM_HIDCLASS
     devh = NULL;
+#endif
     optind = 1;
     return flash_main(argc, argv);
 }
+
+#ifdef FLASH_SIM_HIDCLASS
+static uint8_t backup_data[FLASH_LEN + 1];
+static size_t backup_len;
+
+/* -r to a file that is not there yet; backup_len = 0 when none was made */
+static int backup(void) {
+    char *argv[] = { (char *)"flash", (char *)"-r", name };
+    FILE *f;
+    remove(name);
+    optind = 1;
+    int r = flash_main(3, argv);
+    backup_len = 0;
+    if ((f = fopen(name, "rb"))) {
+        backup_len = fread(backup_data, 1, sizeof backup_data, f);
+        fclose(f);
+    }
+    return r;
+}
+#endif
 
 #define UNTOUCHED() (sim_erases == 0 && sim_writes == 0)
 #define WRITTEN()   (sim_erases == 1 && !memcmp(sim_flash, file, file_len))
@@ -285,7 +352,28 @@ int main(void) {
     make_card(VID, 0x2130, 0);
     sim_break = 100;
     CHECK(run(NULL, NULL) == 1 && sim_flash[0] == 0xFF);
+
+#ifdef FLASH_SIM_HIDCLASS
+    /* all of the above went through reports the driver accepts, and nothing else */
+    CHECK(!sim_bad_reports && !sim_vendor_reqs);
+
+    /* firmware that can't be reached through the driver: no erase, no backup of zeros */
+    make_image(0x2130, 0, 0xD0A2);
+    make_card(VID, 0x2130, 0);
+    sim_old = 1;
+    CHECK(run(NULL, NULL) == 1 && UNTOUCHED());
+    CHECK(run(NULL, "-v") == 1 && UNTOUCHED());
+    CHECK(backup() == 1 && !backup_len);
+    /* a backup comes out whole, and never goes over an existing file */
+    make_card(VID, 0x2131, 1);
+    CHECK(backup() == 0 && backup_len == FLASH_LEN && !memcmp(backup_data, sim_flash, FLASH_LEN));
+    optind = 1;
+    CHECK(flash_main(3, (char *[]){ (char *)"flash", (char *)"-r", name }) == 1);
+    CHECK(!sim_bad_reports && !sim_vendor_reqs);
+#else
+    CHECK(sim_vendor_reqs);
+#endif
     remove(name);
-    if (!failed) fputs("flash tool: all tests passed\n", report);
+    if (!failed) fputs(HID_ONLY ? "flash tool, HID only: all tests passed\n" : "flash tool: all tests passed\n", report);
     return failed;
 }
