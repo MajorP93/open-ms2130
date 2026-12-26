@@ -224,7 +224,7 @@ static unsigned wedged_polls(unsigned n) {
 }
 static void pll_test(void) {
     double t_was = t;
-    tmds = 148500e3; acr_cts_ = 148500; acr_n_ = 6144;
+    tmds = 148500e3; htot = 2200; vtot = 1125; k_px = 1; acr_cts_ = 148500; acr_n_ = 6144;
 #ifdef BOARD_MS2131
     /* up to 48 kHz: one setting in every TMDS band (04/40 disturbed the audio at 480p) */
 #define LOW_BAND_05 0x06
