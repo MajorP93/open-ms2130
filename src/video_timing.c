@@ -588,6 +588,18 @@ void video_apply_frc_drop(void) {
     wd_frame_ticks = (uint8_t)(match_tout / 1200000uL + 1uL);
 }
 
+/* The input of a running stream can now fill 2560x1440 at 50 or 60 fps, but the stream started without (a console's
+ * 24 or 30 Hz film) or with the clocks for 50. Only a start can set them: the watchdog starts it again */
+static void clocks_recheck(void) {
+    static __xdata uint8_t sd, usb;
+    sd = sd_level;
+    usb = usb_level;
+    video_want_fast(cur_out_w);
+    if (sd_level == SDRAM_273 && (sd != SDRAM_273 || usb < usb_level)) wd_dbg_force = 2u;
+    sd_level = sd;
+    usb_level = usb;
+}
+
 void video_update_framerate(void) {
     uint8_t f006_changed;
     if (!video_streaming) return;
@@ -597,6 +609,7 @@ void video_update_framerate(void) {
     video_compute_matched_timing();
     usb_hid_poll();                          /* the DWC3 event buffer lasts ~5 ms at 2560x1440 */
     if (!video_streaming) return;
+    clocks_recheck();
     if (match_f006 != cur_f006 || match_htot != cur_htot || match_vtot != cur_vtot) {
         f006_changed = (match_f006 != cur_f006) ? 1u : 0u;
         cur_f006 = match_f006;
