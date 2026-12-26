@@ -126,7 +126,8 @@ static int sim_clock(clockid_t id, struct timespec *t) {
 #define libusb_get_device_descriptor sim_desc
 #define libusb_open sim_open
 #define libusb_close(h) (void)(h)
-#define libusb_get_string_descriptor_ascii(h, i, b, n) (void)(b)
+__attribute__((unused)) static int sim_string(const void *b) { (void)b; return 0; }
+#define libusb_get_string_descriptor_ascii(h, i, b, n) sim_string(b)
 #define libusb_set_auto_detach_kernel_driver(h, v) (void)(h)
 #define libusb_claim_interface(h, i) 0
 #define libusb_release_interface(h, i) (void)(h)
