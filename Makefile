@@ -116,6 +116,16 @@ flash-test: tests/flash_tool_test.c tools/open_ms2130_flash.c | $(B)
 	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -DFLASH_SIM_HIDCLASS tests/flash_tool_test.c -o $(B)/flash_tool_hid_test $$(pkg-config --cflags libusb-1.0)
 	$(B)/flash_tool_hid_test
 
+# The Windows build's choice of a card: its real _WIN32 code against a simulated Windows API
+# (tests/fakewin), for the cases no test machine has, like a card Windows gets no details from.
+# Not on Windows, where the real headers are in the way.
+ifneq ($(OS),Windows_NT)
+flash-test: flash-win-select-test
+endif
+flash-win-select-test: tests/flash_win_select_test.c tools/open_ms2130_flash.c $(wildcard tests/fakewin/*.h) | $(B)
+	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -Itests/fakewin tests/flash_win_select_test.c -o $(B)/flash_win_select_test
+	$(B)/flash_win_select_test
+
 # Host-side telemetry CLI. Linux/macOS: needs libusb-1.0 development files. Windows: no libusb,
 # it uses the Windows HID driver (hid.dll); `make ctl` in MSYS2, or cross-compile with
 # `make ctl-win` (mingw-w64; or WIN_CC="zig cc -target x86_64-windows-gnu"). One static .exe.
@@ -171,5 +181,5 @@ test: tests/usb_hid_test.c src/usb_hid.c $(B)/fw_version.h
 clean:
 	rm -rf build build-ms2131
 
-.PHONY: all verify flash flash-tool flash-tool-win flash-test ctl ctl-win ctl-test ctl-win-test test clean FORCE
+.PHONY: all verify flash flash-tool flash-tool-win flash-test flash-win-select-test ctl ctl-win ctl-test ctl-win-test test clean FORCE
 FORCE:

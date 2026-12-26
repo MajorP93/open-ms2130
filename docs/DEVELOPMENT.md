@@ -175,7 +175,7 @@ Run `make ctl-win-test` with MinGW and Wine, or `make ctl-win-test WINE=` in MSY
 - **The card is held for the whole run.** It is opened without sharing (an open handle of another program makes that fail, and the tool stops before it sends anything), and the named mutex of the section above is taken once and kept until the end.
 - **A check before anything else.** Firmware that doesn't know the framing answers with zeros. The tool reads the first 8 bytes of the flash first and refuses a card that returns only zeros, so that it neither saves a backup of zeros nor erases a card it can't read.
 
-`make flash-test` runs the simulated cards twice: with libusb replaced, and with `-DFLASH_SIM_HIDCLASS`, where the tool is built as for Windows and the test plays the HID class driver (reports must match the descriptor, no vendor requests). It runs on Linux and needs no Wine. The Win32 calls themselves (SetupAPI listing, `CreateFileW`, the feature report ioctls, the mutex) are only compiled, not run.
+`make flash-test` runs the simulated cards twice: with libusb replaced, and with `-DFLASH_SIM_HIDCLASS`, where the tool is built as for Windows and the test plays the HID class driver (reports must match the descriptor, no vendor requests). It runs on Linux and needs no Wine. The Win32 calls themselves (SetupAPI listing, `CreateFileW`, the feature report ioctls, the mutex) are only compiled, not run. It also runs `tests/flash_win_select_test.c`: the Windows build's listing and choice of a card (`open_card()`, `feature_shape()`), compiled on Linux against a simulated Windows API (`tests/fakewin/`), for cases no test machine has, such as a card Windows returns no report details for.
 
 ### Key Live-Debug Registers
 
