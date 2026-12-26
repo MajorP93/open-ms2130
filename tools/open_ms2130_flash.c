@@ -354,8 +354,12 @@ static int open_card(const char *serial) {
         }
         if (HidD_GetManufacturerString(h, w, sizeof w)) utf8_of(w, mf, sizeof mf);
         if (HidD_GetProductString(h, w, sizeof w)) utf8_of(w, name, sizeof name);
-        if (serial && HidD_GetSerialNumberString(h, w, sizeof w)) utf8_of(w, sn, sizeof sn);
+        /* With -s, a card that does not give its serial number could be the one that was asked
+         * for, or the second of two with that number: not to be left out either */
+        if (serial && !HidD_GetSerialNumberString(h, w, sizeof w)) unsure = 2;
+        else if (serial) utf8_of(w, sn, sizeof sn);
         CloseHandle(h);
+        if (unsure) { free(d); break; }
         fprintf(stderr, "%s: %s %s\n", c.board ? c.board->name : "ROM loader", mf, name);
         if ((serial && strcmp(serial, sn)) || (count++, pick)) { free(d); continue; }
         pick = d;
@@ -370,8 +374,11 @@ static int open_card(const char *serial) {
         return -1;
     }
     if (unsure) {
-        fprintf(stderr, "A card is connected that Windows gives no HID report details for, so it is not certain\n"
-                        "which card would be used. Nothing was opened. Unplug the other cards or replug this one.\n");
+        fprintf(stderr, unsure == 2
+            ? "A card is connected that Windows gives no serial number for, so it is not certain which\n"
+              "card -s means. Nothing was opened. Unplug the other cards or replug this one.\n"
+            : "A card is connected that Windows gives no HID report details for, so it is not certain\n"
+              "which card would be used. Nothing was opened. Unplug the other cards or replug this one.\n");
         free(pick);
         return -1;
     }

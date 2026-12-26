@@ -44,7 +44,7 @@ struct sim_dev {
     USHORT feat_len;            /* FeatureReportByteLength: the ID byte and the data, 0 = no feature report */
     USHORT nvalue, nbutton;
     uint8_t report_id;
-    int no_create, no_attr, no_pp, no_caps;     /* the query that fails */
+    int no_create, no_attr, no_pp, no_caps, no_serial; /* the query that fails */
     NTSTATUS list_status;       /* what the value / button caps lists return, 0 = as Windows */
     int busy;                   /* another program has it open */
 };
@@ -198,7 +198,10 @@ static BOOLEAN get_string(const wchar_t *s, void *buf, ULONG len) {
 }
 BOOLEAN HidD_GetManufacturerString(HANDLE h, void *buf, ULONG len) { return get_string(dev_of(h)->mf, buf, len); }
 BOOLEAN HidD_GetProductString(HANDLE h, void *buf, ULONG len) { return get_string(dev_of(h)->product, buf, len); }
-BOOLEAN HidD_GetSerialNumberString(HANDLE h, void *buf, ULONG len) { return get_string(dev_of(h)->serial, buf, len); }
+BOOLEAN HidD_GetSerialNumberString(HANDLE h, void *buf, ULONG len) {
+    if (dev_of(h)->no_serial) return FALSE;
+    return get_string(dev_of(h)->serial, buf, len);
+}
 
 NTSTATUS HidP_GetCaps(PHIDP_PREPARSED_DATA pp, HIDP_CAPS *caps) {
     if (pp->dev->no_caps) return HIDP_STATUS_INVALID_PREPARSED_DATA;
@@ -370,6 +373,33 @@ int main(void) {
         devs[0].serial = devs[1].serial = L"AAAA";      /* as stock cards are */
         CHECK(SEVERAL(try_open("AAAA")));
         done();
+        /* ... and when one of the two does not give its serial number, the other is not "the
+         * one with that number": nothing is opened. Without -s nothing depends on the number. */
+        for (int q = 0; q < 2; q++) {
+            ndevs = 2;
+            devs[q].no_serial = 1;
+            CHECK(UNSURE(try_open("AAAA")) && SAID("no serial number"));
+            done();
+            ndevs = 2;
+            CHECK(SEVERAL(try_open(NULL)));
+            done();
+            devs[q].no_serial = 0;
+        }
+        /* the same with different numbers: the silent one could be the one that was asked for */
+        ndevs = 2;
+        devs[0].serial = L"AAAA"; devs[1].serial = L"BBBB";
+        devs[1].no_serial = 1;
+        CHECK(UNSURE(try_open("AAAA")));
+        done();
+        /* a foreign device that gives no serial number is not asked */
+        ndevs = 1;
+        devs[0].no_serial = 0;
+        {
+            struct sim_dev *f = add(L"\\\\?\\hid#vid_046d&pid_c52b#7&1&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}", 0x046D, 0xC52B, NULL);
+            f->no_serial = 1;
+            CHECK(try_open("AAAA") == 0 && rw_opens == 1);
+            done();
+        }
     }
 
     /*
