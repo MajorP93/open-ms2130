@@ -227,6 +227,7 @@ typedef struct {
 static __xdata ep_xfer_t bulk;
 static __xdata ep_xfer_t isoch;
 static __xdata uint8_t bulk_clearstall_pending;
+static __xdata uint32_t bulk_p0;         /* DEPCFG parameter 0 of the bulk endpoint */
 
 static void ep_reset(__xdata ep_xfer_t *x) {
     x->active = 0u;
@@ -285,9 +286,24 @@ void dwc3_ep_bulk_in_cfg(uint16_t mps, uint8_t max_burst) {
      * DEPCFG: EPType=2 (Bulk, bits 2:1), MPS=[13:3], FIFONum=1 ([21:17]), BrstSiz=[25:22]
      * p1: XferCompleteEn (bit 8) | XferNotReadyEn (bit 10) | EPCmdCmpltEn (bit 13) | USB EP num
      */
-    ep_in_cfg(DWC3_EP_BULK_IN_PHYS, mps, (2uL << 1) | (1uL << 17) | ((uint32_t)(max_burst & 0x0Fu) << 22),
-              (1uL << 8) | (1uL << 10) | (1uL << 13));
+    bulk_p0 = (2uL << 1) | (1uL << 17) | ((uint32_t)(max_burst & 0x0Fu) << 22);
+    ep_in_cfg(DWC3_EP_BULK_IN_PHYS, mps, bulk_p0, (1uL << 8) | (1uL << 10) | (1uL << 13));
+    bulk_p0 |= ((uint32_t)mps << 3) | (2uL << 30);   /* Modify, for bulk_events() */
     dwc3_ep_bulk_in_reset_state();
+}
+
+/*
+ * XferNotReadyEn (bit 10) of the idle bulk endpoint, everything else unchanged. The event says that the host
+ * waits for data: it starts a stream. While the packetizer feeds the endpoint it came for nearly every payload
+ * and meant nothing: ~6000 per second at 2560x1440. A main loop busy for some ms then found the 64-entry event
+ * buffer full, and with EP 0 events lost USB can be dead until a replug. Only while no transfer runs: changed
+ * during one, no more data came.
+ */
+#define BULK_EV_IDLE  0x2500u     /* parameter 1, bits 15:0: XferComplete, XferNotReady, EPCmdCmplt */
+#define BULK_EV_LIVE  0x2100u     /* without XferNotReady */
+static void bulk_events(uint16_t ev) {
+    cfg_p1 = ((uint32_t)DWC3_EP_BULK_IN_PHYS << 25) | ev;
+    dwc3_ep_cmd(DWC3_EP_BULK_IN_PHYS, DWC3_DEPCMD_DEPCFG, bulk_p0, cfg_p1, 0uL);
 }
 
 void dwc3_ep_isoch_in_cfg(uint16_t mps, uint8_t binterval) {
@@ -350,6 +366,8 @@ void dwc3_ep_bulk_in_clear_halt(void) {
 void dwc3_ep_bulk_in_on_cmd_complete(void) {
     if (!bulk.ending) return;
     bulk.ending = 0u;
+    /* Before CLEARSTALL, which makes the core report again that the host waits: that starts the next stream */
+    bulk_events(BULK_EV_IDLE);
     if (bulk_clearstall_pending) {
         bulk_clearstall_pending = 0u;
         dwc3_ep_cmd0(DWC3_EP_BULK_IN_PHYS, DWC3_DEPCMD_CLEARSTALL);
@@ -367,6 +385,7 @@ void dwc3_ep_bulk_in_prepare_hw_ring(void) {
 void dwc3_ep_bulk_in_kick_hw_ring(uint8_t start_trb) {
     if (bulk.ending || bulk.active) return;
 
+    bulk_events(BULK_EV_LIVE);
     /* start_trb (0 = BUF0, 1 = BUF1) must match the half the 0xF120 packetizer
      * will fill next; the ring is TRB0 -> TRB1 -> LINK(TRB0) either way. */
     ep_start(&bulk, DWC3_EP_BULK_IN_PHYS, 0u, start_trb ? DWC3_DMA_BULK_TRB + 16u : DWC3_DMA_BULK_TRB);
@@ -450,8 +469,33 @@ void dwc3_set_address(uint8_t addr) {
     dwc3_reg_write(DWC3_DCFG, dcfg);
 }
 
-/* PLL1: 250 MHz USB3 clock */
-static const __code uint8_t pll1_cfg[6] = { 0x02, 0x01, 0x2E, 0xF2, 0x02, 0x00 };
+/*
+ * PLL1: the clock of the USB core's bus and SRAM and of the 0xF120 packetizer (not of the USB link: that has
+ * its own). Fout = 24 MHz / 3 x N / 3 with N - 1 = 0xD113 << 1 | 0xD112: stock N = 94 = 250.7 MHz.
+ * The packetizer moves 1.527 B per clock, so this is what limits a video stream: 383 MB/s at 250.7 MHz, 429 at
+ * 283, 452 at 309, and from 320 MHz on the 458 MB/s that the USB link takes.
+ */
+#define PLL1_N_LOW   0x01u               /* 0xD112 */
+#define PLL1_N_250   0x2Eu               /* 0xD113 */
+#define PLL1_N_320   0x3Bu
+static const __code uint8_t pll1_cfg[6] = { 0x02, PLL1_N_LOW, PLL1_N_250, 0xF2, 0x02, 0x00 };
+__xdata uint8_t usb_dbg_pll1_n = PLL1_N_320;   /* 0xD113 of the fast clock: MHz = 16 x (n + 1) / 3 */
+
+/* 1 = the fast bus clock, 0 = the normal one. Works with USB up and transfers running: the PLL stays locked
+ * and is moved in steps of 5.3 MHz, so it doesn't overshoot */
+void dwc3_bus_clock(uint8_t fast) {
+    uint8_t to = fast ? usb_dbg_pll1_n : PLL1_N_250;
+    uint8_t n = XREG(0xD113);
+    while (n != to) {
+        if (n < to) n++; else n--;
+        XREG(0xD113) = n;
+        delay_10us(5u);
+    }
+}
+
+uint8_t dwc3_bus_is_fast(void) {
+    return XREG(0xD113) != PLL1_N_250;
+}
 
 static void ms2130_dwc3_sram_init(void) {
     /* Pre-stamp video UVC ping-pong headers & zero audio ping-pong buffers */
@@ -466,7 +510,7 @@ static void ms2130_dwc3_sram_init(void) {
 void dwc3_core_init(void) {
     uint32_t r;
 
-    /* 1. Power up & lock USB3 250 MHz PLL1, enable USB3 clocks & PHY wrappers */
+    /* 1. Power up & lock PLL1 (250 MHz), enable USB3 clocks & PHY wrappers */
     pll_start(0xD110u, 0x01u, 0x04u, pll1_cfg);
     REG_CLK_SYS0 &= (uint8_t)~0x04;
     REG_CLK_USB0 |= 0x40;

@@ -6,9 +6,10 @@
  * works while UVC video / UAC audio are streaming. Build: `make ctl`.
  *
  *   open-ms2130-ctl [-s SERIAL | -i INDEX] [status|watch [ms]|json|list|flash|version|
- *                   latency [low|tearfree] [--save]|pillarbox [on|off] [--save]|settings [reset]|
+ *                   latency [low|tearfree|extreme] [--save]|pillarbox [on|off] [--save]|settings [reset]|
  *                   usb2 [on|off]|hpd [always|on-stream] [--save]|fit [on|off] [--save]|
  *                   first-copy [on|off] [--save]|fast-sdram [on|off] [--save]|
+ *                   fast-usb [on|off] [--save]|
  *                   hdr [on|off] [--save]|
  *                   blank [off|on|COLOUR] [--out|--capture] [--mute]|pattern [off|NAME]|
  *                   jack-level [DB|mute] [--save]|
@@ -55,12 +56,13 @@
 #define BUILD_RELOAD 0x04        /* status page 4 d4: this firmware can do it */
 #define VID_ROM 0x534d           /* the mask ROM's own USB device, which a card with an invalid image starts as */
 #define PID_ROM 0x2130
-#define CFG_LOW_LATENCY 0x01
+#define CFG_LOW_LATENCY 0x01   /* 0 = tearfree, 1 = low, protocol >= 20: 2 = extreme */
 #define CFG_PILLARBOX 0x02
 #define CFG_FORCE_USB2 0x03 /* live = this boot's link mode (read-only); saved = next boot */
 #define CFG_HPD_ON_STREAM 0x04 /* protocol >= 10: 1 = HPD high only while a UVC/UAC stream is open */
 #define CFG_FIT 0x05           /* protocol >= 11: 1 = fit over-budget inputs, 0 = OUT OF RANGE */
 #define CFG_FAST_SDRAM 0x09    /* protocol >= 16: 1 = 282 MHz SDRAM clock at 2560x1440 (low latency) */
+#define CFG_FAST_USB 0x0C      /* protocol >= 20: 1 = 320 MHz USB bus clock at 2560x1440 YUY2 (low latency) */
 #define CFG_FIRST_COPY 0x06    /* protocol >= 15: 1 = first-copy search at 2560x1440 (low latency) */
 #define CFG_HDR 0x07           /* MS2131: 1 = pass the monitor's HDR support on to the source */
 #define CFG_OUT_LEVEL 0x08     /* MS2131 with a codec: output jack level, 0x7F = +6 dB, 1 dB steps */
@@ -93,9 +95,11 @@ typedef struct {
     /* protocol >= 2 */
     uint32_t jpeg_last, jpeg_avg, jpeg_peak;
     uint8_t sdram_clock;      /* protocol >= 16: b1..0 = 180/210/282 MHz/unknown, b6 = tested for 282 at boot, b7 = passed */
+    uint8_t usb_fast;         /* protocol >= 20: 1 = the USB bus clock is at 320 MHz now */
     uint8_t pclk_div, hw_live;
     uint16_t htot, vtot;
     /* protocol >= 4 */
+    uint8_t extreme;          /* protocol >= 20: the latency setting is extreme (low_latency is 1 as well) */
     uint8_t low_latency, build_flags; /* build_flags: b0 git dirty, b1 git ID valid */
     /* protocol >= 6: b0..1 live EDID source, b2 saved EDID present, b3 HPD pulse active;
      * protocol >= 10: b4 HPD policy on-stream, b5 HPD high now */
@@ -712,6 +716,13 @@ static const char *saved_name(uint8_t v, const char *on, const char *off) {
     return v == SAVED_UNSET ? "not saved (built-in default)" : v ? on : off;
 }
 
+#define LAT_LOW_DESC "low (single-buffer, can tear)"
+#define LAT_TF_DESC "tearfree (double-buffer)"
+#define LAT_EX_DESC "extreme (low, with first-copy, fast-sdram and fast-usb on)"
+static const char *latency_saved(uint8_t v) {
+    return v == 2 ? LAT_EX_DESC : saved_name(v, LAT_LOW_DESC, LAT_TF_DESC);
+}
+
 /*
  * latency/pillarbox: no value = show live and saved; a value sets the live setting; --save
  * also stores it (or, with no value, the current live one) as the boot default.
@@ -889,6 +900,56 @@ static int setting_cmd(uint8_t key, const char *on_word, const char *off_word, c
     return 0;
 }
 
+/* These switches keep their own values even while extreme forces them on. */
+static int latency_option_cmd(const status_t *s, uint8_t key, const char *on, const char *off,
+                              int argc, char **argv, int argi) {
+    int r = setting_cmd(key, "on", "off", on, off, argc, argv, argi);
+    if (r == 0 && s->extreme)
+        fprintf(stderr, "Latency extreme overrides this setting. To use the individual settings, run\n"
+                        "  open-ms2130-ctl latency low --save\n"
+                        "or choose latency tearfree --save, then reopen the stream.\n");
+    return r;
+}
+
+static int read_status(status_t *s);
+
+/* The same for the three values of the latency setting */
+static int latency_cmd(int argc, char **argv, int argi) {
+    static const char *const words[3] = { "tearfree", "low", "extreme" };
+    status_t s;
+    int save = 0, val = -1, r;
+    uint8_t v = 0, sv = SAVED_UNSET;
+    for (int i = argi; i < argc; i++) {
+        int k = 0;
+        if (strcmp(argv[i], "--save") == 0) { save = 1; continue; }
+        while (k < 3 && strcmp(argv[i], words[k]) != 0) k++;
+        if (k == 3 || val >= 0) return 2;
+        val = k;
+    }
+    if (val == 2) {
+        if ((r = read_status(&s)) != 0) return r;
+        if (s.proto < 20) {
+            fprintf(stderr, "Firmware status protocol %u has no extreme mode (needs >= 20)\n", s.proto);
+            return 3;
+        }
+    }
+    if ((r = config_op(CFG_LOW_LATENCY, val >= 0, (uint8_t)(val > 0 ? val : 0), &v)) != 0) return r;
+    if (save) {
+        if ((r = config_op(CFG_LOW_LATENCY | CFG_SAVED, 1, v, &sv)) != 0) return r;
+    } else if ((r = config_op(CFG_LOW_LATENCY | CFG_SAVED, 0, 0, &sv)) == 1) {
+        sv = SAVED_UNSET; /* firmware predates the settings store */
+    } else if (r != 0) {
+        return r;
+    }
+    printf("live : %s\n", v == 2 ? LAT_EX_DESC : v ? LAT_LOW_DESC : LAT_TF_DESC);
+    printf("saved: %s\n", latency_saved(sv));
+    if (val == 2 && !(s.sdram_clock & 0x40u))
+        printf("The SDRAM hasn't been tested for 282 MHz since the last start, so it stays at 210 MHz for now.\n"
+               "%s\n", save ? "The test runs at boot: restart the stick once (restart --reload, or replug)."
+                           : "The test runs at boot: use --save, then restart the stick (restart --reload, or replug).");
+    return 0;
+}
+
 /*
  * usb2: force the stick to connect at USB 2.0 High-Speed (for testing the High-Speed path on
  * a USB 3.0 port). Saved in flash, applied at the next replug; "settings reset" clears it.
@@ -1028,9 +1089,11 @@ static int reload_cmd(void) {
 #define FIT_ON_DESC "on (over-budget inputs are stored narrower: softer, but shown)"
 #define FIT_OFF_DESC "off (over-budget inputs show OUT OF RANGE)"
 #define FS_ON_DESC "on (282 MHz SDRAM clock at 2560x1440 with latency low, if the chip passed the boot test)"
-#define FS_OFF_DESC "off (SDRAM never above 210 MHz)"
+#define FS_OFF_DESC "off (up to 210 MHz unless latency is extreme)"
+#define FU_ON_DESC "on (320 MHz USB bus clock at 2560x1440 YUY2 with latency low)"
+#define FU_OFF_DESC "off (250 MHz unless latency is extreme)"
 #define FC_ON_DESC "on (finds the first copy of 30 fps games at 2560x1440 with latency low)"
-#define FC_OFF_DESC "off (no search, no torn search frames with 60 fps content)"
+#define FC_OFF_DESC "off (no search unless latency is extreme)"
 #define HPD_ON_DESC "on-stream (HPD only while a UVC/UAC stream is open, lowest idle power)"
 #define HPD_OFF_DESC "always (source always sees a display)"
 #define HDR_ON_DESC "on (the source sees the HDMI OUT monitor's HDR support)"
@@ -1054,7 +1117,7 @@ static int settings_cmd(int argc, char **argv, int argi) {
     if ((r = read_page(12, d)) != 0) return r;
     printf("Store      : %s, %u/256 records used, flash 2^%u bytes, at 0x010000\n",
            d[0] < 3 ? st[d[0]] : "?", le16(d + 1), d[5]);
-    printf("latency    : %s\n", saved_name(d[3], "low (single-buffer, can tear)", "tearfree (double-buffer)"));
+    printf("latency    : %s\n", latency_saved(d[3]));
     printf("pillarbox  : %s\n", saved_name(d[4], "on (pillarbox/letterbox)", "off (stretch)"));
     if ((r = config_op((uint8_t)(CFG_FORCE_USB2 | CFG_SAVED), 0, 0, &v)) == 0)
         printf("usb2       : %s\n", saved_name(v, "on (force USB 2.0 High-Speed)", "off (SuperSpeed capable)"));
@@ -1070,6 +1133,9 @@ static int settings_cmd(int argc, char **argv, int argi) {
     else if (r < 0) return r;
     if ((r = config_op((uint8_t)(CFG_FAST_SDRAM | CFG_SAVED), 0, 0, &v)) == 0)
         printf("fast-sdram : %s\n", saved_name(v, FS_ON_DESC, FS_OFF_DESC));
+    else if (r < 0) return r;
+    if ((r = config_op((uint8_t)(CFG_FAST_USB | CFG_SAVED), 0, 0, &v)) == 0)
+        printf("fast-usb   : %s\n", saved_name(v, FU_ON_DESC, FU_OFF_DESC));
     else if (r < 0) return r;
     if ((r = config_op((uint8_t)(CFG_HDR | CFG_SAVED), 0, 0, &v)) == 0)
         printf("hdr        : %s\n", saved_name(v, HDR_ON_DESC, HDR_OFF_DESC));
@@ -1159,7 +1225,7 @@ static int read_status(status_t *s) {
     memset(s, 0, sizeof(*s));
     if ((r = read_page(4, d)) != 0) return r;
     s->proto = d[0]; s->pages = d[1]; s->uid_valid = d[2];
-    if (s->proto >= 4) { s->low_latency = d[3] & 1; s->build_flags = d[4]; }
+    if (s->proto >= 4) { s->low_latency = d[3] & 1; s->extreme = s->proto >= 20 && (d[3] & 2); s->build_flags = d[4]; }
     if (s->proto >= 6) s->edid_flags = d[5];
     if ((r = read_page(0, d)) != 0) return r;
     s->flags = d[0]; s->in_w = le16(d + 1); s->in_h = le16(d + 3); s->colorspace = d[5];
@@ -1186,6 +1252,7 @@ static int read_status(status_t *s) {
         if ((r = read_page(9, d)) != 0) return r;
         s->jpeg_peak = le24(d);
         s->sdram_clock = d[3];
+        s->usb_fast = d[4];
     }
     if (s->proto >= 4) {
         if ((r = read_page(11, d)) != 0) return r;
@@ -1293,6 +1360,7 @@ static void print_build(const status_t *s) {
 
 static const char *latency_name(const status_t *s) {
     if (s->proto < 4) return "low-latency single-buffer (fixed, firmware predates the toggle)";
+    if (s->extreme) return "extreme: low-latency single-buffer (can tear), all latency options on";
     return s->low_latency ? "low-latency single-buffer (can tear)" : "tear-free double-buffer (+1 frame)";
 }
 
@@ -1388,6 +1456,8 @@ static void print_status(const status_t *s) {
                : (s->sdram_clock & 0x40u) ? "282 MHz test at boot failed (stays at 210)"
                                           : "not tested for 282 MHz (fast-sdram off at boot)");
     }
+    if (s->proto >= 20)
+        printf("USB bus    : %s MHz\n", s->usb_fast ? "320" : "250");
     if (s->proto >= 6)
         printf("EDID       : %s%s%s\n", edid_src_name(s->edid_flags & 3),
                (s->edid_flags & 4) ? ", custom saved for boot" : "",
@@ -1450,7 +1520,8 @@ static void print_json(const status_t *s) {
     else
         printf("\"bandwidth\":null,");
     if (s->proto >= 4)
-        printf("\"low_latency\":%s,\"build\":{\"git\":\"%08x\",\"count\":%u,\"dirty\":%s,\"valid\":%s},",
+        printf("\"latency\":\"%s\",\"low_latency\":%s,\"build\":{\"git\":\"%08x\",\"count\":%u,\"dirty\":%s,\"valid\":%s},",
+               s->extreme ? "extreme" : s->low_latency ? "low" : "tearfree",
                s->low_latency ? "true" : "false", s->git_hash, s->git_count,
                (s->build_flags & 1) ? "true" : "false", (s->build_flags & 2) ? "true" : "false");
     if (s->proto >= 16)
@@ -1458,6 +1529,8 @@ static void print_json(const status_t *s) {
                (const char *[]){ "180", "210", "282", "null" }[s->sdram_clock & 3u],   /* null: PLL2 not locked */
                (s->sdram_clock & 0x40u) ? "true" : "false",
                (s->sdram_clock & 0x80u) ? "true" : "false");
+    if (s->proto >= 20)
+        printf("\"usb_bus_mhz\":%s,", s->usb_fast ? "320" : "250");
     if (s->proto >= 6)
         printf("\"edid\":{\"live\":\"%s\",\"saved\":%s,\"hpd_pulse\":%s},",
                (const char *[]){ "builtin", "uploaded", "saved", "monitor" }[s->edid_flags & 3],
@@ -1871,11 +1944,14 @@ static void usage(const char *p) {
         "  flashread ADDR LEN\n"
         "                Hex-dump SPI flash (both hex, LEN up to 100000) via the 0xF7 op; repeated\n"
         "                lines print '*'\n"
-        "  latency [low|tearfree] [--save]\n"
+        "  latency [low|tearfree|extreme] [--save]\n"
         "                Show or set the FRC buffer mode: low = single-buffer (~1 frame less\n"
         "                latency, can tear), tearfree = double-buffer (built-in default).\n"
         "                At 2560x1440: low = newest input frame and the first copy of 30 fps\n"
-        "                games (YUY2), tearfree = one input frame older\n"
+        "                games (YUY2), tearfree = one input frame older. extreme = low with every\n"
+        "                other latency option on (first-copy, fast-sdram, fast-usb), whatever their own\n"
+        "                settings say. It overclocks the stick, see there. Use --save and restart the\n"
+        "                stick once: fast-sdram needs its test at boot\n"
         "  pillarbox [on|off] [--save]\n"
         "                Show or set aspect-preserving pillarbox/letterbox (built-in default: on)\n"
         "                --save also stores the (new or current) value in SPI flash as the boot default\n"
@@ -1887,12 +1963,19 @@ static void usage(const char *p) {
         "  first-copy [on|off] [--save]\n"
         "                At 2560x1440 with latency low: search for the first copy of a 30 fps game\n"
         "                (built-in default: on). off avoids the search frames, whose bottom lines can\n"
-        "                be one input frame newer with 60 fps content\n"
+        "                be one input frame newer with 60 fps content. extreme forces the search on\n"
         "  fast-sdram [on|off] [--save]\n"
         "                At 2560x1440 with latency low: run the SDRAM at 282 MHz instead of 210, for\n"
         "                ~6 ms less latency. An overclock (stock: 180), so off by default. To turn it\n"
         "                on, save it and replug: the stick then tests its chip at every boot, and only\n"
-        "                uses 282 MHz if that passes (see 'status'). off works from the next stream start\n"
+        "                uses 282 MHz if that passes (see 'status'). extreme overrides off\n"
+        "  fast-usb [on|off] [--save]\n"
+        "                At 2560x1440 YUY2 with latency low on USB 3.0: run the bus of the USB core at\n"
+        "                320 MHz instead of 250 while the stream runs, for ~3 ms less latency together\n"
+        "                with fast-sdram on. An overclock, so off by default; works from the next stream\n"
+        "                start. extreme overrides off. If USB fails, close the capture app, replug and\n"
+        "                run latency low --save, fast-usb off --save and fast-sdram off --save\n"
+        "                before reopening the stream\n"
         "  hdr [on|off] [--save]\n"
         "                MS2131: on = the source sees the HDR support of the monitor on HDMI OUT and\n"
         "                can send HDR, which the monitor then gets with its metadata; the capture\n"
@@ -1949,7 +2032,8 @@ int main(int argc, char **argv) {
         && strcmp(cmd, "flash") && strcmp(cmd, "version") && strcmp(cmd, "latency")
         && strcmp(cmd, "flashread") && strcmp(cmd, "pillarbox") && strcmp(cmd, "settings")
         && strcmp(cmd, "edid") && strcmp(cmd, "usb2") && strcmp(cmd, "hpd") && strcmp(cmd, "fit")
-        && strcmp(cmd, "first-copy") && strcmp(cmd, "fast-sdram") && strcmp(cmd, "hdr") && strcmp(cmd, "jack-level")
+        && strcmp(cmd, "first-copy") && strcmp(cmd, "fast-sdram") && strcmp(cmd, "fast-usb")
+        && strcmp(cmd, "hdr") && strcmp(cmd, "jack-level")
         && strcmp(cmd, "restart") && strcmp(cmd, "pattern") && strcmp(cmd, "blank")) {
         usage(argv[0]);
         return 1;
@@ -2001,8 +2085,7 @@ int main(int argc, char **argv) {
     } else if (strcmp(cmd, "version") == 0) {
         if ((r = read_status(&s)) == 0) print_build(&s);
     } else if (strcmp(cmd, "latency") == 0) {
-        r = setting_cmd(CFG_LOW_LATENCY, "low", "tearfree", "low (single-buffer, can tear)",
-                        "tearfree (double-buffer)", argc, argv, argi + 1);
+        r = latency_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "pillarbox") == 0) {
         r = setting_cmd(CFG_PILLARBOX, "on", "off", "on (pillarbox/letterbox)", "off (stretch)",
                         argc, argv, argi + 1);
@@ -2028,17 +2111,24 @@ int main(int argc, char **argv) {
             fprintf(stderr, "Firmware status protocol %u has no first-copy setting (needs >= 15)\n", s.proto);
             r = 3;
         } else if (r == 0) {
-            r = setting_cmd(CFG_FIRST_COPY, "on", "off", FC_ON_DESC, FC_OFF_DESC, argc, argv, argi + 1);
+            r = latency_option_cmd(&s, CFG_FIRST_COPY, FC_ON_DESC, FC_OFF_DESC, argc, argv, argi + 1);
         }
     } else if (strcmp(cmd, "fast-sdram") == 0) {
         if ((r = read_status(&s)) == 0 && s.proto < 16) {
             fprintf(stderr, "Firmware status protocol %u has no fast-sdram setting (needs >= 16)\n", s.proto);
             r = 3;
         } else if (r == 0) {
-            r = setting_cmd(CFG_FAST_SDRAM, "on", "off", FS_ON_DESC, FS_OFF_DESC, argc, argv, argi + 1);
+            r = latency_option_cmd(&s, CFG_FAST_SDRAM, FS_ON_DESC, FS_OFF_DESC, argc, argv, argi + 1);
             uint8_t v = 0;
             if (r == 0 && !(s.sdram_clock & 0x40u) && config_op(CFG_FAST_SDRAM, 0, 0, &v) == 0 && v)
                 printf("Not tested for 282 MHz yet, so it stays at 210. The test runs at boot: use --save and replug.\n");
+        }
+    } else if (strcmp(cmd, "fast-usb") == 0) {
+        if ((r = read_status(&s)) == 0 && s.proto < 20) {
+            fprintf(stderr, "Firmware status protocol %u has no fast-usb setting (needs >= 20)\n", s.proto);
+            r = 3;
+        } else if (r == 0) {
+            r = latency_option_cmd(&s, CFG_FAST_USB, FU_ON_DESC, FU_OFF_DESC, argc, argv, argi + 1);
         }
     } else if (strcmp(cmd, "hdr") == 0) {
         r = setting_cmd(CFG_HDR, "on", "off", HDR_ON_DESC, HDR_OFF_DESC, argc, argv, argi + 1);
