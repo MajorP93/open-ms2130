@@ -58,7 +58,7 @@
 /* USB 3.0 & USB 2.0 Config Descriptor total lengths (UVC IF 0..1 + UAC IF 2..3 + HID IF 4).
  * Both exceed the 1 KB EP0 buffer: usb_hid.c sends them with a chained second TRB. */
 #ifdef BOARD_MS2130S
-#define UVC_CFG_SS_LEN 2839u
+#define UVC_CFG_SS_LEN 2855u
 #define UVC_CFG_HS_LEN 2021u
 #else
 #define UVC_CFG_SS_LEN 1675u

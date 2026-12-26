@@ -128,22 +128,23 @@ static const __code uint16_t frame_size[FRAME_SIZES][2] = {
 /* Rate lists as above. The default is 60 fps where listed, else the first */
 #define RL_6     0u
 #define RL_240   7u
-#define RL_120  17u
-#define RL_144  25u
-#define RL_N120 32u
-#define RL_4    38u
-#define RL_3    43u
-#define RL_2    47u
-#define RL_HS50 50u
-#define RL_HS25 56u
-#define RL_HS30 60u
-#define RL_HS20 64u
-#define RL_HS15 67u
-#define RL_HS10 70u
+#define RL_Y144 17u
+#define RL_144  26u
+#define RL_N120 33u
+#define RL_4    39u
+#define RL_3    44u
+#define RL_2    48u
+#define RL_HS50 51u
+#define RL_HS25 57u
+#define RL_HS30 61u
+#define RL_HS20 65u
+#define RL_HS15 68u
+#define RL_HS10 71u
+#define RL_N240 74u
 static const __code uint8_t rate_lists[] = {
     6, 60, 50, 30, 25, 20, 10,                  /* RL_6 */
     9, 240, 144, 120, 60, 50, 30, 25, 20, 10,   /* RL_240 */
-    7, 120, 60, 50, 30, 25, 20, 10,             /* RL_120 */
+    8, 144, 120, 60, 50, 30, 25, 20, 10,        /* RL_Y144 */
     6, 144, 120, 60, 50, 30, 25,                /* RL_144 */
     5, 120, 60, 50, 30, 25,                     /* RL_N120 */
     4, 60, 50, 30, 25,                          /* RL_4 */
@@ -154,17 +155,18 @@ static const __code uint8_t rate_lists[] = {
     3, 30, 20, 10,                              /* RL_HS30 */
     2, 20, 10,                                  /* RL_HS20 */
     2, 15, 8,                                   /* RL_HS15 */
-    2, 10, 5                                    /* RL_HS10 */
+    2, 10, 5,                                   /* RL_HS10 */
+    7, 240, 144, 120, 60, 50, 30, 25            /* RL_N240 */
 };
 /* Per speed and format: the number of frames, then frame_size index and rate list of each */
 static const __code uint8_t frames_ss_yuy2[] = { 19,
-    0, RL_6, 1, RL_6, 2, RL_6, 3, RL_6, 4, RL_6, 5, RL_120, 6, RL_6, 7, RL_6, 8, RL_6, 9, RL_6, 10, RL_6,
+    0, RL_6, 1, RL_6, 2, RL_6, 3, RL_6, 4, RL_6, 5, RL_Y144, 6, RL_6, 7, RL_6, 8, RL_6, 9, RL_6, 10, RL_6,
     11, RL_3, 12, RL_2, 14, RL_6, 15, RL_6, 16, RL_6, 17, RL_6, 18, RL_6, 19, RL_6 };
 static const __code uint8_t frames_ss_mjpeg[] = { 20,
     0, RL_240, 1, RL_6, 2, RL_6, 3, RL_6, 4, RL_6, 5, RL_240, 6, RL_6, 7, RL_6, 8, RL_6, 9, RL_6, 10, RL_6,
     11, RL_144, 12, RL_4, 13, RL_4, 14, RL_6, 15, RL_6, 16, RL_6, 17, RL_6, 18, RL_6, 19, RL_6 };
 static const __code uint8_t frames_ss_nv12[] = { 7,
-    0, RL_N120, 5, RL_4, 8, RL_4, 9, RL_4, 10, RL_4, 11, RL_4, 12, RL_2 };
+    0, RL_N120, 5, RL_N240, 8, RL_4, 9, RL_4, 10, RL_4, 11, RL_4, 12, RL_2 };
 static const __code uint8_t frames_ss_rgb[] = { 6,
     0, RL_4, 5, RL_N120, 8, RL_4, 9, RL_4, 10, RL_4, 11, RL_2 };
 static const __code uint8_t frames_hs_yuy2[] = { 15,
@@ -198,7 +200,7 @@ static const __code uint8_t * const __code frame_lists[2][4] = {
 /* VS class-specific totals (wTotalLength of VS_INPUT_HEADER): header, YUY2 format + frames
  * + colour, MJPEG format + frames + colour */
 #ifdef BOARD_MS2130S
-#define UVC_VS_SS_TOTAL (17u + 3u * 27u + 11u + 4u * 6u + 926u + 1008u + 290u + 248u)  /* 2605 */
+#define UVC_VS_SS_TOTAL (17u + 3u * 27u + 11u + 4u * 6u + 930u + 1008u + 302u + 248u)  /* 2621 */
 #define UVC_VS_HS_TOTAL (17u + 3u * 27u + 11u + 4u * 6u + 610u + 800u + 160u + 102u)  /* 1805 */
 #else
 #define UVC_VS_SS_TOTAL (15u + 27u + 690u + 6u + 11u + 686u + 6u)  /* 1441 */

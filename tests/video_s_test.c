@@ -346,6 +346,17 @@ int main(void) {
         CHECK(r16(0xF642) - r16(0xF640) == w && r16(0xF646) - r16(0xF644) == h && r16(0xF65C) > 5);
         video_stream_stop();
     }
+    /* 720p at 144 fps: whole from 144 Hz, half width from 240 Hz. NV12 at most at twice the input's rate */
+    in_w = 1280; in_h = 720; ticks = 24000000 / 144;
+    start(1280, 720, 69444); CHECK(r16(0xF614) == 1280 && !(regs[0xF007] & 0x20)); video_stream_stop();
+    ticks = 100000;
+    start(1280, 720, 69444); CHECK(r16(0xF610) == 640 && (regs[0xF007] & 0x20)); video_stream_stop();
+    start(1280, 720, 83333); CHECK(r16(0xF614) == 1280 && !(regs[0xF007] & 0x20)); video_stream_stop();
+    fmt = VID_FMT_NV12;
+    start(1280, 720, 41666); unsigned full = vid_dbg_clk3, m240 = regs[0xD1C8], d240 = regs[0xD1C5]; video_stream_stop();
+    ticks = 200000; start(1280, 720, 41666); CHECK(full && regs[0xD1C8] == m240 && regs[0xD1C5] == d240); video_stream_stop();
+    ticks = 400000; start(1280, 720, 41666); CHECK(regs[0xD1C8] != m240 || regs[0xD1C5] != d240); video_stream_stop();
+    fmt = VID_FMT_YUY2;
     /* RGB24 full scale, together with the user's picture settings; back to normal for the others */
     fmt = VID_FMT_RGB24; ticks = 400000; in_w = 1920; in_h = 1080;
     video_set_input_colorspace(HDMI_CS_RGB, 0);

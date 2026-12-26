@@ -284,6 +284,8 @@ static uint16_t input_rate(void) {
 
 /* What the SDRAM carries besides the output of 1440p30 from 1440p60 (663 MB/s, clean; 811 was not) */
 #define SDRAM_BYTES   700000000uL
+/* The same for 1280x720 in YUY2, as frames in and out per second: 240 in and 144 out tore */
+#define SDRAM_720P_RATES 379u
 
 /* One buffer has 4 MiB, each half of the tear-free pair 8 MiB. A larger frame ran into the next
  * (1920x1080 RGB24 from 4K30: two pictures, split at 4 of its 6 MB) */
@@ -458,7 +460,8 @@ static void pipeline_configure(uint16_t out_w, uint16_t out_h, uint8_t fps) {
      * 297 MHz (4:2:0 at 4K60) */
     if (((vid_dbg_src_rate >= 6500u && src_h >= 720u && out_w >= 1280u) || in_encoding == 3u)
         && !(same && out_fmt != VID_FMT_NV12
-             && (same_rate(fps) || (out_fmt != VID_FMT_MJPEG && in_encoding != 3u && fps > 60u)))) {
+             && (same_rate(fps) || (out_fmt != VID_FMT_MJPEG && in_encoding != 3u && fps > 60u
+                     && vid_dbg_src_rate / 100u + fps <= SDRAM_720P_RATES)))) {
         clr8(0xF06Cu, 0x02u);
         set8(0xF007u, 0x20u);
         src_w >>= 1;
@@ -924,6 +927,12 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
     disp_h = want_h;
     usb_hid_drain();
     input_format();
+    /* NV12 comes out at the input's rate at most. Read 4 times as fast as it is written (240 fps from
+     * 60 Hz) it tore, twice was clean */
+    if (fmt == VID_FMT_NV12) {
+        width = input_rate();
+        if (width && fps > width / 40u) fps = (uint8_t)((width + 25u) / 50u);
+    }
     pipeline_configure(vmodes[i].w, vmodes[i].h, fps);
     usb_hid_drain();
     timing_configure(&vmodes[i], fps);

@@ -279,7 +279,7 @@ def simulate(build, ss, dead_flash=False, hang=False, restart=False, reload=Fals
     assert rows[0x3800][0][:4] == bytes.fromhex("00 fb 00 00")  # SETUP buffer
     lengths = [int.from_bytes(row[:4], "little") for row in rows[0x3818]]
     # Longer than 1 KB: two chained TRBs (1 KB at FC00, the rest at F000)
-    total = 2839 if ss else 2021
+    total = 2855 if ss else 2021
     chain = [rows[addr][1] for addr in range(0x3890, 0x38b0, 8)]
     assert chain[0][:2] == b"\0\xfc" and chain[1] == struct.pack("<2I", 1024, 0x455), chain
     assert chain[2][:2] == b"\0\xf0" and chain[3] == struct.pack("<2I", total - 1024, 0xc53), chain
@@ -335,6 +335,7 @@ def simulate(build, ss, dead_flash=False, hang=False, restart=False, reload=Fals
     for w, h in [(1280, 800), (640, 360), (384, 216), (320, 240), (1920, 1200)] + [(2560, 1080)] * ss:
         assert (b"MJPG", w, h, 60) in offered, (w, h)
         assert not (ss or w <= 640) or (b"YUY2", w, h, 60) in offered, (w, h)
+    assert not ss or {(b"YUY2", 1280, 720, 144), (b"NV12", 1280, 720, 240)} <= offered
     assert (b"YUY2", 1600, 1200, 10) in offered and (b"MJPG", 1024, 768, 10) in offered
     assert [p for p in parts if p[1] in (5, 0x30)] == [bytes.fromhex(x) for x in (
         ("07 05 83 02 00 04 00", "06 30 0f 00 00 00", "09 05 82 0d c0 00 04 00 00", "06 30 00 00 c0 00",
