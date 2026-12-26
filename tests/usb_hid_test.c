@@ -49,6 +49,14 @@ uint8_t uvc_is_streaming(void) { return streaming; }
 uint8_t dwc3_ep_bulk_in_is_ending(void) { return ending; }
 void uvc_init(void) {}
 void dwc3_core_init(void) {}
+void uvc_stream_stop(void) {}
+void audio_stream_stop(void) {}
+void dwc3_ep_bulk_in_reset_state(void) {}
+void dwc3_ep_isoch_in_reset_state(void) {}
+void dwc3_set_address(uint8_t addr) { CHECK(addr == 0); }
+void dwc3_ep0_start_trb(uint8_t ep, uint16_t addr, uint16_t len, uint32_t type) {
+    CHECK(ep == 0 && addr == DWC3_DMA_EP0_SETUP && len == 8 && type == DWC3_TRBCTL_CONTROL_SETUP);
+}
 uint8_t spi_flash_read_uid(__xdata uint8_t *uid) { (void)uid; return 0; }
 
 /* --- events: EP 7 XFERNOTREADY is what the drains remove, the others mean something and carry a number --- */
@@ -60,6 +68,7 @@ static unsigned got[16], got_n, noise_handled;
 static void (*work)(void);
 static void handle_dwc3_event(uint32_t ev) {
     void (*w)(void) = work;
+    if (ev == (1u | (DWC3_DEVT_USBRST << 8))) { usb_bus_reset(); return; }
     if (ev == NOISE) { noise_handled++; return; }
     CHECK(((uint16_t)ev & 0x03FFu) == (uint16_t)EVENT(0) && got_n < 16u);
     got[got_n++] = (unsigned)(ev >> 16);
@@ -270,6 +279,19 @@ static void test_reload(void) {
     xreg[0xFF10] = 0;                                   /* the chip would not switch to its ROM */
     CHECK(reload_request(1, 'L', 'D') == RELOAD_ERR_STATE && flash_reads == 0u && reload_state == RELOAD_IDLE);
     xreg[0xFF10] = 2;
+
+    /* A bus reset aborts the request, even after GET_REPORT has started its data stage. */
+    for (int reading = 0; reading <= 1; reading++) {
+        CHECK(reload_request(1, 'L', 'D') == RELOAD_OK);
+        if (reading) {
+            reload_answer_read();
+            ep0_state = EP0_DATA_IN;
+            ep0_setup_armed = 0;
+        }
+        push(1u | (DWC3_DEVT_USBRST << 8));
+        usb_hid_poll();
+        CHECK(reload_calls == 0u && reload_state == RELOAD_IDLE && ep0_state == EP0_SETUP);
+    }
 
     /* agreed: nothing happens until the host has read the answer and the transfer is through */
     CHECK(reload_request(1, 'L', 'D') == RELOAD_OK && reload_state == RELOAD_ARMED);

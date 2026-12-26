@@ -1262,6 +1262,21 @@ static void ep0_handle_data_out(void) {
     }
 }
 
+static void usb_bus_reset(void) {
+    /* Returning to SETUP here aborts GET_REPORT without completing its status stage. */
+    reload_state = RELOAD_IDLE;
+    ep7_start_pending = 0u;
+    ep5_start_pending = 0u;
+    audio_alt = 0u;
+    uvc_stream_stop();
+    audio_stream_stop();
+    dwc3_ep_bulk_in_reset_state();
+    dwc3_ep_isoch_in_reset_state();
+    dwc3_set_address(0u);
+    usb_config_val = 0u;
+    ep0_arm_setup();
+}
+
 #ifndef USB_HID_TEST /* tests/usb_hid_test.c has its own */
 static void handle_dwc3_event(uint32_t ev) {
     /* Bits 15:0 say what happened, 31:16 are the event's parameter */
@@ -1273,16 +1288,7 @@ static void handle_dwc3_event(uint32_t ev) {
         /* Device Event */
         ev_type = (uint8_t)(what >> 8) & 0x0Fu;
         if (ev_type == DWC3_DEVT_USBRST) {
-            ep7_start_pending = 0u;
-            ep5_start_pending = 0u;
-            audio_alt = 0u;
-            uvc_stream_stop();
-            audio_stream_stop();
-            dwc3_ep_bulk_in_reset_state();
-            dwc3_ep_isoch_in_reset_state();
-            dwc3_set_address(0u);
-            usb_config_val = 0u;
-            ep0_arm_setup();
+            usb_bus_reset();
         } else if (ev_type == DWC3_DEVT_CONNECTDONE) {
             uint16_t mps;
             usb_is_ss = (((uint8_t)dwc3_reg_read(DWC3_DSTS) & 0x07u) == DWC3_DSTS_SUPERSPEED) ? 1u : 0u;
