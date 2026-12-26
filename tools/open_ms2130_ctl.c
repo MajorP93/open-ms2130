@@ -63,7 +63,7 @@
 #define CFG_FIT 0x05           /* protocol >= 11: 1 = fit over-budget inputs, 0 = OUT OF RANGE */
 #define CFG_FAST_SDRAM 0x09    /* protocol >= 16: 1 = 282 MHz SDRAM clock at 2560x1440 (low latency) */
 #define CFG_FAST_USB 0x0C      /* protocol >= 20: 1 = 320 MHz USB bus clock at 2560x1440 YUY2 (low latency) */
-#define CFG_FIRST_COPY 0x06    /* protocol >= 15: 1 = first-copy search at 2560x1440 (low latency) */
+#define CFG_FIRST_COPY 0x06    /* protocol >= 15: 1 = first-copy search (low latency) */
 #define CFG_HDR 0x07           /* MS2131: 1 = pass the monitor's HDR support on to the source */
 #define CFG_OUT_LEVEL 0x08     /* MS2131 with a codec: output jack level, 0x7F = +6 dB, 1 dB steps */
 #define CFG_PATTERN 0x0A       /* live only: 0 = off, else pattern code + 1 */
@@ -1081,7 +1081,7 @@ static int reload_cmd(void) {
 #define FS_OFF_DESC "off (SDRAM never above 210 MHz)"
 #define FU_ON_DESC "on (320 MHz USB bus clock at 2560x1440 YUY2 with latency low)"
 #define FU_OFF_DESC "off (USB bus clock always 250 MHz)"
-#define FC_ON_DESC "on (finds the first copy of 30 fps games at 2560x1440 with latency low)"
+#define FC_ON_DESC "on (finds the first copy of 30 fps games in 30 fps YUY2 with latency low)"
 #define FC_OFF_DESC "off (no search, no torn search frames with 60 fps content)"
 #define HPD_ON_DESC "on-stream (HPD only while a UVC/UAC stream is open, lowest idle power)"
 #define HPD_OFF_DESC "always (source always sees a display)"
@@ -1950,8 +1950,8 @@ static void usage(const char *p) {
         "                1080p60): on = store them narrower and show them, a bit softer (built-in\n"
         "                default); off = show the OUT OF RANGE screen instead\n"
         "  first-copy [on|off] [--save]\n"
-        "                At 2560x1440 with latency low: search for the first copy of a 30 fps game\n"
-        "                (built-in default: on). off avoids the search frames, whose bottom lines can\n"
+        "                With latency low, 30 fps YUY2 from a 60 Hz source: search for the first copy of\n"
+        "                a 30 fps game (built-in default: on). off avoids the search frames, whose bottom lines can\n"
         "                be one input frame newer with 60 fps content\n"
         "  fast-sdram [on|off] [--save]\n"
         "                At 2560x1440 with latency low: run the SDRAM at 282 MHz instead of 210, for\n"

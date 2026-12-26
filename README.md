@@ -54,7 +54,7 @@ One setting trades latency against guaranteed whole frames. What it does depends
 
 | Output mode | `tearfree` (default) | `low` | `extreme` (overclocks, below) |
 | :-- | :-- | :-- | :-- |
-| **Up to `1920×1080`** | two frame buffers, every frame is whole: **33.3 ms** at 60 Hz | one frame buffer: **16.6 ms**, also for 30 fps from a 60 Hz source. No tear line while the output is locked to the input (below) | the same as `low`: the source itself needs 16 ms to send the frame |
+| **Up to `1920×1080`** | two frame buffers, every frame is whole: **33.3 ms** at 60 Hz | one frame buffer: **16.6 ms**, also for 30 fps from a 60 Hz source, where it picks the first copy of 30 fps games (below). No tear line while the output is locked to the input (below) | the same as `low`: the source itself needs 16 ms to send the frame |
 | **`2560×1440`** | shows the newest input frame, and every frame is whole: **32.3 ms** | shows the newest input frame too, and reads it out faster: **26.6 ms** (USB 3.0), or **20.7 ms** with `fast-sdram on` (below), and picks the first copy of 30 fps games (below). Tears are rare | **17.0 ms** |
 
 The times up to `1920×1080` are from the start of the source's scanout to the complete UVC frame (`1080p60` input, YUY2, one setup). The output is locked to the input there, so they are the same at every stream start. (Before, they were up to 16 ms longer, at random.) This needs a rate that the input rate can be divided by: 50 fps from a 60 Hz source, for example, runs freely, and with `low` it can tear.
@@ -95,12 +95,12 @@ The saved mode is stored on the stick, so it also applies on another PC or OS. [
 
 **Which one?** `low` for playing through the capture card, `tearfree` for recording, or if you see tearing.
 
-**30 fps console games at `2560×1440`.** A console sends a 30 fps game at 60 Hz, so every picture arrives twice, and the 30 fps output takes one of the two. Which one used to be random at every stream start, and the second copy is 17 ms older. With `low`, the firmware detects this and moves to the first copy, about a second after a stream start or after the game drops a frame. It needs:
+**30 fps console games in a 30 fps output.** A console sends a 30 fps game at 60 Hz, so every picture arrives twice, and the 30 fps output takes one of the two. Which one used to be random at every stream start, and the second copy is 17 ms older. With `low`, the firmware detects this and moves to the first copy, about a second after a stream start or after the game drops a frame. It needs:
 - **YUY2** output (so USB 3.0). With MJPEG you still get the newest frame, but not the first-copy search.
-- A ~60 Hz `2560×1440` input and the 30 fps output mode.
+- A ~60 Hz input and the 30 fps output mode, at any size: `1080p60` → `1080p30` works like `1440p60` → `2560×1440` 30 fps. Only smaller inputs enlarged to `2560×1440` need `fast-sdram on` or `extreme` for it. With 60 fps output every frame gets through, so there is nothing to search.
 - Motion in the bottom lines of the picture. With black bars or a still picture there it keeps the copy it has.
 
-**What you may notice with `low` at `2560×1440`:** to find the first copy, the firmware briefly reads the end of single frames later. On the first copy of a 30 fps game that is invisible. With other content (60 fps games, film), or before the first copy is found, the bottom ~70 lines of those frames can be one input frame newer, every few seconds and more often right after a start or a hitch in the game. `tearfree` avoids that. `open-ms2130-ctl first-copy off` (add `--save` to keep it) turns only the search off and keeps the low latency, the better choice for 60 fps content.
+**What you may notice with `low` in a 30 fps output:** to find the first copy, the firmware briefly reads the end of single frames later. On the first copy of a 30 fps game that is invisible. With other content (60 fps games, film), or before the first copy is found, the bottom ~70 lines of those frames can be one input frame newer, every few seconds and more often right after a start or a hitch in the game. `tearfree` avoids that. `open-ms2130-ctl first-copy off` (add `--save` to keep it) turns only the search off and keeps the low latency, the better choice for 60 fps content.
 
 ## Compared with the Stock Firmware
 Measured against a stock stick (`UltraSemi` / `USB3 Video`, `bcdDevice 31.00`) on the same host over USB 3.0. The stock EDID is from the `25ce_b559` image. The stock USB 2.0 rows were measured on a USB 2.0 port; they match the vendor table in the [YuzukiLOHCC-PRO](https://github.com/YuzukiHD/YuzukiLOHCC-PRO) repo (`Bitmap/reslist.png`) except that MJPEG `1600×1200` tops out at 50 fps. Stock picture tests used a Raspberry Pi 5 KMS source (`tools/pi_kms_pattern.py`) into the stock stick over USB 2.0. Rows marked *not measured* still need an A/B test.

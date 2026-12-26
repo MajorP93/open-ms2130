@@ -48,7 +48,7 @@ uint8_t video_get_low_latency(void);
 #define VID_LAT_EXTREME  2u
 void    video_set_latency(uint8_t mode);
 uint8_t video_get_latency(void);
-/* First-copy search at > 1080p with the low-latency setting (default on) */
+/* First-copy search with the low-latency setting, for YUY2 at half the input rate (default on) */
 void    video_set_first_copy(uint8_t enabled);
 /* 282 MHz SDRAM clock for 2560x1440 with low latency, if the chip passed the boot test (HID_CFG_FAST_SDRAM).
  * Off by default; the test only runs with SETTING_FAST_SDRAM saved as 1 */

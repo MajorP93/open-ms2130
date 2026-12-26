@@ -28,6 +28,10 @@ endif
 # PACK_CHECK: `make verify` fails when the bytes are not there, or when the firmware has grown into them.
 SRCS += src/reload.c src/reload_catch.c
 LDFLAGS += -Wl-bRLDSW=0xF20B -Wl-bRLDCATCH=0xF6E3
+# hw.c goes between the two pieces (RLDGAP, 1,203 B from 0xF230 on): they are there on every board, and the MS2131
+# build with SDCC 4.2.0 needs the room below. No code is shared with it there (tools/outline.py only does CSEG).
+LDFLAGS += -Wl-bRLDGAP=0xF230
+SEG_hw = --codeseg RLDGAP
 PACK_CHECK = --pin F20B=F000000000000080FE --pin F6E3=90FFFF7401F080FE --code-len F6EB
 # The flash is nearly full, so each file gets the optimizations that make it smallest, as far as the
 # direct-addressed internal RAM allows: SDCC's spill locations (sloc) for gcse / loop invariants go in DSEG
@@ -74,7 +78,7 @@ $(B)/raw/usb_hid.rel: $(B)/fw_version.h
 # C -> $(B)/raw/*.asm, then tools/outline.py makes all of them smaller together -> $(B)/*.asm
 RAW = $(patsubst src/%.c,$(B)/raw/%.rel,$(SRCS))
 $(B)/raw/%.rel: src/%.c Makefile $(wildcard src/*.h) | $(B)/raw
-	$(SDCC) $(CFLAGS) $(NOOPT_$*) -S $< -o $(B)/raw/$*.asm
+	$(SDCC) $(CFLAGS) $(NOOPT_$*) $(SEG_$*) -S $< -o $(B)/raw/$*.asm
 	$(SDAS) -plosgffw $@ $(B)/raw/$*.asm
 
 $(B)/outline.stamp: $(RAW) tools/outline.py
