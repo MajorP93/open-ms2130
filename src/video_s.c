@@ -920,7 +920,7 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
     packetizer_setup();
     dwc3_ep_bulk_in_prepare_hw_ring();
     XREG(REG_VID_PKT_CTRL) = VID_PKT_RUN;
-    dwc3_ep_bulk_in_kick_hw_ring(0u);
+    dwc3_ep_bulk_in_kick_hw_ring();
     if (vid_dbg_opts & 0x04u) return 1u;
     if (!hdmirx_get_input_size(&width, &height)) {
         width = vmodes[i].w;

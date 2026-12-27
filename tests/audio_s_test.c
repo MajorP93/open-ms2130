@@ -76,7 +76,7 @@ int main(void) {
     rec[2] = 9;                                        /* random SRAM at power-up */
     regs[0xF062] = 0x10; regs[0xFC01] = 0x40; regs[0xF0B0] = 0xF0; regs[0xF063] = 0x08;
     audio_init();
-    CHECK(lo == 0xE800 && hi == 0xEFFF);              /* not the video halves or the EP0 overflow */
+    CHECK(lo == 0xE800 && hi == 0xECC7);              /* the start of both halves, all that is sent; not the EP0 overflow */
     CHECK(regs[0xF0B0] == 1 && regs[0xF0B1] == 0xF1 && !memcmp(&regs[0xF0B2], "\x0f\0\xff\x1f\xdf", 5) && regs[0xF0B8] == 0x1F);
     CHECK(regs[0xF061] == 0x60 && regs[0xF00D] == 4 && regs[0xD28E] == 2 && regs[0xD2A2] == 8 && regs[0xD2A4] == 9 && regs[0xD2A6] == 9);
     CHECK(!memcmp(&regs[0xF084], "\x40\x71\2", 3) && !memcmp(&regs[0xF025], "\x40\x71\2", 3));

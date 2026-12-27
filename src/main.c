@@ -171,6 +171,9 @@ void main(void) {
         uvc_poll();
         nosig_poll();
         video_genlock_poll();
+#ifndef BOARD_MS2130S
+        if (gl_leave_60) video_leave_60();
+#endif
     }
 #endif
 }

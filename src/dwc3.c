@@ -437,13 +437,12 @@ void dwc3_ep_bulk_in_prepare_hw_ring(void) {
     trb_ring(DWC3_DMA_VID_BUF0, DWC3_DMA_VID_BUF1, RING_LEN);
 }
 
-void dwc3_ep_bulk_in_kick_hw_ring(uint8_t start_trb) {
+void dwc3_ep_bulk_in_kick_hw_ring(void) {
     if (bulk.ending || bulk.active) return;
 
     bulk_events(BULK_EV_LIVE);
-    /* start_trb (0 = BUF0, 1 = BUF1) must match the half the 0xF120 packetizer
-     * will fill next; the ring is TRB0 -> TRB1 -> LINK(TRB0) either way. */
-    ep_start(&bulk, DWC3_EP_BULK_IN_PHYS, 0u, start_trb ? DWC3_DMA_BULK_TRB + 16u : DWC3_DMA_BULK_TRB);
+    /* At BUF0, which the packetizer fills first too */
+    ep_start(&bulk, DWC3_EP_BULK_IN_PHYS, 0u, DWC3_DMA_BULK_TRB);
     bulk.active = 1u;
 }
 
@@ -584,24 +583,20 @@ static void ms2130s_usb_clock_init(void) {
  */
 #define PLL1_N_LOW   0x01u               /* 0xD112 */
 #define PLL1_N_250   0x2Eu               /* 0xD113 */
-#define PLL1_N_320   0x3Bu
 static const __code uint8_t pll1_cfg[6] = { 0x02, PLL1_N_LOW, PLL1_N_250, 0xF2, 0x02, 0x00 };
-__xdata uint8_t usb_dbg_pll1_n = PLL1_N_320;   /* 0xD113 of the fast clock: MHz = 16 x (n + 1) / 3 */
+/* 0xD113 of the clocks (usb_level): MHz = 16 x (n + 1) / 3. 309 MHz: 2560x1440 at 60 fps (video_is_60) */
+__xdata uint8_t usb_dbg_pll1_n[3] = { PLL1_N_250, 0x3Bu, 0x39u };
 
-/* 1 = the fast bus clock, 0 = the normal one. Works with USB up and transfers running: the PLL stays locked
+/* The bus clock. Works with USB up and transfers running: the PLL stays locked
  * and is moved in steps of 5.3 MHz, so it doesn't overshoot */
-void dwc3_bus_clock(uint8_t fast) {
-    uint8_t to = fast ? usb_dbg_pll1_n : PLL1_N_250;
+void dwc3_bus_clock(uint8_t level) {
+    uint8_t to = usb_dbg_pll1_n[level];
     uint8_t n = XREG(0xD113);
     while (n != to) {
         if (n < to) n++; else n--;
         XREG(0xD113) = n;
         delay_10us(5u);
     }
-}
-
-uint8_t dwc3_bus_is_fast(void) {
-    return XREG(0xD113) != PLL1_N_250;
 }
 
 static void ms2130_dwc3_sram_init(void) {

@@ -846,6 +846,7 @@ static void edge_poll(void) {
     at = (edge_i & 0x40u) ? DWC3_DMA_AUDIO_BUF1 : DWC3_DMA_AUDIO_BUF;
     at += (uint16_t)(edge_i & 0x3Fu) << 2;
     for (k = EDGE_WORDS; k; k--) {
+        if (k == EDGE_WORDS / 2u) video_genlock_poll();   /* all six in one go take longer than the 250 us it can wait */
         edge_w = dwc3_mem_read32(at);
         at += 4u;
         if ((edge_i & 0x3Fu) >= 2u) {
@@ -1035,6 +1036,17 @@ static const __code regop_t audio_init_table[] = {
 };
 #endif
 
+/* What a stream leaves in the USB SRAM, the next one sends in its first two packets */
+static void audio_clear(void) {
+    static __xdata uint16_t a;
+    a = DWC3_DMA_AUDIO_BUF;
+    do {                                 /* 49 samples at most in a packet */
+        dwc3_mem_write32(a, 0uL);
+        dwc3_mem_write32(a + (DWC3_DMA_AUDIO_BUF1 - DWC3_DMA_AUDIO_BUF), 0uL);
+        a += 4u;
+    } while ((uint8_t)a != 200u);
+}
+
 void audio_init(void) {
     audio_muted = 0u;
     audio_streaming = 0u;
@@ -1048,9 +1060,7 @@ void audio_init(void) {
 
     /* 3. Stop hardware audio packetizer and zero ping-pong SRAM */
     XREG(REG_AUD_PKT_CTRL) = AUD_PKT_STOP;
-    for (uint16_t off = 0; off < DWC3_DMA_AUDIO_SIZE; off += 4u) {
-        dwc3_mem_write32((uint16_t)(DWC3_DMA_AUDIO_BUF + off), 0uL);
-    }
+    audio_clear();
 
     /* 4. Configure default 48 kHz HDMI audio -> 48 kHz UAC ASRC */
     audio_asrc_configure(48000uL);
@@ -1332,6 +1342,7 @@ void audio_stream_stop(void) {
     audio_streaming = 0u;
     XREG(REG_AUD_PKT_CTRL) = AUD_PKT_STOP;
     dwc3_ep_isoch_in_stop();
+    audio_clear();
 }
 
 void audio_on_xfer_complete(void) {
@@ -1378,23 +1389,14 @@ uint8_t audio_get_mute(void) {
  * way to USB and leaves the analogue output alone (measured: exact zeros in the capture, the jack unchanged).
  * mode 2 (HDMI OUT is blanked as well) also takes the gain to 0, which silences the analogue output too.
  * The MS2130S has neither output and only uses its gain.
- * A stream's first two packets are what the last stream left in the USB SRAM (measured: 84 old samples
- * in the first 2 ms), so a mute that starts between streams clears them.
  */
 void audio_set_blank_mute(uint8_t mode) {
-    uint8_t i;
     audio_blank_mute = mode;
 #ifndef BOARD_MS2130S
     if (mode) XREG(0xF0B0) |= 0x04u;
     else XREG(0xF0B0) &= (uint8_t)~0x04u;
 #endif
     audio_apply_gain();
-    if (mode && !audio_streaming) {
-        for (i = 0u; i < 50u; i++) {        /* 49 samples at most in a packet */
-            dwc3_mem_write32((uint16_t)(DWC3_DMA_AUDIO_BUF + ((uint16_t)i << 2)), 0uL);
-            dwc3_mem_write32((uint16_t)(DWC3_DMA_AUDIO_BUF1 + ((uint16_t)i << 2)), 0uL);
-        }
-    }
 }
 
 uint8_t audio_is_silent(void) {

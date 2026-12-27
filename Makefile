@@ -27,13 +27,14 @@ endif
 CFLAGS = -mmcs51 --model-large --opt-code-size --std-c99 -Isrc -I$(B) $(BOARD_FLAGS)
 LDFLAGS = -mmcs51 --model-large --code-loc 0x0000 --code-size 0xFC00 --xram-loc 0x1000 --xram-size $(XRAM_SIZE)
 
-SRCS = src/main.c src/hw.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/video_clock.c src/video_timing.c src/genlock.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
+# The first file decides the order of the segments: one with its code in CSEG, or the constants end up behind RLDGAP
+SRCS = src/spi_flash.c src/main.c src/hw.c src/dwc3.c src/uvc.c src/video.c src/video_clock.c src/video_want.c src/video_timing.c src/genlock.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
 ifeq ($(BOARD),ms2131)
 SRCS += src/hdmitx.c src/codec.c
 endif
 ifeq ($(BOARD),ms2130s)
 # Its own video driver instead of these. It enters its ROM loader with a reset (src/restart.c), so no reload.c
-SRCS := $(filter-out src/video.c src/video_clock.c src/video_timing.c src/genlock.c,$(SRCS)) src/video_s.c src/flash_update.c src/restart.c
+SRCS := $(filter-out src/video.c src/video_clock.c src/video_want.c src/video_timing.c src/genlock.c,$(SRCS)) src/video_s.c src/flash_update.c src/restart.c
 else
 # Restart through the mask ROM's flash loader (src/reload.h), on both boards: two short pieces of code at
 # fixed addresses, which line up with the ROM's code. The image reaches up to the second one, so it is 0xF6EB
@@ -42,10 +43,12 @@ else
 # PACK_CHECK: `make verify` fails when the bytes are not there, or when the firmware has grown into them.
 SRCS += src/reload.c src/reload_catch.c
 LDFLAGS += -Wl-bRLDSW=0xF20B -Wl-bRLDCATCH=0xF6E3
-# hw.c goes between the two pieces (RLDGAP, 1,203 B from 0xF230 on): they are there on every board, and the MS2131
-# build with SDCC 4.2.0 needs the room below. No code is shared with it there (tools/outline.py only does CSEG).
+# hw.c, main.c and video_want.c go between the two pieces (RLDGAP, 1,203 B from 0xF230 on): they are there on every board, and the MS2131
+# build with SDCC 4.2.0 needs the room below. No code is shared with them there (tools/outline.py only does CSEG).
 LDFLAGS += -Wl-bRLDGAP=0xF230
 SEG_hw = --codeseg RLDGAP
+SEG_main = --codeseg RLDGAP
+SEG_video_want = --codeseg RLDGAP
 PACK_CHECK = --pin F20B=F000000000000080FE --pin F6E3=90FFFF7401F080FE --code-len F6EB
 endif
 # The flash is nearly full, so each file gets the optimizations that make it smallest, as far as the
@@ -232,6 +235,10 @@ test: $(wildcard tests/*_test.c) tests/nosig_check.py tests/pack_fw_test.py tool
 	$(B)/hdmirx_s_test
 	$(B)/video_s_test
 	$(B)/audio_s_test
+	$(TEST_CC) -Wno-unused -fno-sanitize=alignment -fpack-struct=1 tests/uvc_test.c -o $(B)/uvc_test
+	$(B)/uvc_test
+	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -Wno-unused -fno-sanitize=alignment -fpack-struct=1 tests/uvc_test.c -o $(B)/uvc_s_test
+	$(B)/uvc_s_test
 	$(B)/audio_clock_test
 	$(TEST_CC) -UBOARD_MS2131 -fno-sanitize=alignment,shift tests/audio_clock_test.c -o $(B)/audio_clock_test_ms2130 -lm
 	$(B)/audio_clock_test_ms2130
@@ -248,13 +255,13 @@ test: $(wildcard tests/*_test.c) tests/nosig_check.py tests/pack_fw_test.py tool
 	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast -fno-sanitize=alignment -no-pie -Wl,--unresolved-symbols=ignore-all tests/usb_hid_s_test.c -o $(B)/usb_hid_s_test
 	$(B)/usb_hid_s_test
 	$(PYTHON) tests/pack_fw_test.py
-test: tests/usb_hid_test.c src/usb_hid.c $(B)/fw_version.h
+test: tests/usb_hid_test.c src/usb_hid.c tests/uvc_test.c src/uvc.c $(B)/fw_version.h
 
 # Leave local research, backups and release artifacts alone.
 GENERATED = raw/* outline.stamp *.rel *.asm *.lst *.rst *.sym open_ms2130.ihx open_ms2130.lk open_ms2130.map \
             open_ms2130.mem open_ms2130.bin fw_version.h open-ms2130-ctl open-ms2130-ctl.exe \
             ctl_win_test.exe hdmitx_test codec_test audio_clock_test flash_tool_test flash_update_test restart_test hdmirx_s_test video_s_test audio_s_test nosig_test nosig_s_test nosig_frames/* \
-            open-ms2130-flash open-ms2130-flash.exe settings_test audio_clock_test_ms2130 usb_hid_test usb_hid_test_ms2130 usb_hid_s_test \
+            open-ms2130-flash open-ms2130-flash.exe settings_test audio_clock_test_ms2130 usb_hid_test usb_hid_test_ms2130 usb_hid_s_test uvc_test uvc_s_test \
             flash_tool_hid_test flash_select_test flash_win_select_test ctl_test
 clean:
 	rm -f $(foreach dir,build build-ms2131 build-ms2130s,$(addprefix $(dir)/,$(GENERATED)))

@@ -18,7 +18,7 @@
  *              (stock's 11, 640x480 .. 1920x1080, then 640x360 / 384x216 / 320x240 for
  *              low-resolution grabbers such as HyperHDR) + 2560x1440 (MJPEG, and YUY2 at
  *              SuperSpeed). SuperSpeed: 60/50/30/20/10 fps (720p YUY2 also 120, 1440p
- *              30/25/20/15). High-Speed: MJPEG the same, YUY2 at the rates 480 Mbps carries.
+ *              30/25/20/15, in YUY2 also 60/50). High-Speed: MJPEG the same, YUY2 at the rates 480 Mbps carries.
  *   IF 2..3: UAC 1.0 Audio Control + Streaming (48 kHz 16-bit stereo, Isoch EP 0x82)
  *   IF 4:    HID Vendor interface (ms213x_flash / register access)
  */
@@ -50,7 +50,7 @@
  * then the small sizes stock lacks (ambilight grabbers want a small picture at full rate,
  * and Pi 3 / Zero 2 W hosts are USB 2.0 only; all fit High-Speed YUY2 at 60 fps):
  *  12 640x360   13 384x216   14 320x240
- * and 15 2560x1440 (MJPEG at both speeds, YUY2 at SuperSpeed only: 221 MB/s at 30 fps).
+ * and 15 2560x1440 (MJPEG at both speeds, YUY2 at SuperSpeed only: 221 MB/s at 30 fps, 442 at 60).
  * Every size is a whole number of 16x8 MJPEG MCUs (480x270 isn't: 270 / 8 = 33.75).
  * The rate lists are the only per-speed difference. Any listed interval is honoured (see
  * video_compute_matched_timing), so the first (fastest) rate is the default.
@@ -85,6 +85,7 @@ static const __code uint8_t frame_size[15][2] = {
  *   1440: 2560x1440 @ 30/25/20/15. A 1:1 store needs one 4M-px FRC buffer read at 120 MHz
  *     while it is written, so at most half of a 1440p60 input's rate
  *     (video_compute_matched_timing)
+ *   1440Y: the same in YUY2, and 60/50 with faster SDRAM and USB bus clocks (video_is_60)
  *   120: SuperSpeed YUY2 1280x720 also at 120
  *   HS*: High-Speed YUY2, stock's list: every rate within ~42 MB/s of 480 Mbps bulk; the
  *     small sizes at up to 60 fps (640x360@60 = 27.6 MB/s)
@@ -98,6 +99,7 @@ static const __code uint8_t frame_size[15][2] = {
 #define RL_HS30 27u
 #define RL_HS50 31u
 #define RL_HS60 36u
+#define RL_1440Y 41u
 static const __code uint8_t rate_lists[] = {
     5, 60, 50, 30, 20, 10,          /* RL_5R */
     4, 30, 25, 20, 15,              /* RL_1440 */
@@ -107,7 +109,8 @@ static const __code uint8_t rate_lists[] = {
     2, 20, 10,                      /* RL_HS20 */
     3, 30, 20, 10,                  /* RL_HS30 */
     4, 50, 25, 20, 10,              /* RL_HS50 */
-    4, 60, 30, 20, 10               /* RL_HS60 */
+    4, 60, 30, 20, 10,              /* RL_HS60 */
+    6, 60, 50, 30, 25, 20, 15       /* RL_1440Y */
 };
 /* High-Speed YUY2, bFrameIndex 1..14 (no 2560x1440: 221 MB/s at 30 fps) */
 static const __code uint8_t hs_yuy2_rates[UVC_FRAMES_NUM] = {
@@ -203,7 +206,7 @@ static const __code uint8_t * const __code frame_lists[2][4] = {
 #define UVC_VS_SS_TOTAL (17u + 3u * 27u + 11u + 4u * 6u + 930u + 1008u + 302u + 248u)  /* 2621 */
 #define UVC_VS_HS_TOTAL (17u + 3u * 27u + 11u + 4u * 6u + 610u + 800u + 160u + 102u)  /* 1805 */
 #else
-#define UVC_VS_SS_TOTAL (15u + 27u + 690u + 6u + 11u + 686u + 6u)  /* 1441 */
+#define UVC_VS_SS_TOTAL (15u + 27u + 698u + 6u + 11u + 686u + 6u)  /* 1449 */
 #define UVC_VS_HS_TOTAL (15u + 27u + 540u + 6u + 11u + 686u + 6u)  /* 1291 */
 #endif
 
@@ -320,7 +323,7 @@ static uint8_t uvc_frame(uint8_t fmt, uint8_t fidx) {
         if (i == UVC_FRAMES_NUM) return 0u;
         fr_rl = hs_yuy2_rates[i];
     } else if (i == UVC_FRAMES_NUM) {
-        fr_rl = RL_1440;
+        fr_rl = (fmt == 1u) ? RL_1440Y : RL_1440;
     } else {
         fr_rl = (fmt == 1u && fidx == 6u) ? RL_120 : RL_5R;
     }
@@ -429,16 +432,14 @@ void uvc_put_config(void) {
     if (ss) ep0_put_bytes(cfg_comp_84, sizeof(cfg_comp_84));
 }
 
+/* uvc_state: the committed mode, for the stream and all its restarts (signal lost, watchdog). uvc_probe: what the host
+ * negotiates. Only a commit changes the first one: after it, also before the stream starts, another program may still ask
+ * for a format (VIDIOC_TRY_FMT) */
 __xdata uvc_state_t uvc_state;
+static __xdata uvc_state_t uvc_probe;
 
 uint16_t uvc_max_payload(void) {
     return usb_hid_is_superspeed() ? (uint16_t)UVC_MAX_PAYLOAD_SIZE : (uint16_t)UVC_MAX_PAYLOAD_SIZE_HS;
-}
-
-static void uvc_get_frame_dims(uint8_t fmt, uint8_t idx, uint16_t *w, uint16_t *h) {
-    if (!uvc_frame(fmt, idx)) uvc_frame(fmt, 1u);
-    *w = fr_w;
-    *h = fr_h;
 }
 
 /* Listed interval of the current frame closest to ival (the default for 0); iv_lo / iv_hi =
@@ -460,8 +461,9 @@ static uint32_t uvc_snap_interval(uint32_t ival) {
     return best;
 }
 
-static void uvc_cur_dims(uint16_t *w, uint16_t *h) {
-    uvc_get_frame_dims(uvc_state.format_index, uvc_state.frame_index, w, h);
+/* The size of the stream's mode, in fr_w and fr_h */
+static void uvc_cur_dims(void) {
+    if (!uvc_frame(uvc_state.format_index, uvc_state.frame_index)) uvc_frame(uvc_state.format_index, 1u);
 }
 
 static __xdata uint8_t  stream_active;
@@ -509,66 +511,56 @@ uint8_t uvc_get_size_id(void) {
 #endif
 }
 
+/* Not a struct assignment: SDCC calls ___memcpy for one, which is larger and unknown to tools/stack_depth.py */
+static void uvc_copy(__xdata uvc_state_t *to, const __xdata uvc_state_t *from) {
+    to->format_index   = from->format_index;
+    to->frame_index    = from->frame_index;
+    to->frame_interval = from->frame_interval;
+}
+
 void uvc_init(void) {
-    uvc_state.format_index   = 1u;
-    uvc_state.frame_index    = 1u;
-    uvc_state.frame_interval = 0uL; /* set from the descriptor by the first probe/commit */
-    uvc_state.max_frame_size = UVC_FRAME_1080P_SIZE;
-    uvc_state.committed      = 0u;
+    uvc_probe.format_index   = 1u;
+    uvc_probe.frame_index    = 1u;
+    uvc_probe.frame_interval = 0uL; /* uvc_resolve() makes it the default */
+    uvc_copy(&uvc_state, &uvc_probe);
     stream_active            = 0u;
     switch_to_nosig          = 0u;
     for (uint8_t i = 0u; i < PU_NUM; i++) pu_val[i] = pu_info[i].def;
     nosig_init();
 }
 
-/* Clamp a (format, frame, interval) request to something the active descriptors list; leaves
- * the frame in fr_* */
-static void uvc_resolve(uint8_t *fmt, uint8_t *fidx, uint32_t *ival) {
-    if (*fmt < 1u || *fmt > UVC_FORMATS) *fmt = 1u;
-    if (!uvc_frame(*fmt, *fidx)) {
-        *fidx = 1u;
-        uvc_frame(*fmt, 1u);
+/* Clamp a mode to something the active descriptors list; leaves the frame in fr_* */
+static void uvc_resolve(__xdata uvc_state_t *m) {
+    if ((uint8_t)(m->format_index - 1u) >= UVC_FORMATS) m->format_index = 1u;
+    if (!uvc_frame(m->format_index, m->frame_index)) {
+        m->frame_index = 1u;
+        uvc_frame(m->format_index, 1u);
     }
-    *ival = uvc_snap_interval(*ival);
+    m->frame_interval = uvc_snap_interval(m->frame_interval);
 }
 
-void uvc_fill_probe(__xdata uint8_t *buf, uint8_t req_code) {
-    uint8_t fmt  = uvc_state.format_index;
-    uint8_t fidx = uvc_state.frame_index;
-    uint32_t ival = uvc_state.frame_interval;
+/* bFormatIndex (1 = YUY2, 2 = MJPEG, MS2130S also 3 = NV12, 4 = RGB24), bFrameIndex and dwFrameInterval of a probe / commit block */
+#define PROBE_MODE(buf) ((__xdata uvc_state_t *)((buf) + 2))
+
+void uvc_fill_probe(__xdata uint8_t *buf, uint8_t req_code, uint8_t is_commit) {
+    __xdata uvc_state_t *m = PROBE_MODE(buf);
 
     for (uint8_t i = 0; i < UVC_PROBE_LEN; i++) buf[i] = 0u;
 
-    if (req_code == UVC_GET_DEF) {
-        fmt  = 1u;
-        fidx = 1u;
-        ival = 0uL;
-    }
-    uvc_resolve(&fmt, &fidx, &ival);
-    if (req_code == UVC_GET_MIN) ival = iv_lo;
-    else if (req_code == UVC_GET_MAX) ival = iv_hi;
+    if (req_code != UVC_GET_DEF) uvc_copy(m, is_commit ? &uvc_state : &uvc_probe);     /* else 0: the default */
+    uvc_resolve(m);
+    if (req_code == UVC_GET_MIN) m->frame_interval = iv_lo;
+    else if (req_code == UVC_GET_MAX) m->frame_interval = iv_hi;
 
     buf[0] = 0x01; /* bmHint = dwFrameInterval */
-    buf[2] = fmt;  /* bFormatIndex: 1 = YUY2, 2 = MJPEG, MS2130S also 3 = NV12, 4 = RGB24 */
-    buf[3] = fidx;
-    LE32(buf + 4) = ival;
-    LE32(buf + 18) = fr_bytes(fmt);
+    LE32(buf + 18) = fr_bytes(m->format_index);
     LE32(buf + 22) = uvc_max_payload();
 }
 
-void uvc_apply_probe(const __xdata uint8_t *buf, uint8_t is_commit) {
-    uint8_t fmt  = buf[2];
-    uint8_t fidx = buf[3];
-    uint32_t ival = LE32(buf + 4);
-    uvc_resolve(&fmt, &fidx, &ival);
-
-    uvc_state.format_index   = fmt;
-    uvc_state.frame_index    = fidx;
-    uvc_state.frame_interval = ival;
-    uvc_state.max_frame_size = fr_bytes(fmt);
-    if (is_commit) {
-        uvc_state.committed = 1u;
-    }
+void uvc_apply_probe(__xdata uint8_t *buf, uint8_t is_commit) {
+    __xdata uvc_state_t *m = PROBE_MODE(buf);
+    uvc_resolve(m);
+    uvc_copy(is_commit ? &uvc_state : &uvc_probe, m);
 }
 
 /* --- UVC 1.10 Processing Unit (Unit ID 3: Brightness, Contrast, Hue, Saturation) --- */
@@ -640,10 +632,9 @@ void uvc_pu_set(uint8_t cs, const __xdata uint8_t *buf) {
 /* Live video when HDMI is locked and the input can be shown at the committed mode; otherwise
  * the CPU-drawn screen, whose message this selects (applied at its next start). */
 static uint8_t uvc_input_live(void) {
-    uint16_t w, h;
     uint8_t st;
-    uvc_cur_dims(&w, &h);
-    st = video_check_input(w, h, uvc_state.frame_interval, (uint8_t)(uvc_state.format_index - 1u));
+    uvc_cur_dims();
+    st = video_check_input(fr_w, fr_h, uvc_state.frame_interval, (uint8_t)(uvc_state.format_index - 1u));
     nosig_set_message((st == VID_IN_OOR_SIZE || st == VID_IN_OOR_BW)
                       ? NOSIG_MSG_OUT_OF_RANGE : NOSIG_MSG_NO_SIGNAL);
     return (st == VID_IN_LIVE || st == VID_IN_FITTED) ? 1u : 0u;
@@ -652,14 +643,13 @@ static uint8_t uvc_input_live(void) {
 /* Start live hardware video, or with live = 0 the CPU-drawn screen. The screen doesn't need the SDRAM, so it
  * is also shown when the SDRAM clock didn't lock; the next input change or stream start tries that again. */
 static void uvc_start_as(uint8_t live) {
-    uint16_t w, h;
     uint8_t fmt = (uint8_t)(uvc_state.format_index - 1u);   /* VID_FMT_* */
-    uvc_cur_dims(&w, &h);
+    uvc_cur_dims();
     if (live) {
         nosig_invalidate_sram();
-        if (video_stream_start(w, h, uvc_state.frame_interval, fmt)) return;
+        if (video_stream_start(fr_w, fr_h, uvc_state.frame_interval, fmt)) return;
     }
-    nosig_stream_start(w, h, fmt, uvc_state.frame_interval);
+    nosig_stream_start(fr_w, fr_h, fmt, uvc_state.frame_interval);
 }
 
 /* Whichever uvc_input_live() picks */
@@ -681,9 +671,12 @@ static void uvc_switch_to_screen(void) {
 void uvc_stream_start(void) {
     if (stream_active) return;
     /* Committed without a probe, or the link speed changed the lists: resolve against them */
-    uvc_resolve(&uvc_state.format_index, &uvc_state.frame_index, &uvc_state.frame_interval);
+    uvc_resolve(&uvc_state);
     stream_active = 1u;
     switch_to_nosig = 0u;
+#ifndef BOARD_MS2130S
+    big_60_off = 0u;
+#endif
     /* Live HDMI uses the hardware pipeline; when unlocked or out of range, both YUY2 and MJPEG
      * stream the CPU-composed animated screen from DWC3 SRAM (see nosig.c). */
     uvc_start_path();
@@ -692,7 +685,6 @@ void uvc_stream_start(void) {
 void uvc_stream_stop(void) {
     stream_active = 0u;
     switch_to_nosig = 0u;
-    uvc_state.committed = 0u;
     nosig_stream_stop();
     video_stream_stop();
 }
