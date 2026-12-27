@@ -591,13 +591,14 @@ void video_apply_frc_drop(void) {
 }
 
 /* The input of a running stream can now fill 2560x1440 at 50 or 60 fps, but the stream started without (a console's
- * 24 or 30 Hz film) or with the clocks for 50. Only a start can set them: the watchdog starts it again */
+ * 24 or 30 Hz film) or without the USB clock for 60. Only a start can set them: the watchdog starts it again.
+ * Which of the faster clocks it is doesn't matter */
 static void clocks_recheck(void) {
     static __xdata uint8_t sd, usb;
     sd = sd_level;
     usb = usb_level;
     video_want_fast(cur_out_w);
-    if (sd_level == SDRAM_273 && (sd != SDRAM_273 || usb < usb_level)) wd_dbg_force = 2u;
+    if (video_is_60() && sd_level >= SDRAM_282 && (sd < SDRAM_282 || (usb_level && !usb))) wd_dbg_force = 2u;
     sd_level = sd;
     usb_level = usb;
 }
