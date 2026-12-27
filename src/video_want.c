@@ -25,18 +25,20 @@ uint8_t video_is_60(void) {
     return (uint16_t)(hdmirx_get_pixclk_raw() - 1u) < BIG_60_RAW;
 }
 
-/* sd_level and usb_level for the mode in match_in */
+/* sd_level and usb_level for the mode in match_in: what the output needs, whatever the latency setting is, and with
+ * low latency the faster clocks that are allowed. Up to 1920 wide those can't help: the read already ends with the
+ * write */
 void video_want_fast(uint16_t out_w) {
     sd_level = SDRAM_180;
     usb_level = 0u;
     if (vid_dbg_pll2_mode == 1u) return;
     if (vid_dbg_pll2_mode == 2u || out_w > 1920u) sd_level = SDRAM_210;
+    if (out_w <= 1920u) return;
     if (video_is_60() && sdram_dbg_cal[SDRAM_273].win >= SDRAM_WIN_MIN) {   /* passed, or not tested yet */
         sd_level = SDRAM_273;
-        if ((uint8_t)(hdmirx_get_frame_ticks() >> 16) < 7u) usb_level = 2u;  /* up to 52 fps fit the normal clock */
-        return;
+        if ((uint8_t)(hdmirx_get_frame_ticks() >> 16) < 7u) usb_level = 2u;  /* inputs up to 52 Hz fit the normal clock */
     }
-    if (out_w <= 1920u || !frc_low_latency) return;
+    if (!frc_low_latency) return;
     if ((usb_turbo || lat_extreme) && !cur_is_mjpeg && usb_hid_is_superspeed()) usb_level = 1u;
     if ((sdram_turbo || lat_extreme) && sdram_dbg_cal[SDRAM_282].tap != 0xFFu) sd_level = SDRAM_282;
 }

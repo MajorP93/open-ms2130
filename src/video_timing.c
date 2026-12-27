@@ -43,11 +43,6 @@ static void write_window(uint16_t reg) {
  * Output timing for an input and a UVC mode (video_compute_matched_timing). What it depends on, and the
  * same from the last time: nothing to do if nothing changed.
  */
-#define MATCH_LOW    0x01u   /* low-latency setting */
-#define MATCH_SS     0x02u   /* USB SuperSpeed */
-#define MATCH_MJPEG  0x04u
-#define MATCH_SMALL  0x08u   /* gl_dbg_small */
-#define MATCH_60     0x10u   /* video_is_60() */
 __xdata match_in_t match_in, match_last;
 
 __xdata uint8_t  match_f006;
@@ -66,9 +61,10 @@ static __xdata uint32_t match_tout;      /* chosen output frame period, 24 MHz t
 
 static __bit match_frc_drop;  /* input faster than output */
 __xdata uint8_t  match_n;         /* output period = n input periods (0 = not locked) */
-/* Outputs up to 1080p: genlock too (gl_on_output_small). HID-writable for A/B measurements, takes
+/* 0 = no genlock for outputs up to 1080p. HID-writable for A/B measurements, takes
  * effect at the next stream start */
 __xdata uint8_t  gl_dbg_small = 1u;
+__xdata uint8_t  match_cad;       /* m: m output frames in m + 1 input periods (60 Hz -> 50 fps: 5), see gl_cadence */
 static __xdata uint8_t  match_k;         /* vtot holds k read-out periods: a slow output read at full speed */
 __xdata uint8_t  match_gl;        /* 1 = the genlock may run with this timing (<= 1080p) */
 #define GL_ROOM      6u                  /* spare blank lines the genlock needs to shorten a frame */
@@ -352,7 +348,7 @@ uint8_t video_big_fast_base(void) {
     if (!frc_low_latency || match_n < 2u || match_in.tin > 600000uL || !usb_hid_is_superspeed()) return 0u;
     raw = hdmirx_get_pixclk_raw();
     if (!raw || !hdmirx_get_input_size(&match_h, &match_v) || match_h > 2560u || match_v > 1440u) return 0u;
-    if (sd_level == SDRAM_282 && raw <= vid_dbg_big_turbo_raw) return (cur_is_mjpeg || big_slow) ? 2u : 1u;
+    if (sd_level >= SDRAM_282 && raw <= vid_dbg_big_turbo_raw) return (cur_is_mjpeg || big_slow) ? 2u : 1u;
     return (raw <= vid_dbg_big_fast_raw && match_h == 2560u && match_v == 1440u) ? 2u : 0u;
 }
 
@@ -365,7 +361,9 @@ uint8_t video_big_fast_base(void) {
  *     60 fps request; a 30 Hz source stays 30 fps rather than repeating frames);
  *   - input faster: the nearest integer divisor of the input rate if it is within 5 % of
  *     the request (60 Hz -> 30/20/10 fps, 120 Hz -> 60), else free-running at the requested
- *     rate (60 Hz -> 50 fps); the FRC drops input frames (0xF58E bit 1) in both cases;
+ *     rate; the FRC drops input frames (0xF58E bit 1) in both cases;
+ *   - input less than 1.5 times as fast (60 Hz -> 50 fps, 75 -> 60) and one frame buffer: m of m + 1 input
+ *     frames, locked (match_cad; not at High-Speed);
  *   - 720p YUY2 at 120 fps from a ~60 Hz source: 2:1 (every frame twice);
  *   - no input measurement: free-running at the requested rate.
  * Pixel clock: like stock, standard-looking blanking and a slower clock for lower rates
@@ -446,7 +444,7 @@ void video_compute_matched_timing(void) {
     if (usb_hid_is_superspeed()) low |= MATCH_SS;
     if (cur_is_mjpeg)            low |= MATCH_MJPEG;
     if (gl_dbg_small)            low |= MATCH_SMALL;
-    if (sd_level == SDRAM_273 && video_is_60()) low |= MATCH_60;
+    if (sd_level >= SDRAM_282 && video_is_60()) low |= MATCH_60;
     match_in.low  = low;
     match_in.tin  = hdmirx_get_frame_ticks();
     match_in.treq = (cur_ival * 12uL) / 5uL;         /* 100 ns -> 24 MHz ticks */
@@ -458,6 +456,7 @@ void video_compute_matched_timing(void) {
     match_frc_drop = 0u;
     match_n = 0u;
     match_k = 1u;
+    match_cad = 0u;
     match_gl = 0u;
     match_tmp = match_in.treq;
     if (match_in.tin != 0uL) {
@@ -471,19 +470,22 @@ void video_compute_matched_timing(void) {
         } else {
             match_n = (uint8_t)div_round(match_in.treq, match_in.tin);   /* nearest n >= 1 */
             match_tmp = match_n * match_in.tin;
+            match_frc_drop = 1u;
             if (u32_abs_diff(match_tmp, match_in.treq) > match_in.treq / 20uL) {
                 match_tmp = match_in.treq;
-                match_n = 0u;
+                if (match_n == 1u && ((low & MATCH_60) || (match_in.w <= 1920u && (low & (MATCH_LOW | MATCH_SS)) == (MATCH_LOW | MATCH_SS)))) {
+                    match_cad = (uint8_t)div_round(match_in.tin, match_in.treq - match_in.tin);
+                    match_tmp = match_in.tin + match_in.tin / match_cad;
+                    match_frc_drop = 0u;     /* the genlock picks the frame to leave out */
+                } else {
+                    match_n = 0u;
+                }
             }
-            match_frc_drop = 1u;
         }
     }
     vid_top = 20u;
     match_h_min = match_in.w + 112u;            /* hde_start(96) + width + 16 front porch */
     if (low & MATCH_60) {
-        match_n = 1u;                           /* also 50 fps from 60 Hz */
-        match_tmp = match_in.tin;
-        match_frc_drop = 0u;
         match_h_min -= 36u;                     /* hde_start is 60 */
         vid_top = 6u;
     }
