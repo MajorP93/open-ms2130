@@ -6,7 +6,7 @@ Also check out my related project [llmon!](https://github.com/columna1/llmon) It
 
 > [!WARNING]
 > **Always back up your existing SPI flash before flashing:** `open-ms2130-flash -r backup.bin` (see [Build & Flash](#build--flash)).
-> Flashing custom firmware is at your own risk. While `open-ms2130` initializes the USB HID flasher before video/HDMI so updates stay over USB 3.0, a bad or interrupted flash requires an external SPI programmer (e.g. CH341A + SOIC8 clip) to recover.
+> Flashing custom firmware is at your own risk. An interrupted or damaged write could be repaired over USB every time it was tried so far: the chip's mask ROM does not start an image without a valid header and checksums, and after a replug the card comes up as the ROM loader (`534d:2130`), which `open-ms2130-flash -b ms2130` or `-b ms2131` can write to (see [Build & Flash](#build--flash)). What USB cannot repair is an image that passes the ROM's checks but stops before its USB code answers: that still needs an external SPI programmer (e.g. CH341A + SOIC8 clip).
 
 ## Correct Aspect Ratio, in Hardware: Pillarbox & Letterbox
 Stock MS2130 firmware stretches every HDMI input to fill whatever UVC mode the host picks, so 4:3 retro consoles, 5:4 office monitors and 16:10 laptops come out squashed and wide. `open-ms2130` uses the MS2130's own scaler to keep the input's shape. It places a centered active window inside the full UVC frame and fills the rest with black bars, so circles stay round and pixels stay square.
@@ -211,7 +211,7 @@ The Windows HID driver only passes 8-byte feature reports on to the card, so thi
 
 The tool opens the card for itself alone. Close llmon's settings window, `open-ms2130-ctl watch` and other HID tools first; if another program has the HID interface open, the tool says so and writes nothing. open-ms2130 builds from before the report ID fix (`7083cd8`) can't be reached through the Windows HID driver: the tool refuses them and writes nothing, update those once from Linux or macOS.
 
-If a write is interrupted, the card has no header page and starts the ROM loader on the next replug. Run the same command again with `-b ms2130` or `-b ms2131` (what the card really is). That worked on Windows with an MS2131 (the cable pulled during the write); the libusb build on Linux or macOS and `ms213x_flash` remain as other ways back.
+If a write is interrupted, the card has no header page and starts the ROM loader on the next replug. Run the same command again with `-b ms2130` or `-b ms2131` (what the card really is). That worked on Windows with an MS2131 (the cable pulled during the write); the libusb build on Linux or macOS and `ms213x_flash` remain as other ways back. An SPI programmer is only needed for an image that the ROM starts and that then never reaches USB.
 
 ## Repository Layout
 - `src/main.c` — Safe-boot initialization order and non-blocking USB + HDMI poll loop
