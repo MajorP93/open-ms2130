@@ -336,6 +336,15 @@ int main(void) {
         video_stream_stop();
         CHECK((regs[0xF06C] & 6) == 6 && !(regs[0xF007] & ~0x0C) && !(regs[0xF660] & 1));
     }
+    /* An input total of 0 or too few lines (between two readings of the receiver): the mode's own total */
+    static const uint16_t bad[] = {0, 1, 1080};
+    for (unsigned i = 0; i < 3; i++) {
+        in_w = 1920; in_h = 1080; in_vtot = bad[i]; ticks = 400000; fmt = VID_FMT_MJPEG;
+        start(3840, 2160, 166666);
+        CHECK((vid_dbg_mode & PIPE_FIT) && r16(0xF63A) == 2250 && r16(0xF664) < 2250 + 16);
+        video_stream_stop();
+    }
+    in_vtot = 1125;
     /* 21:9 and 16:10: stored whole, one output pixel per input pixel */
     static const uint16_t wide[][2] = {{2560, 1080}, {1920, 1200}, {1280, 800}};
     fmt = VID_FMT_YUY2; ticks = 400000;

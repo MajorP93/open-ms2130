@@ -702,6 +702,7 @@ static uint8_t fit_timing(const __code vmode_t *m) {
     uint8_t vm = m->vm;
     uint16_t blank, off, vtot = hdmirx_get_input_vtot();
     cur_vtot = (uint16_t)((uint32_t)vtot * m->h / src_h);
+    if (cur_vtot <= m->h) cur_vtot = m->vt;     /* no usable reading (0): it is a divisor below */
     blank = cur_vtot - m->h;
     if (blank <= vm + 2u) vm = (uint8_t)(blank >> 1);
     a = 1000000uL / m->h * vm;

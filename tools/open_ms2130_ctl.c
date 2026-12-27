@@ -883,6 +883,12 @@ static int jack_level_cmd(int argc, char **argv, int argi) {
     return 0;
 }
 
+static int no_setting(uint8_t key) {
+    fputs(key == CFG_HDR ? "Firmware has no HDR setting (MS2131 builds with HDR support only)\n"
+          : "This card's firmware does not have this setting (other board or older firmware)\n", stderr);
+    return 3;
+}
+
 static int setting_cmd(uint8_t key, const char *on_word, const char *off_word, const char *on_desc,
                        const char *off_desc, int argc, char **argv, int argi) {
     const char *val = NULL;
@@ -894,8 +900,7 @@ static int setting_cmd(uint8_t key, const char *on_word, const char *off_word, c
         else return 2;
     }
     if ((r = config_op(key, val != NULL, (uint8_t)(val && strcmp(val, on_word) == 0), &v)) == 1) {
-        fprintf(stderr, "This card's firmware does not have this setting (other board or older firmware)\n");
-        return 3;
+        return no_setting(key);
     } else if (r != 0) {
         return r;
     }
@@ -944,7 +949,8 @@ static int latency_cmd(int argc, char **argv, int argi) {
             return 3;
         }
     }
-    if ((r = config_op(CFG_LOW_LATENCY, val >= 0, (uint8_t)(val > 0 ? val : 0), &v)) != 0) return r;
+    r = config_op(CFG_LOW_LATENCY, val >= 0, (uint8_t)(val > 0 ? val : 0), &v);
+    if (r != 0) return r == 1 ? no_setting(CFG_LOW_LATENCY) : r;
     if (save) {
         if ((r = config_op(CFG_LOW_LATENCY | CFG_SAVED, 1, v, &sv)) != 0) return r;
     } else if ((r = config_op(CFG_LOW_LATENCY | CFG_SAVED, 0, 0, &sv)) == 1) {
@@ -1491,14 +1497,14 @@ static void print_status(const status_t *s) {
         printf("Bandwidth  : not measured for MJPEG on this board\n");
     }
     printf("FRC mode   : %s\n", latency_name(s));
-    if (s->proto >= 16 && (s->sdram_clock & 3u) != 3u) {      /* 3 = MS2130S, no choice of clocks */
+    if (s->proto >= 16 && dev_pid != PID_MS2130S) {           /* that one has no choice of clocks */
         static const char *const mhz[4] = { "180", "210", "282", "?" };
         printf("SDRAM      : %s MHz, %s\n", mhz[s->sdram_clock & 3u],
                (s->sdram_clock & 0x80u) ? "282 MHz test at boot passed"
                : (s->sdram_clock & 0x40u) ? "282 MHz test at boot failed (stays at 210)"
                                           : "not tested for 282 MHz (fast-sdram off at boot)");
     }
-    if (s->proto >= 20)
+    if (s->proto >= 20 && dev_pid != PID_MS2130S)
         printf("USB bus    : %s MHz\n", s->usb_fast ? "320" : "250");
     if (s->proto >= 6)
         printf("EDID       : %s%s%s\n", edid_src_name(s->edid_flags & 3),
@@ -1571,7 +1577,7 @@ static void print_json(const status_t *s) {
                (const char *[]){ "180", "210", "282", "null" }[s->sdram_clock & 3u],   /* null: PLL2 not locked */
                (s->sdram_clock & 0x40u) ? "true" : "false",
                (s->sdram_clock & 0x80u) ? "true" : "false");
-    if (s->proto >= 20)
+    if (s->proto >= 20 && dev_pid != PID_MS2130S)
         printf("\"usb_bus_mhz\":%s,", s->usb_fast ? "320" : "250");
     if (s->proto >= 6)
         printf("\"edid\":{\"live\":\"%s\",\"saved\":%s,\"hpd_pulse\":%s},",
@@ -2180,10 +2186,6 @@ int main(int argc, char **argv) {
         }
     } else if (strcmp(cmd, "hdr") == 0) {
         r = setting_cmd(CFG_HDR, "on", "off", HDR_ON_DESC, HDR_OFF_DESC, argc, argv, argi + 1);
-        if (r == 1) {
-            fprintf(stderr, "Firmware has no HDR setting (MS2131 builds with HDR support only)\n");
-            r = 3;
-        }
     } else if (strcmp(cmd, "jack-level") == 0) {
         r = jack_level_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "restart") == 0) {

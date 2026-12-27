@@ -40,9 +40,14 @@
 #define NOSIG_BUF_CHROMA     0x3200u
 static __xdata uint8_t ns_bpp;          /* bytes per pixel in the rows: YUY2 2, NV12 1, RGB24 3 */
 static __xdata uint8_t ns_chroma;       /* 1 = NV12: height / 2 more rows */
+#define px_bytes(n)     ((uint16_t)((n) * ns_bpp))
 #else
 #define ns_bpp    2u
 #define ns_chroma 0u
+/* Constants on the other boards: the general versions cost them ~100 B */
+#define px_bytes(n)     ((uint16_t)((n) << 1))
+#define px_words(n)     ((uint16_t)(n) >> 1)
+#define ns_total_rows() ns_height
 #endif
 
 /* YUYV macro-pixels (2 pixels = 4 bytes LE: Y0 | U<<8 | Y1<<16 | V<<24) */
@@ -130,14 +135,14 @@ static void send_payload(uint16_t buf_addr, uint16_t len, uint8_t eof) {
     dwc3_ep_bulk_in_start(buf_addr, len);
 }
 
+#ifdef BOARD_MS2130S
 /* n pixels in words */
 static uint16_t px_words(uint16_t n) {
-#ifdef BOARD_MS2130S
     if (ns_bpp == 1u) return n >> 2;
     if (ns_bpp == 3u) return (uint16_t)(n * 3u) >> 2;
-#endif
     return n >> 1;
 }
+#endif
 
 static void fill_solid_words(uint16_t addr, uint16_t word_cnt, uint32_t yuyv) {
 #ifdef BOARD_MS2130S
@@ -165,8 +170,12 @@ static uint8_t nosig_scale(uint16_t width) {
 #pragma save
 #pragma nogcse /* needs too much internal RAM with it, see Makefile */
 static void nosig_render_sram(uint16_t width) {
-    uint16_t row_bytes = width * ns_bpp;
+    uint16_t row_bytes = px_bytes(width);
+#ifdef BOARD_MS2130S
     uint16_t align     = (ns_bpp == 2u) ? (uint16_t)~1u : (uint16_t)~3u;   /* pixels per whole word */
+#else
+#define align ((uint16_t)~1u)
+#endif
     uint8_t  scale     = nosig_scale(width);
     uint8_t  nglyph    = msg_len[ns_msg];
     uint16_t text_w    = (uint16_t)((uint16_t)(6u * nglyph - 1u) * scale);
@@ -258,17 +267,23 @@ static void nosig_render_sram(uint16_t width) {
 }
 #pragma restore
 
+#ifdef BOARD_MS2130S
 static uint16_t ns_total_rows(void) {
     return ns_chroma ? ns_height + (ns_height >> 1) : ns_height;
 }
+#endif
 
 static void nosig_send_next_chunk(void) {
     uint16_t buf_addr;
     uint16_t pkt_len;
     uint16_t rows_this;
     uint16_t cx0 = 0u, cw = 0u;   /* centre chunk of a wide row */
-    uint16_t row_bytes = ns_width * ns_bpp;
+    uint16_t row_bytes = px_bytes(ns_width);
+#ifdef BOARD_MS2130S
     uint16_t end = ns_height;
+#else
+#define end ns_height
+#endif
     uint8_t  eof = 0u;
 
     if (!ns_active) return;
@@ -307,16 +322,16 @@ static void nosig_send_next_chunk(void) {
         /* background left of the chunk, the chunk, background right of it */
         if (ns_piece == 0u) {
             ns_piece = 1u;
-            pkt_len = (uint16_t)(12u + cx0 * ns_bpp);
+            pkt_len = (uint16_t)(12u + px_bytes(cx0));
             buf_addr = NOSIG_BUF_BG4;
             rows_this = 0u;
         } else if (ns_piece == 1u) {
             ns_piece = 2u;
-            pkt_len = (uint16_t)(12u + cw * ns_bpp);
+            pkt_len = (uint16_t)(12u + px_bytes(cw));
             rows_this = 0u;
         } else {
             ns_piece = 0u;
-            pkt_len = (uint16_t)(12u + (ns_width - cx0 - cw) * ns_bpp);
+            pkt_len = (uint16_t)(12u + px_bytes(ns_width - cx0 - cw));
             buf_addr = NOSIG_BUF_BG4;
         }
     }

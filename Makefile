@@ -8,6 +8,7 @@ FLASH_ARGS ?=
 # make BOARD=ms2131: build for the MS2131 (own directory, so both can be built side by side)
 BOARD ?= ms2130
 VERIFY = --verify
+XRAM_SIZE = 0x1000
 ifeq ($(BOARD),ms2131)
 B = build-ms2131
 BOARD_FLAGS = -DBOARD_MS2131
@@ -15,6 +16,8 @@ else ifeq ($(BOARD),ms2130s)
 B = build-ms2130s
 BOARD_FLAGS = -DBOARD_MS2130S
 VERIFY = --verify-ms2130s
+XRAM_SIZE = 0xFC0
+# above: the watchdog's record (src/watchdog.h) and the restart note (src/restart.h)
 else ifeq ($(BOARD),ms2130)
 B = build
 else
@@ -22,7 +25,7 @@ $(error Unsupported BOARD=$(BOARD). Choose ms2130, ms2131 or ms2130s)
 endif
 
 CFLAGS = -mmcs51 --model-large --opt-code-size --std-c99 -Isrc -I$(B) $(BOARD_FLAGS)
-LDFLAGS = -mmcs51 --model-large --code-loc 0x0000 --code-size 0xFC00 --xram-loc 0x1000 --xram-size 0x1000
+LDFLAGS = -mmcs51 --model-large --code-loc 0x0000 --code-size 0xFC00 --xram-loc 0x1000 --xram-size $(XRAM_SIZE)
 
 SRCS = src/main.c src/hw.c src/spi_flash.c src/dwc3.c src/uvc.c src/video.c src/video_clock.c src/video_timing.c src/genlock.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
 ifeq ($(BOARD),ms2131)
@@ -242,14 +245,16 @@ test: $(wildcard tests/*_test.c) tests/nosig_check.py tests/pack_fw_test.py tool
 	$(B)/usb_hid_test
 	$(TEST_CC) -UBOARD_MS2131 -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast tests/usb_hid_test.c -o $(B)/usb_hid_test_ms2130
 	$(B)/usb_hid_test_ms2130
+	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast -fno-sanitize=alignment -no-pie -Wl,--unresolved-symbols=ignore-all tests/usb_hid_s_test.c -o $(B)/usb_hid_s_test
+	$(B)/usb_hid_s_test
 	$(PYTHON) tests/pack_fw_test.py
 test: tests/usb_hid_test.c src/usb_hid.c $(B)/fw_version.h
 
 # Leave local research, backups and release artifacts alone.
-GENERATED = *.rel *.asm *.lst *.rst *.sym open_ms2130.ihx open_ms2130.lk open_ms2130.map \
+GENERATED = raw/* outline.stamp *.rel *.asm *.lst *.rst *.sym open_ms2130.ihx open_ms2130.lk open_ms2130.map \
             open_ms2130.mem open_ms2130.bin fw_version.h open-ms2130-ctl open-ms2130-ctl.exe \
             ctl_win_test.exe hdmitx_test codec_test audio_clock_test flash_tool_test flash_update_test restart_test hdmirx_s_test video_s_test audio_s_test nosig_test nosig_s_test nosig_frames/* \
-            open-ms2130-flash open-ms2130-flash.exe settings_test audio_clock_test_ms2130 usb_hid_test usb_hid_test_ms2130 \
+            open-ms2130-flash open-ms2130-flash.exe settings_test audio_clock_test_ms2130 usb_hid_test usb_hid_test_ms2130 usb_hid_s_test \
             flash_tool_hid_test flash_select_test flash_win_select_test ctl_test
 clean:
 	rm -f $(foreach dir,build build-ms2131 build-ms2130s,$(addprefix $(dir)/,$(GENERATED)))
