@@ -241,6 +241,10 @@ static void test_several_sticks(void) {
         CHECK(run("-i 0 settings reset") == 0 && count(which == 1 ? 1 : 0, 0xA2, 0xFE) == 1);   /* the one that opens */
         sim_locked = 0;
         sim_no_serial = which;                          /* its serial number cannot be read */
+        /* run() splits on spaces, so pass an empty shell argument directly. */
+        char *args[] = { "ctl", "-s", "", "settings", "reset", NULL };
+        n_sent = sim_lists = 0;
+        CHECK(ctl_main(5, args) == 1 && sim_lists == 0 && n_sent == 0);
         CHECK(messages("-s 00000001 settings reset", "could not be read", &code) == 1 && code == 1 && n_sent == 0);
         CHECK(run("-s 00000001 status") == 1 && n_sent == 0);
         CHECK(run("-i 1 settings reset") == 0 && count(1, 0xA2, 0xFE) == 1 && count(0, -1, -1) == 0);

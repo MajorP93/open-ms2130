@@ -2114,7 +2114,7 @@ int main(int argc, char **argv) {
         } else { usage(argv[0]); return 1; }
         argi += 2;
     }
-    if (serial && index >= 0) { usage(argv[0]); return 1; }
+    if (serial && (!*serial || index >= 0)) { usage(argv[0]); return 1; }
     const char *cmd = argi < argc ? argv[argi] : "status";
     if (strcmp(cmd, "status") && strcmp(cmd, "json") && strcmp(cmd, "watch") && strcmp(cmd, "list")
         && strcmp(cmd, "flash") && strcmp(cmd, "version") && strcmp(cmd, "latency")
