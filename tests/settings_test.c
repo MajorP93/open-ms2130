@@ -37,9 +37,10 @@ uint8_t spi_flash_is_filled(const uint8_t *buf, uint8_t len, uint8_t v) {
 }
 
 /* --- stand-ins for the setters settings_apply() calls (not tested here) --- */
-void video_set_low_latency(uint8_t v) { (void)v; }
+void video_set_latency(uint8_t v) { (void)v; }
 void video_set_fit(uint8_t v) { (void)v; }
 void video_set_first_copy(uint8_t v) { (void)v; }
+void video_set_fast_usb(uint8_t v) { (void)v; }
 void uvc_set_pillarbox(uint8_t v) { (void)v; }
 void hdmirx_set_hpd_policy(uint8_t v) { (void)v; }
 void hdmitx_set_hdr(uint8_t v) { (void)v; }
@@ -192,7 +193,18 @@ static void test_disabled(void) {
     CHECK(settings_get(SETTING_PILLARBOX) == SETTINGS_UNSET && programs == 0 && erases == 0);
 }
 
+/* The latency setting has three values, the others two */
+static void test_latency_values(void) {
+    blank();
+    CHECK(settings_set(SETTING_LOW_LATENCY, 2) == SETTINGS_OK && settings_set(SETTING_FAST_USB, 2) == SETTINGS_OK);
+    settings_init();
+    CHECK(settings_get(SETTING_LOW_LATENCY) == 2 && settings_get(SETTING_FAST_USB) == 1);
+    CHECK(settings_set(SETTING_LOW_LATENCY, 7) == SETTINGS_OK && settings_get(SETTING_LOW_LATENCY) == 1);
+    CHECK(settings_set(SETTING_LOW_LATENCY, 0) == SETTINGS_OK && settings_get(SETTING_LOW_LATENCY) == 0);
+}
+
 int main(void) {
+    test_latency_values();
     test_save_and_load();
     test_failed_set();
     test_failed_reset();

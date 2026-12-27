@@ -54,11 +54,22 @@ uint8_t video_aspect_changed(void);     /* 1 = needs a new stream start */
 /* FRC buffer mode: 1 = single-buffer low-latency (can tear), 0 = double-buffer tear-free (default) */
 void    video_set_low_latency(uint8_t enabled);
 uint8_t video_get_low_latency(void);
-/* First-copy search at > 1080p with the low-latency setting (default on) */
+/* The latency setting: VID_LAT_*. Extreme = low, and the first-copy search, the 282 MHz SDRAM clock and the 320 MHz
+ * USB bus clock are on whatever their own settings say. The clocks change at the next stream start */
+#define VID_LAT_TEARFREE 0u
+#define VID_LAT_LOW      1u
+#define VID_LAT_EXTREME  2u
+void    video_set_latency(uint8_t mode);
+uint8_t video_get_latency(void);
+/* First-copy search with the low-latency setting, for YUY2 at half the input rate (default on) */
 void    video_set_first_copy(uint8_t enabled);
 /* 282 MHz SDRAM clock for 2560x1440 with low latency, if the chip passed the boot test (HID_CFG_FAST_SDRAM).
  * Off by default; the test only runs with SETTING_FAST_SDRAM saved as 1 */
 void video_set_fast_sdram(uint8_t enabled);
+/* 320 MHz USB bus clock for 2560x1440 YUY2 with low latency (HID_CFG_FAST_USB), from the next stream start. Off by
+ * default. Only while such a stream runs: the stick always boots at the normal clock, so a chip that can't take it
+ * works again after a replug */
+void video_set_fast_usb(uint8_t enabled);
 uint8_t video_get_sdram_clock(void);   /* 0 = 180, 1 = 210, 2 = 282 MHz, 3 = unknown (not locked), + 0x40 = tested for 282, + 0x80 = passed */
 
 /* Configure MS2130 input color-space converter (HDMI_CS_RGB / YCBCR422 / YCBCR444 / YCBCR420);
@@ -101,7 +112,7 @@ uint8_t  video_is_gated(void);
 /*
  * Values the rest of the firmware only reads. Macros: a function for each costs more code than the access
  */
-extern __xdata uint8_t  cur_f006, vid_dbg_fit, vid_dbg_pwr_gated, par_dbg_on, sdram_turbo;
+extern __xdata uint8_t  cur_f006, vid_dbg_fit, vid_dbg_pwr_gated, par_dbg_on, sdram_turbo, usb_turbo, lat_extreme;
 extern __xdata uint16_t cur_htot, cur_vtot, vid_dbg_mem_w, vid_dbg_load;
 #define video_get_pclk_div()   (cur_f006)           /* live 0xF006 (pixel clock = 480 MHz / (div + 1)) */
 #define video_get_htot()       (cur_htot)           /* live output timing totals: fps = pclk / (htot * vtot) */
@@ -111,6 +122,7 @@ extern __xdata uint16_t cur_htot, cur_vtot, vid_dbg_mem_w, vid_dbg_load;
 #define video_get_fit()        (vid_dbg_fit)
 #define video_get_first_copy() (par_dbg_on)
 #define video_get_fast_sdram() (sdram_turbo)
+#define video_get_fast_usb()   (usb_turbo)
 
 #define video_is_gated()       (vid_dbg_pwr_gated)  /* 1 while the idle power gating has the pipeline off */
 #endif

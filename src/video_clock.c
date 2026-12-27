@@ -8,6 +8,8 @@
 #include "hw.h"
 #include "ms2130_regs.h"
 #include "settings.h"
+#include "dwc3.h"
+#include "usb_hid.h"
 
 /*
  * PLL #2 (0xD120..0xD12B): SDRAM / Video System PLL.
@@ -44,12 +46,18 @@ __xdata sdram_cal_t sdram_dbg_cal[3];
 __xdata uint8_t frc_low_latency;   /* see video_frc_apply_buffers */
 /* SDRAM clock of the stream (SDRAM_*). Fixed while it runs, also when the latency setting changes */
 __xdata uint8_t sd_level = SDRAM_180;
+__xdata uint8_t lat_extreme;         /* latency setting: 1 = as if first-copy, fast-sdram and fast-usb were on */
+__xdata uint8_t usb_turbo;           /* setting: 1 = 320 MHz USB bus clock allowed */
+__xdata uint8_t usb_level;
 
 void video_want_fast(uint16_t out_w) {
     sd_level = SDRAM_180;
+    usb_level = 0u;
     if (vid_dbg_pll2_mode == 1u) return;
     if (vid_dbg_pll2_mode == 2u || out_w > 1920u) sd_level = SDRAM_210;
-    if (out_w > 1920u && frc_low_latency && sdram_turbo && sdram_dbg_cal[SDRAM_282].tap != 0xFFu) sd_level = SDRAM_282;
+    if (out_w <= 1920u || !frc_low_latency) return;
+    if ((usb_turbo || lat_extreme) && !cur_is_mjpeg && usb_hid_is_superspeed()) usb_level = 1u;
+    if ((sdram_turbo || lat_extreme) && sdram_dbg_cal[SDRAM_282].tap != 0xFFu) sd_level = SDRAM_282;
 }
 
 /*
@@ -157,6 +165,7 @@ static const __code regop_t power_down_table[] = {
 void video_power_down_now(void) {
     vid_dbg_pwr_gated = 1u;
     vid_dbg_pwr_downs++;
+    dwc3_bus_clock(0u);
 #ifndef BOARD_MS2131 /* HDMI OUT needs the VPLL: stock leaves it and 0xF006 on while idle there (~8 mA) */
     XREG(0xF006) = 0x00u;                     /* output pixel clock off */
     run_table(vpll_off_table);
@@ -243,6 +252,10 @@ void video_frc_apply_buffers(void) {
  * only runs at boot with the setting saved (video_sdram_calibrate_fast) */
 void video_set_fast_sdram(uint8_t enabled) {
     sdram_turbo = enabled ? 1u : 0u;
+}
+
+void video_set_fast_usb(uint8_t enabled) {
+    usb_turbo = enabled ? 1u : 0u;
 }
 
 
@@ -343,8 +356,8 @@ void video_sdram_calibrate_fast(void) {
     __xdata sdram_cal_t *cal = &sdram_dbg_cal[SDRAM_282];
     uint8_t i, tap;
 
-    if (settings_get(SETTING_FAST_SDRAM) == 1u) {
-        sdram_turbo = 1u;
+    if (settings_get(SETTING_FAST_SDRAM) == 1u) sdram_turbo = 1u;
+    if (sdram_turbo || settings_get(SETTING_LOW_LATENCY) == VID_LAT_EXTREME) {
         cal->win = 0u;                       /* tested */
         if (video_pll2_rate(SDRAM_282)) {
             video_power_up(0x02u);

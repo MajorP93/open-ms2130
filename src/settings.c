@@ -73,7 +73,7 @@ static void read_slot(uint16_t slot) {
 
 void settings_apply(void) {
 #ifndef BOARD_MS2130S   /* its video driver doesn't have it */
-    if (cur[SETTING_LOW_LATENCY] != SETTINGS_UNSET) video_set_low_latency(cur[SETTING_LOW_LATENCY]);
+    if (cur[SETTING_LOW_LATENCY] != SETTINGS_UNSET) video_set_latency(cur[SETTING_LOW_LATENCY]);
 #endif
     if (cur[SETTING_PILLARBOX] != SETTINGS_UNSET) uvc_set_pillarbox(cur[SETTING_PILLARBOX]);
     /* Always set: the policy variable isn't otherwise initialised (unset = HPD always high) */
@@ -82,6 +82,7 @@ void settings_apply(void) {
     if (cur[SETTING_FIT] != SETTINGS_UNSET) video_set_fit(cur[SETTING_FIT]);
     if (cur[SETTING_FIRST_COPY] != SETTINGS_UNSET) video_set_first_copy(cur[SETTING_FIRST_COPY]);
     /* SETTING_FAST_SDRAM: video_init() has read it, the boot test needs it */
+    if (cur[SETTING_FAST_USB] != SETTINGS_UNSET) video_set_fast_usb(cur[SETTING_FAST_USB]);
 #endif
 #ifdef BOARD_MS2131
     if (cur[SETTING_HDR] != SETTINGS_UNSET) hdmitx_set_hdr(cur[SETTING_HDR]);
@@ -176,7 +177,8 @@ uint8_t settings_set(uint8_t field, uint8_t val) {
 #ifdef BOARD_MS2131
     if (field != SETTING_OUT_LEVEL)
 #endif
-    if (val != SETTINGS_UNSET) val = val ? 1u : 0u; /* every other field is a boolean */
+    if (val != SETTINGS_UNSET && !(field == SETTING_LOW_LATENCY && val == VID_LAT_EXTREME))
+        val = val ? 1u : 0u;             /* every other field is a boolean, that one is 0..2 */
     if (cur[field] == val && !unsaved) return SETTINGS_OK; /* already saved: don't burn a slot */
     for (i = 0; i < SETTINGS_NUM_FIELDS; i++) want[i] = cur[i];
     want[field] = val;

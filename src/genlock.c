@@ -90,6 +90,7 @@ static __xdata uint8_t  gl_no_avi;        /* ... and since the last AVI InfoFram
 static __xdata uint16_t gl_p;             /* input period */
 static __data int16_t  gl_e;             /* phase or phase error */
 static __xdata uint16_t gl_line;          /* output line time, 1/64 uframe */
+static __xdata uint16_t gl_line4;         /* four of them: gl_line alone is up to 17 % short (5.87 -> 5 with htot 2750) */
 static __xdata uint16_t gl_raw;           /* input pixel clock, hdmirx_get_pixclk_raw() */
 static __xdata uint8_t  gl_e0, gl_e1, gl_settle, gl_big;
 static __xdata uint16_t gl_goal;          /* output VSYNC after the input VSYNC (> 1080p), 1/64 uframe */
@@ -132,25 +133,26 @@ static void gl_arm(uint16_t vtot) {
  * frame stay there until the next one overwrites them, ~0.6 ms after the output VSYNC. What
  * they show depends on when they are read: normally they belong to input frame N, but read as late as
  * the end of the output period the input has already overwritten them with N + 1 (PROBE). So:
- *   - probe: the last part of one output frame is read at half the pixel clock, so that it ends
- *     PAR_LATE after its period. Works at any read clock. The next frame starts late by that much
+ *   - probe: the last part of one output frame is read at half or a third of the pixel clock, so that
+ *     it ends PAR_LATE after its period. Works at any read clock. The next frame starts late by that much
  *     and the genlock catches up in its blanking;
- *   - compare line PAR_LINE: PROBE (frame N + 1) with the next frame (N + 2), which are
+ *   - compare a line at the bottom (par_place): PROBE (frame N + 1) with the next frame (N + 2), which are
  *     consecutive input frames. Equal although the picture moves (previous frame against next
  *     frame, N - 2 and N + 2) = N + 1 and N + 2 are a pair, so we take second copies;
  *   - after par_dbg_need of those in a row (film, A A A B B, gives at most three), slide the read one input period earlier, all
- *     the blanking per frame (~14 frames). The frame being overtaken is the same picture, so
+ *     the blanking per frame (~14 frames at 2560x1440, one up to 1080p). The frame being overtaken is the same picture, so
  *     this shows no tear and loses no frame (one longer frame would drop a game frame).
  * On the first copy N + 1 is the same picture as N, so probing can't be seen. With 60 fps
  * content the bottom ~70 lines of a probe frame are one input frame newer.
  * Only YUY2 (a JPEG's last bytes can't be compared like this), only n = 2, and only with the
  * low-latency setting: tear-free lets the FRC drop the frames a probe has to see.
+ *
+ * It works the same at every output size. What depends on the mode is worked out by par_place() (where the line is)
+ * and par_setup() (the times), and both genlocks call it: gl_on_output() and gl_on_output_small() mark the frames
+ * and add par_step() to their correction, video_genlock_poll() calls the rest.
  */
 #define PAR_N      64u                        /* samples: luma every 40 px of one line */
-#define PAR_LINE   1437u
-/* Where that line is: payloads carry 30720 - 12 bytes and every frame starts in half 0, so
- * payload 239 in half 1 has lines 1433..1439 (seen there in 5 of 5 stream starts) */
-#define PAR_OFFS   ((uint16_t)(12uL + PAR_LINE * 5120uL - 239uL * 30708uL))
+#define PAR_DATA   30708u                    /* bytes of a frame in one payload: 30720 less the UVC header */
 #define PAR_NONE   0u                         /* phase unknown or not sampled */
 #define PAR_BASE   1u
 #define PAR_PROBE  2u
@@ -195,6 +197,7 @@ static __xdata uint8_t  par_cls[3];           /* PAR_* of the frame in each slot
 static __xdata uint8_t  par_i;                /* slot of the frame being output */
 static __xdata uint8_t  par_cmp = PAR_N;      /* next sample to compare; PAR_N = idle */
 #define PAR_LATE     307u                     /* 0.6 ms, 1/64 uframe */
+static __xdata uint8_t  par_div;              /* 0xF006 of a probe after that line */
 static __xdata uint16_t par_sw;               /* line at which a probe slows down */
 static __xdata uint16_t par_t;                /* that time after the output VSYNC, 1/64 uframe */
 static __xdata uint8_t  par_due;              /* the last line of this frame: 1 = to be read, 2 = when 0xF1AC changes */
@@ -219,6 +222,9 @@ static __xdata uint16_t par_last;             /* last SAD of two output frames i
 static __xdata uint16_t par_slide;            /* lines left to slide */
 static __xdata uint16_t par_room;             /* most lines a frame can lose */
 static __xdata uint16_t par_src, par_dst;
+static __xdata uint16_t par_off;              /* the line in its half */
+static __xdata uint8_t  par_pitch;            /* bytes between two samples */
+static __xdata uint8_t  par_tail;             /* low byte of the fill level the tail of a frame leaves */
 static __xdata uint8_t * __xdata par_p0;
 static __xdata uint8_t * __xdata par_p1;
 static __xdata uint8_t * __xdata par_p2;
@@ -242,9 +248,30 @@ static void par_reset(void) {
     par_slide = 0u;
     par_dbg_wrong = 0u;
     par_dbg_ok = 0u;
+    if (rd_state == 4u) rd_state = 0u;       /* a probe that hasn't slowed down yet: the timing may change now */
 }
 
-/* PAR_N bytes from USB SRAM, every 80th from par_src, to XDATA par_dst (~0.2 ms; C would take
+/* Where the line to sample is, once per stream: the last one that is whole in the last full payload. That
+ * payload is in one of the two halves, and the tail of the frame, a short one, in the other. Which is which can
+ * change with every frame: payloads go into the halves in turn, and after a frame one is left out. So with an even
+ * number of payloads (1920x1080: 136) the next frame starts in the other half, with an odd one (1280x720: 61,
+ * 2560x1440: 241) in the same. par_grab() sees it from the fill level of half 1 */
+static void par_place(void) {
+    uint16_t n = cur_out_h;
+    uint16_t fill = 0u;                      /* bytes in the payload up to the end of this line */
+    uint16_t line = cur_out_w << 1;
+    do {
+        fill += line;
+        if (fill >= PAR_DATA) {              /* full within this line: the one before is whole */
+            fill -= PAR_DATA;
+            par_off = 12u + PAR_DATA + fill - line - line;
+        }
+    } while (--n);
+    par_tail = (uint8_t)fill + 12u;          /* never 12, the level of an empty half */
+    par_pitch = (uint8_t)(cur_out_w >> 5) & 0xFEu;   /* even: luma */
+}
+
+/* PAR_N bytes from USB SRAM, every par_pitch-th from par_src, to XDATA par_dst (~0.2 ms; C would take
  * several times that, and the line is only there for ~0.6 ms) */
 static void par_sample(void) __naked {
     __asm
@@ -254,6 +281,9 @@ static void par_sample(void) __naked {
         inc     dptr
         movx    a,@dptr
         mov     r7,a
+        mov     dptr,#_par_pitch
+        movx    a,@dptr
+        mov     r5,a
         mov     dptr,#_par_dst
         movx    a,@dptr
         mov     r4,a
@@ -274,7 +304,7 @@ static void par_sample(void) __naked {
         movx    @dptr,a
         inc     dptr
         mov     a,r6
-        add     a,#80
+        add     a,r5
         mov     r6,a
         clr     a
         addc    a,r7
@@ -353,7 +383,8 @@ static void par_poll(void) {
 static void par_grab(void) {
     uint8_t a, b;
     par_due = 0u;
-    par_src = DWC3_DMA_VID_BUF1 + PAR_OFFS;
+    par_src = par_off;
+    if (XREG(0xF136) != par_tail) par_src += DWC3_DMA_VID_BUF1;       /* the tail is in half 0 */
     par_dst = (uint16_t)&par_buf[par_i][0];
     par_sample();
     a = (par_i == 0u) ? 2u : par_i - 1u;         /* the frame before */
@@ -466,6 +497,10 @@ __xdata uint8_t  rd_dbg_div = 1u;             /* 0xF006 of the fast read: 1 = 24
  * A host that is slower gets RD_HTOT_SAFE first (361 MB/s) */
 __xdata uint16_t rd_dbg_htot = 3350u;
 #define RD_HTOT_SAFE 3400u
+/* The same with the fast USB bus clock (fast-usb): 447 MB/s, so the read takes about as long as the write of a
+ * 1440p60 input (htot 2703). The USB link takes ~458. A slower host gets RD_HTOT_MID first (396 MB/s) */
+__xdata uint16_t rd_dbg_htot_usb = 2750u;
+#define RD_HTOT_MID  3100u
 __xdata uint16_t rd_htot = 3350u;             /* the one this stream uses: rd_dbg_htot at its start */
 __xdata uint8_t  rd_dbg_long = 26u;           /* lines the long line of rd_long_line takes on top of its
                                                * own, about 65536 / 2636 (measured: no phase error) */
@@ -640,7 +675,7 @@ static void rd_probe(void) {
         par_due = 0u;
         return;
     }
-    XREG(0xF006) = (uint8_t)(cur_f006 << 1) | 1u;            /* half the clock */
+    XREG(0xF006) = par_div;
     gl_arm(cur_out_h + 28u);
     rd_state = 5u;
 }
@@ -692,7 +727,8 @@ static void rd_check(int16_t l) {
     if (rd_dbg_slow < RD_SLOW_MAX) return;
     rd_dbg_slow = 0u;
     if (rd_htot < RD_HTOT_SAFE && (cur_f006 == 1u || rd_dbg_now == 1u)) {
-        rd_htot = RD_HTOT_SAFE;              /* the first step: a bit slower at the same clock */
+        /* the first step, or two: a bit slower at the same clock */
+        rd_htot = (rd_htot < RD_HTOT_MID) ? RD_HTOT_MID : RD_HTOT_SAFE;
         if (cur_f006 != 1u) return;          /* only the second part of the read uses it */
         video_big_calc();
         low_next = 0x80u | frc_low_latency;
@@ -735,12 +771,38 @@ static void gl_period(void) {
     if (gl_p == 0u) gl_p = 0xFFFFu;          /* can't be (match_n is 0 then), but it would hang the poll */
     gl_line = (uint16_t)gl_out_lines(1u);
     if (gl_line == 0u) gl_line = 1u;
+    gl_line4 = (uint16_t)gl_out_lines(4u);
+    if (gl_line4 == 0u) gl_line4 = 1u;
 }
 
 /* One input line x n, 1/64 uframe: pixel clock = gl_raw x 375/64 kHz; 32768/375 ~ 437/5. (/ 4 and x 4:
  * 2160 lines of 5500 pixels (4K24) x 437 is more than 32 bits) */
 static uint32_t gl_in_lines(uint16_t n) {
     return ((((uint32_t)n * hdmirx_get_input_htot()) >> 2) * 437uL / gl_raw << 2) / 5uL;
+}
+
+/* The timing the search needs: how much a frame can be shortened, and a probe frame: lines x at the base clock and
+ * the others at half of it give the output period + PAR_LATE. At a third if a whole frame at half the clock is
+ * over before the period is: at 240 MHz, and up to 1080p, where the read takes only one of the two input periods.
+ * Only every second frame of a ~60 Hz input (gl_p between 15.6 and 17.6 ms, 57..64 Hz): that is what a 30 fps game
+ * sends twice. Not 120 Hz -> 60 fps: there it would only cost the bottom lines of the probe frames */
+static void par_setup(void) {
+    par_dbg_ok = 0u;
+    par_room = (uint16_t)gl_room();
+    if (!(par_dbg_on || lat_extreme) || !frc_low_latency || match_n != 2u || cur_is_mjpeg || gl_p < 8000u || gl_p >= 9000u
+        || !usb_hid_is_superspeed()) return;
+    par_div = (uint8_t)(cur_f006 << 1) | 1u;
+    par_sw = cur_out_h + 28u;
+    par_sw <<= 1;
+    if (cur_f006 == 1u || !vid_dbg_frc_big) {
+        par_div += cur_f006 + 1u;
+        par_sw += cur_out_h + 28u;
+    }
+    par_sw -= cur_vtot;
+    par_sw -= (PAR_LATE << 2) / gl_line4;
+    if (cur_f006 == 1u || !vid_dbg_frc_big) par_sw >>= 1;
+    par_t = (uint16_t)gl_out_lines(par_sw);
+    if (par_sw < cur_out_h) par_dbg_ok = 1u;
 }
 
 /* What gl_on_output() needs of the input and output timing. ~10 slow divisions (~2 ms), so not at the output
@@ -757,7 +819,6 @@ static void gl_big_setup(void) {
     gl_dbg_slow = 0u;
     par_dbg_ok = 0u;
     rd_dbg_ok = 0u;
-    par_room = (uint16_t)gl_room();
     gl_goal = (uint16_t)(((uint32_t)gl_p * gl_dbg_target) >> 8);
     gl_raw = hdmirx_get_pixclk_raw();
     if (!gl_raw || !hdmirx_get_input_size(&iw, &ih)) return;
@@ -768,14 +829,9 @@ static void gl_big_setup(void) {
     gl_e += (int16_t)(gl_p - gl_goal);
     gl_goal += gl_dbg_slow;
     if (frc_low_latency && match_n >= 2u && usb_hid_is_superspeed()
-        && ih == cur_out_h && cur_out_w == 2560u && gl_e > (int16_t)(gl_p >> 6)) {
+        && (ih == cur_out_h || cur_f006 == 1u) && cur_out_w == 2560u && gl_e > (int16_t)(gl_p >> 6)) {
         rd_dbg_ok = rd_dbg_mode;
-        /* Lines x at the base clock and the others at half of it give the output period
-         * + PAR_LATE. ~60 Hz inputs only (gl_p: 17.6 ms) */
-        par_sw = (cur_out_h + 28u) * 2u - cur_vtot - PAR_LATE / gl_line;
-        if (par_dbg_on && match_n == 2u && !cur_is_mjpeg && gl_p < 9000u
-            && par_sw < cur_out_h) par_dbg_ok = 1u;
-        par_t = (uint16_t)gl_out_lines(par_sw);
+        par_setup();
     }
 }
 
@@ -785,6 +841,7 @@ static void gl_big_setup(void) {
 void video_genlock_retime(void) {
     gl_cnt = 0u;
     if (!gl_dbg_state) return;               /* the start does it */
+    if (rd_state == 4u) rd_state = 0u;       /* no probe with the old times */
     if (vid_dbg_frc_big) gl_big_setup();
     else gl_period();                        /* the rest at the next output VSYNC (gl_cnt) */
 }
@@ -796,12 +853,15 @@ static int16_t gl_error(uint16_t goal) {
     if (gl_e > (int16_t)(gl_p >> 1)) gl_e -= (int16_t)gl_p;
     else if (gl_e < -(int16_t)(gl_p >> 1)) gl_e += (int16_t)gl_p;
     gl_dbg_err = gl_e;
-    return gl_e / (int16_t)gl_line;
+    /* A correction that is too large makes the output early, and that tears at the top. 16 bits are enough up
+     * to 16 ms, more only happens with inputs of 30 Hz and less */
+    if (gl_e > 8191 || gl_e < -8191) return gl_e / (int16_t)gl_line;
+    return (int16_t)(gl_e * 4) / (int16_t)gl_line4;
 }
 
 /* The same error, but waiting for the next input frame instead of catching up */
 static int16_t gl_error_wait(void) {
-    return (gl_e - (int16_t)gl_p) / (int16_t)gl_line;
+    return -(int16_t)(((uint16_t)(gl_p - (uint16_t)gl_e) / gl_line4) << 2);   /* up to 3 lines short: a step follows */
 }
 
 /* The proportional step: half of the error, at most lo lines longer or hi shorter */
@@ -909,6 +969,7 @@ static __xdata uint16_t gl_iw, gl_ih;
 static void gl_small_setup(void) {
     usb_hid_drain();                         /* ~2 ms */
     gl_period();
+    par_dbg_ok = 0u;
     gl_dbg_tgt = (int16_t)(gl_p >> 4);                      /* no input timing: 1 ms at 60 Hz */
     gl_raw = hdmirx_get_pixclk_raw();
     if (!gl_raw || !hdmirx_get_input_size(&gl_iw, &gl_ih)) return;
@@ -922,6 +983,7 @@ static void gl_small_setup(void) {
     match_num = gl_in_lines(gl_ih);
     if (match_num > match_tmp) gl_e += (int16_t)(match_num - match_tmp);
     gl_dbg_tgt = (int16_t)gl_e;
+    par_setup();
 }
 
 static void gl_on_output_small(void) {
@@ -936,13 +998,18 @@ static void gl_on_output_small(void) {
     if (gl_dbg_state == 2u) {
         gl_e = (int16_t)(gl_now - gl_t_in);
         corr = gl_error(gl_dbg_tgt);
+        if (par_dbg_ok && !gl_first && !par_slide) {
+            par_cls[par_i] = PAR_BASE;
+            par_due = 1u;
+        }
         if (gl_settle) {
             gl_settle--;
             corr = 0;
         } else {
             room = gl_room();
-            if (gl_first) {
+            if (gl_first || gl_big_ok) {
                 gl_first = 0u;
+                gl_big_ok = 0u;
                 gl_settle = gl_dbg_settle;
                 gl_dbg_jumps++;
                 if (corr > room) corr = gl_error_wait();
@@ -951,6 +1018,8 @@ static void gl_on_output_small(void) {
             }
         }
     }
+    if (par_slide) corr = par_step(0u);
+    else if (par_dbg_ok) corr += par_step((!gl_settle && par_cls[par_i] == PAR_BASE) ? 1u : 0u);
     gl_dbg_corr = (int8_t)corr;
     corr = (int16_t)cur_vtot - corr;
     gl_arm((corr > 4095) ? 4095u : (uint16_t)corr);
@@ -979,6 +1048,7 @@ void video_genlock_poll(void) {
         par_reset();
         par_dbg_ok = 0u;                     /* may be left from a 2560x1440 stream */
         rd_dbg_ok = 0u;
+        par_place();
         if (vid_dbg_frc_big) gl_big_setup();
         else gl_period();
         rd_restore();
@@ -1044,10 +1114,14 @@ void video_genlock_poll(void) {
     if (!(XREG(REG_TG_LATCH_ADDR) & 0x01u)) {
         gl_dbg_out_ev++;
         if (!vid_dbg_frc_big) {
+            gl_t_out = gl_now;
+            par_next_frame(late);
+            if (rd_state == 5u) gl_big_ok = 1u;      /* a probe ends PAR_LATE late: catch up at once */
+            rd_restore();
             if (late) {
                 gl_dbg_late_out++;
                 gl_dbg_corr = 0;
-                gl_arm(cur_vtot);
+                gl_arm((uint16_t)((int16_t)cur_vtot - (par_slide ? par_step(0u) : 0)));
             } else {
                 gl_on_output_small();
             }
@@ -1168,6 +1242,15 @@ void video_set_low_latency(uint8_t enabled) {
         }
     }
     video_low_apply(enabled);
+}
+
+void video_set_latency(uint8_t mode) {
+    lat_extreme = (mode == VID_LAT_EXTREME);
+    video_set_low_latency(mode);
+}
+
+uint8_t video_get_latency(void) {
+    return lat_extreme ? VID_LAT_EXTREME : video_get_low_latency();
 }
 
 uint8_t video_get_low_latency(void) {

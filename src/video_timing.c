@@ -188,7 +188,9 @@ uint8_t video_calc_geometry(uint16_t out_w, uint16_t out_h) {
     budget = (match_in.tin != 0uL && ((match_tout == match_in.tin && !match_frc_drop) || match_k > 1u))
            ? vid_dbg_bw_1to1 : vid_dbg_bw_budget;
     if (sd_level) budget = vid_dbg_bw_fast;
-    if (sd_level == SDRAM_282) budget += 90u;
+    /* A 240 MHz read is only used next to inputs up to vid_dbg_big_turbo_raw, and that is pixel-exact at any
+     * htot: 252 MHz with htot 2640 and rd_dbg_htot_usb come to 473 */
+    if (sd_level == SDRAM_282) budget += (match_f006 == 1u) ? 120u : 90u;
     if (g_tmp <= budget) goto done;
     if (!vid_dbg_fit) {
         st = VID_IN_OOR_BW;
@@ -337,16 +339,17 @@ void video_set_pillarbox(uint8_t enabled) {
     video_update_scaler();
 }
 
-/* 0xF006 of a faster read for this input, 0 = none. Low-latency setting, SuperSpeed, 1440 lines in,
- * and the output at most every second input frame (1:1 the read has to wait for the write anyway, and so
- * it does for an input under 40 Hz: it takes over 24 ms to write the frame, a fast read 20..24) */
+/* 0xF006 of a faster read for this input, 0 = none. Low-latency setting, SuperSpeed, 2560x1440 in (with the
+ * SDRAM at 282 MHz also smaller inputs, enlarged: fewer pixels per line to write and to read), and the output
+ * at most every second input frame (1:1 the read has to wait for the write anyway, and so it does for an input
+ * under 40 Hz: it takes over 24 ms to write the frame, a fast read 16..24) */
 uint8_t video_big_fast_base(void) {
     uint16_t raw;
     if (!frc_low_latency || match_n < 2u || match_in.tin > 600000uL || !usb_hid_is_superspeed()) return 0u;
     raw = hdmirx_get_pixclk_raw();
-    if (!raw || !hdmirx_get_input_size(&match_h, &match_v) || match_h != 2560u || match_v != 1440u) return 0u;
+    if (!raw || !hdmirx_get_input_size(&match_h, &match_v) || match_h > 2560u || match_v > 1440u) return 0u;
     if (sd_level == SDRAM_282 && raw <= vid_dbg_big_turbo_raw) return (cur_is_mjpeg || big_slow) ? 2u : 1u;
-    return (raw <= vid_dbg_big_fast_raw) ? 2u : 0u;
+    return (raw <= vid_dbg_big_fast_raw && match_h == 2560u && match_v == 1440u) ? 2u : 0u;
 }
 
 /*
