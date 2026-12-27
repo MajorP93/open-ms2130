@@ -601,7 +601,7 @@ static uint32_t src_muldiv(uint32_t a, uint32_t b, uint32_t c) __reentrant {
     static __xdata uint32_t aq, ar, q, r;
     static __xdata uint8_t i;
     aq = a / c;
-    ar = a % c;
+    ar = a - aq * c;                 /* a % c: the library's 32-bit modulo would be 319 B for this one use */
     q = 0uL;
     r = 0uL;
     for (i = 32u; i; i--) {
