@@ -66,6 +66,8 @@ void dwc3_ep_isoch_in_prepare_hw_ring(void) { CHECK(regs[0xF700] == 0); ring++; 
 void dwc3_ep_isoch_in_kick_hw_ring(uint16_t uf) { (void)uf; CHECK(regs[0xF700] == 5); kicks++; active = 1; }
 void dwc3_ep_isoch_in_stop(void) { CHECK(regs[0xF700] == 0); if (active) { stops++; ending = 1; } active = 0; }
 uint8_t dwc3_ep_isoch_in_is_active(void) { return (uint8_t)active; }
+static int early;
+uint8_t dwc3_ep_isoch_in_before_start(uint16_t uf) { (void)uf; return (uint8_t)(active && early); }
 uint8_t dwc3_ep_isoch_in_is_ending(void) { return (uint8_t)ending; }
 void dwc3_ep_isoch_in_force_end_done(void) { ending = 0; }
 void dwc3_ep_isoch_in_on_xfer_complete(void) { active = 0; }
@@ -136,6 +138,10 @@ int main(void) {
     for (int i = 0; i < 3; i++) audio_stall_poll();
     CHECK(stops == 2 && aud_dbg_stalls == 1 && !audio_is_streaming());
     ending = 0; audio_on_xfer_not_ready(400); CHECK(kicks == 3 && audio_is_streaming());
+    /* The host's poll between the start command and the first microframe doesn't end the transfer, a later one does */
+    early = 1; audio_on_xfer_not_ready(408); CHECK(stops == 2 && audio_is_streaming());
+    early = 0; audio_on_xfer_not_ready(424); CHECK(stops == 3 && !audio_is_streaming());
+    ending = 0; audio_on_xfer_not_ready(432); CHECK(kicks == 4 && audio_is_streaming());
 
     /* Volume and mute: 0xD2A3 attenuates, 0 = full level, FF = silent */
     CHECK(regs[0xD2A3] == 0);

@@ -81,6 +81,7 @@ The header is programmed after the data, so a torn save leaves no valid header a
   1. `DEPCFG` param 0: `EPType = 1` (Isoch), `MPS = 192`, `FIFONum = 2`; param 1: `bInterval_m1 = 3` (1 ms), `XferCompleteEn | XferNotReadyEn | EPCmdCmpltEn` (**omit** `XferInProgressEn` so 1 kHz audio microframes cannot overflow the 64-entry DWC3 Event Buffer during HDMI PHY lock delays).
   2. On `XFERNOTREADY` (when IF 3 Alt 1 is active): read current microframe `ev >> 16`, populate the 3-TRB ring while `0xF100 = 0x00`, write `0xF100 = 0x05`, and schedule `DEPSTRTXFER` at `(uframe + 16) & ~7` (retrying `+= 8` up to 20× on `CMDSTS == 3` Bus Expiry).
   3. On `SET_INTERFACE(IF 3, Alt 0)`: write `0xF100 = 0x00` and issue async `DEPENDXFER`.
+  4. The host's poll between `DEPSTRTXFER` and the start microframe raises one more `XFERNOTREADY` (seen on the MS2131S). It is no starvation: compare its microframe with the start before ending the transfer.
 
 ## Hardware Audio-to-USB Packetizer (`0xF100`–`0xF109`), I2S Bridge (`0xF0A0`–`0xF0B6`) & ASRC (`0xF841`–`0xF847`)
 Autonomously streams 48 kHz 16-bit stereo PCM (192 B / 1 ms) from HDMI RX to DWC3 Isoch IN EP `0x82` with **0% 8051 CPU usage**:

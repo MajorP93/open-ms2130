@@ -152,6 +152,7 @@ void     dwc3_ep_isoch_in_kick_hw_ring(uint16_t cur_uframe);
 void     dwc3_ep_isoch_in_stop(void);
 uint8_t  dwc3_ep_isoch_in_is_ending(void);
 uint8_t  dwc3_ep_isoch_in_is_active(void);
+uint8_t  dwc3_ep_isoch_in_before_start(uint16_t uf);   /* MS2130S, MS2131S */
 void     dwc3_ep_isoch_in_on_cmd_complete(void);
 void     dwc3_ep_isoch_in_on_xfer_complete(void);
 void     dwc3_ep_isoch_in_reset_state(void);
