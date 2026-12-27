@@ -43,6 +43,10 @@
 #include <strings.h>
 #ifndef FLASH_SIM_HIDCLASS
 #include <libusb.h>
+#ifdef __linux__
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #endif
 #endif
 
@@ -200,6 +204,7 @@ static int os_feature(int get, uint8_t *report, unsigned len, unsigned timeout);
 static const char *usb_strerror(int r);
 static int card_gone(int r);
 static void release_card(void);
+static void host_awake(void);
 static int scan_cards(uint16_t pid, int *roms);
 #else
 
@@ -333,6 +338,7 @@ static void close_card(void) {
  * that has left while one is open. So start_image() closes it, and the lock with it, before it
  * looks for the card again. */
 static void release_card(void) { close_card(); }
+static void host_awake(void) {}  /* see the libusb one */
 
 /* Windows has many errors for a device that has left, and which one comes is not written down
  * anywhere. So every error but a timeout ends the wait on the handle; a card that is still
@@ -621,6 +627,23 @@ static int open_card(const char *serial) {
 static void release_card(void) {
     if (devh) { libusb_release_interface(devh, iface); libusb_close(devh); }
     devh = NULL;
+}
+
+/*
+ * Linux: keep the USB controller of the open card awake until this program ends. With nothing
+ * else on it, a controller powers down the moment a restarting card leaves, and some then miss its
+ * return: the card runs the new firmware, but the PC does not list it until a replug (seen on a
+ * laptop's USB-C port, about 1 restart in 10; never behind a hub). An open file on the bus's root
+ * hub is enough to keep it awake, and reading it needs no rights. Without it all is as before.
+ */
+static void host_awake(void) {
+#ifdef __linux__
+    static int fd = -1;
+    char path[32];
+    if (fd >= 0 || !devh) return;
+    snprintf(path, sizeof(path), "/dev/bus/usb/%03u/001", (unsigned)libusb_get_bus_number(libusb_get_device(devh)));
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+#endif
 }
 
 static void close_card(void) {
@@ -956,6 +979,7 @@ static int start_image(const struct image *m, uint16_t pid) {
         return 1;
     if ((same_before = scan_cards(pid, &roms_before)) < 0) return 1;
     if (!same_before) same_before = 1;
+    host_awake();
     if (hid_set((uint8_t[8]){ 0xA4, 1, 'L', 'D' }, TIMEOUT) || hid_get(v) || v[0] != 0xA4 || v[1] != 1 || v[2] != 0)
         return 1;
     /* An MS2130S ends its streams first and leaves up to 0.8 s later. Don't ask before that: over USB 3.0
@@ -1004,6 +1028,7 @@ static int start_from_rom(void) {
 
     if (scan_cards(0x2132, &roms_before) < 0 || roms_before < 1) return 1;
     before = listed;
+    host_awake();
     if (hid_set((uint8_t[8]){ 0xC6, 0xFA, 0 }, TIMEOUT)) return 1;
     (void)hid_set((uint8_t[8]){ 0xC6, 0xFE, 1 }, STEP_TIMEOUT);     /* no answer: the reset comes first */
     release_card();

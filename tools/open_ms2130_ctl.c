@@ -33,6 +33,10 @@
 #include <wctype.h>
 #else
 #include <libusb.h>
+#ifdef __linux__
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #endif
 #include <stdint.h>
 #include <stdio.h>
@@ -527,6 +531,8 @@ static void hid_close(void) {
     devh = INVALID_HANDLE_VALUE;
 }
 
+static void host_awake(void) {}  /* see the libusb one */
+
 #else /* libusb */
 
 static libusb_device_handle *devh;
@@ -543,6 +549,23 @@ static const char *hid_strerror(int r) { return libusb_strerror(r); }
 static void sleep_ms(long ms) {
     struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
     nanosleep(&ts, NULL);
+}
+
+/*
+ * Linux: keep the USB controller of the opened card awake until this program ends. With nothing
+ * else on it, a controller powers down the moment a restarting card leaves, and some then miss its
+ * return: the card runs, but the PC does not list it until a replug (seen on a laptop's USB-C
+ * port, about 1 restart in 10; never behind a hub). An open file on the bus's root hub is enough
+ * to keep it awake, and reading it needs no rights. Without it the restart works as before.
+ */
+static void host_awake(void) {
+#ifdef __linux__
+    static int fd = -1;
+    char path[32];
+    if (fd >= 0 || !devh) return;
+    snprintf(path, sizeof(path), "/dev/bus/usb/%03u/001", (unsigned)libusb_get_bus_number(libusb_get_device(devh)));
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+#endif
 }
 
 /* One 8-byte feature report SET (cmd) + GET (resp) pair on the HID interface. */
@@ -1005,10 +1028,13 @@ static int usb2_cmd(int argc, char **argv, int argi) {
  * as a timeout or another program holding the device, is reported as it is: it says nothing
  * about a restart.
  */
+#define RESTART_BACK_STEPS 50   /* 5 s */
 static int restart_cmd(void) {
     uint8_t cmd[8] = { 0xB6, 0xFF, 0xFF, 0x01 }, resp[8], d[6];
     int r;
+    int roms;
     if ((r = read_page(0, d)) != 0) return r; /* also no reset after a reply that isn't ours */
+    host_awake();
     (void)hid_xfer(cmd, resp, 500); /* the card leaves USB: the answer never comes */
     /* An MS2130S finishes the request first and leaves up to 0.8 s later. Ask only once: with a request
      * in progress when it leaves, the PC takes 5 s to notice */
@@ -1024,6 +1050,13 @@ static int restart_cmd(void) {
     printf("Restarting: the card is back in a few seconds, with its saved settings.\n"
            "It runs the firmware it already had in memory: after a flash, use restart --reload\n"
            "or replug it.\n");
+    fflush(stdout);
+#ifdef __linux__
+    /* host_awake() only lasts as long as this program: stay until the card is listed again */
+    for (r = 0; r < RESTART_BACK_STEPS && scan_cards(dev_serial, &roms) < 1; r++) sleep_ms(100);
+#else
+    (void)roms;
+#endif
     return 0;
 }
 
@@ -1062,6 +1095,7 @@ static int reload_cmd(void) {
         fprintf(stderr, "Cannot locate the selected card before reload. Nothing was restarted.\n");
         return 3;
     }
+    host_awake();
     /* An MS2130S refuses with 5 until it has written its flash header back, about 5 s after a start */
     for (i = 0; i < RELOAD_READY_TRIES; i++) {
         if ((r = hid_xfer(cmd, resp, 1000)) < 0) return r;
