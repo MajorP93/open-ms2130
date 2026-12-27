@@ -379,8 +379,9 @@ static int open_path(const wchar_t *path, const char *sn, int exclusive) {
 }
 
 /* Open the stick whose iSerial matches `serial` (if given), else the index-th stick; index < 0:
-   the only stick, and none (-2) when several are connected. All from one listing, and a listing
-   that fails opens nothing. exclusive: no other program may open the interface meanwhile (fails
+   the only stick, and none (-2) when several are connected. A serial that several sticks have
+   (the fallback serial of flash chips without a UID) opens none either (-3). All from one listing,
+   and a listing that fails opens nothing. exclusive: no other program may open the interface meanwhile (fails
    if one has it open already). list_only: print the sticks instead. */
 static int open_device(const char *serial, int index, int list_only, int exclusive) {
     GUID guid;
@@ -394,8 +395,8 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
     ifd.cbSize = sizeof(ifd);
     SP_DEVICE_INTERFACE_DETAIL_DATA_W *pick = NULL;
     char pick_sn[64] = "";
-    int seen = 0, ret = -1, err = 0, only = !serial && index < 0 && !list_only;
-    for (DWORD i = 0; !pick || only; i++) {
+    int seen = 0, ret = -1, err = 0, twins = 0, only = !serial && index < 0 && !list_only;
+    for (DWORD i = 0; !pick || only || serial; i++) {
         if (!SetupDiEnumDeviceInterfaces(set, NULL, &guid, i, &ifd)) {
             if (GetLastError() != ERROR_NO_MORE_ITEMS) err = last_error();
             break;
@@ -454,10 +455,14 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         CloseHandle(h);
         if (list_only) {
             printf("%d: serial %s\n", seen, sn);
-        } else if (!pick && (serial ? strcmp(sn, serial) == 0 : seen == (only ? 0 : index))) {
-            pick = d;   /* opened below, once the listing is complete */
-            dev_pid = a.ProductID;
-            memcpy(pick_sn, sn, sizeof(pick_sn));
+        } else if (serial ? strcmp(sn, serial) == 0 : !pick && seen == (only ? 0 : index)) {
+            if (pick) {
+                twins = 1;  /* a second stick with this serial: -s does not say which one */
+            } else {
+                pick = d;   /* opened below, once the listing is complete */
+                dev_pid = a.ProductID;
+                memcpy(pick_sn, sn, sizeof(pick_sn));
+            }
         }
         seen++;
         if (d != pick) free(d);
@@ -469,6 +474,8 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         ret = seen ? 0 : -1;
     else if (only && seen > 1)
         ret = -2;
+    else if (twins)
+        ret = -3;
     else if (pick)
         ret = open_path(pick->DevicePath, pick_sn, exclusive);
     else
@@ -562,19 +569,20 @@ static int hid_xfer(const uint8_t cmd[8], uint8_t resp[8], unsigned timeout_ms) 
 
 /* Open the stick whose iSerial matches `serial` (if given), else the index-th stick; index < 0:
    the only stick, and none (-2) when several are connected, with the ones that cannot be
-   opened. All from one listing, and a listing that fails opens nothing. The claim is always
+   opened. A serial that several sticks have (the fallback serial of flash chips without a UID)
+   opens none either (-3). All from one listing, and a listing that fails opens nothing. The claim is always
    exclusive among libusb programs, so `exclusive` changes nothing here.
    list_only: print the sticks instead. */
 static int open_device(const char *serial, int index, int list_only, int exclusive) {
     (void)exclusive;
     libusb_device **list, *locked = NULL;
     ssize_t n = libusb_get_device_list(NULL, &list);
-    int seen = 0, n_locked = 0, ret = -1, only = !serial && index < 0 && !list_only;
+    int seen = 0, n_locked = 0, ret = -1, twins = 0, only = !serial && index < 0 && !list_only;
     if (n < 0) {
         fprintf(stderr, "Cannot list USB devices: %s\n", libusb_strerror((int)n));
         return -1;
     }
-    for (ssize_t i = 0; i < n && (ret != 0 || only); i++) {
+    for (ssize_t i = 0; i < n && (ret != 0 || only || serial); i++) {
         struct libusb_device_descriptor dd;
         libusb_device_handle *h;
         char sn[64] = "";
@@ -615,6 +623,9 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
             printf("%d: bus %u addr %u serial %s\n", seen, libusb_get_bus_number(list[i]),
                    libusb_get_device_address(list[i]), sn);
             libusb_close(h);
+        } else if (ret == 0 && serial && strcmp(sn, serial) == 0) {
+            twins = 1;      /* a second stick with this serial: -s does not say which one */
+            libusb_close(h);
         } else if (ret != 0 && (serial ? strcmp(sn, serial) == 0 : seen == (only ? 0 : index))) {
             devh = h;
             dev_pid = dd.idProduct;
@@ -625,10 +636,10 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         }
         seen++;
     }
-    if (only && seen + n_locked > 1) {
+    if (twins || (only && seen + n_locked > 1)) {
         if (ret == 0) libusb_close(devh);
         libusb_free_device_list(list, 1);
-        return -2;
+        return twins ? -3 : -2;
     }
     if (locked)
         fprintf(stderr, "bus %u addr %u: cannot open (permissions?)\n", libusb_get_bus_number(locked),
@@ -2128,6 +2139,8 @@ int main(int argc, char **argv) {
     if ((ret = open_device(serial, index, 0, strcmp(cmd, "flashread") == 0)) < 0) {
         if (ret == -2)
             fprintf(stderr, "Several sticks are connected. Choose one with -s SERIAL or -i INDEX (see 'list').\n");
+        if (ret == -3)
+            fprintf(stderr, "Several sticks have the serial number %s. Choose one with -i INDEX (see 'list').\n", serial);
         hid_exit();
         return 1;
     }

@@ -223,6 +223,12 @@ static void test_several_sticks(void) {
     CHECK(run("version") == 0 && n_sent > 0 && count(1, -1, -1) == 0);
     CHECK(run("-i 1 status") == 0 && n_sent > 0 && count(0, -1, -1) == 0);
     CHECK(run("list") == 0 && n_sent == 0);
+    /* Two sticks with the fallback serial of a flash without a UID: -s does not choose between them */
+    sim_duplicate_serial = 1;
+    CHECK(run("-s 00000001 settings reset") == 1 && n_sent == 0);
+    CHECK(run("-s 00000001 status") == 1 && n_sent == 0);
+    CHECK(run("-i 1 settings reset") == 0 && count(1, 0xA2, 0xFE) == 1 && count(0, -1, -1) == 0);
+    sim_duplicate_serial = 0;
     /* One stick needs no choice */
     sim_n = 1;
     CHECK(run("settings reset") == 0 && count(0, 0xA2, 0xFE) == 1);
