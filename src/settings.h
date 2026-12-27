@@ -19,7 +19,7 @@
 
 /* Field indexes (payload byte offsets). Never renumber: they are the on-flash layout. */
 #define SETTING_LOW_LATENCY   0u      /* 0 = double-buffer tear-free, 1 = single-buffer FRC, 2 = and every other latency option on */
-#define SETTING_PILLARBOX     1u      /* 1 = pillarbox/letterbox, 0 = stretch */
+#define SETTING_PILLARBOX     1u      /* VID_ASPECT_*: 0 stretch, 1 pillarbox, 2 native on MS2130/MS2131 */
 #define SETTING_FORCE_USB2    2u      /* 1 = connect High-Speed only (USB 2.0 testing); boot-time */
 #define SETTING_HPD_ON_STREAM 3u      /* 1 = HPD high only while a UVC/UAC stream is open, 0 = always */
 #define SETTING_FIT           4u      /* 0 = over-budget inputs show OUT OF RANGE, 1 = fit them (default) */

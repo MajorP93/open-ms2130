@@ -2,7 +2,7 @@
 /* Host test for the event queue in src/usb_hid.c (usb_hid_poll() and the two drains): a simulated DWC3
  * event buffer that fails the test when an event that isn't there is read or acknowledged.
  * Also the blank setting and the reload command (HID_OP_RELOAD) against a simulated flash, the latency bits of
- * status page 4, the clocks of page 9 and the settings keys (HID_OP_CONFIG). */
+ * status page 4, the clocks of page 9, the layout of page 18 and the settings keys (HID_OP_CONFIG). */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -363,7 +363,8 @@ uint8_t hdmirx_hpd_pending(void) { return 0; }
 uint8_t hdmirx_is_locked(void) { return 0; }
 uint8_t nosig_is_active(void) { return 0; }
 uint8_t nosig_shown_message(void) { return 0; }
-uint8_t uvc_get_pillarbox(void) { return 0; }
+static uint8_t layout;
+uint8_t uvc_get_pillarbox(void) { return layout; }
 uint8_t uvc_get_size_id(void) { return 0; }
 uint8_t video_get_input_state(void) { return 0; }
 uint32_t video_get_jpeg_avg(void) { return 0; }
@@ -383,7 +384,7 @@ enum { NONE, LATENCY, PILLARBOX, HPD, FIT, FIRST_COPY, FAST_SDRAM, FAST_USB, PAT
 static uint8_t live_set = NONE, live_val;
 static void live(uint8_t which, uint8_t v) { live_set = which; live_val = v; }
 void video_set_latency(uint8_t v) { live(LATENCY, v); low_latency = v ? 1u : 0u; lat_extreme = (v == 2u); }
-void uvc_set_pillarbox(uint8_t v) { live(PILLARBOX, v); }
+void uvc_set_pillarbox(uint8_t v) { live(PILLARBOX, v); layout = v; }
 void hdmirx_set_hpd_policy(uint8_t v) { live(HPD, v); }
 void video_set_fit(uint8_t v) { live(FIT, v); }
 void video_set_first_copy(uint8_t v) { live(FIRST_COPY, v); }
@@ -419,6 +420,17 @@ static void test_status_latency(void) {
     hid_fill_status(4u);
     CHECK(d[3] == 1u);
     video_set_latency(0u);
+}
+
+static void test_status_layout(void) {
+    const uint8_t *d = &hid_resp_buf[2];
+    uvc_set_pillarbox(VID_ASPECT_NATIVE);
+    vid_dbg_disp_w = 1024;
+    vid_dbg_disp_h = 768;
+    vid_dbg_layout = VID_LAYOUT_TOP_LEFT | VID_LAYOUT_1TO1;
+    hid_fill_status(18u);
+    CHECK(d[0] == 0 && d[1] == 4 && d[2] == 0 && d[3] == 3);
+    CHECK(d[4] == 3 && d[5] == 2);
 }
 
 /* Status page 9: d3 = the SDRAM clock as video_get_sdram_clock() has it (since protocol 21 also 4 = 273 MHz), d4 = the
@@ -509,6 +521,7 @@ int main(void) {
     test_reload();
     test_status_latency();
     test_status_clocks();
+    test_status_layout();
     test_config_keys();
     printf("usb_hid event queue, blank, reload, status, settings keys: ok\n");
     return 0;

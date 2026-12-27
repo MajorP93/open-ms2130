@@ -59,6 +59,8 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
     reply[1] = c[1];
     switch (c[0]) {
     case 0xA1:                                              /* everything else 0 */
+        if (c[1] == 0 && cfg[0][2]) reply[2] = 0x80;
+        if (c[1] == 18 && !sim_ms2130s) reply[7] = cfg[0][2];
         /* d3: bit 0 = low latency, bit 1 = extreme, which is low as well */
         if (c[1] == 4) { reply[2] = sim_proto; reply[5] = cfg[0][1] == 2 ? 3 : cfg[0][1] == 1; reply[6] = sim_build; }
         if (c[1] == 9) { reply[5] = sim_sdram; reply[6] = sim_usb_fast; }
@@ -509,6 +511,8 @@ static void test_pillarbox_native(void) {
     CHECK(run("pillarbox on") == 0 && cfg[0][2] == 1);
     sim_proto = 22;
     CHECK(run("pillarbox native") == 0 && cfg[0][2] == 2 && cfg[1][2] == 0);
+    int code;
+    CHECK(output("json", "\"layout\":\"native\"", &code) == 1 && code == 0);
     CHECK(run("pillarbox --save") == 0 && cfg[0][2] == 2 && cfg[1][2] == 2);
     CHECK(run("pillarbox off --save") == 0 && cfg[0][2] == 0 && cfg[1][2] == 0);
     CHECK(run("pillarbox on native") == 1 && run("pillarbox 2") == 1 && cfg[0][2] == 0);
@@ -650,6 +654,14 @@ static void test_board_settings(void) {
     CHECK(messages("hdr on", "no HDR setting", &code) == 1 && code == 1);
     sim_ms2130s = 1; sim_maker = "open-ms2130";
     CHECK(prints("status", "SDRAM ") == 0 && prints("status", "USB bus") == 0 && prints("json", "usb_bus_mhz") == 0);
+    sim_proto = 22;
+    cfg[0][2] = 1;
+    CHECK(prints("status", ", pillarbox") == 1);
+    CHECK(prints("json", "\"layout\":\"pillarbox\"") == 1);
+    cfg[0][2] = 0;
+    CHECK(run("pillarbox native --save") == 1 && count(-1, 0xA2, -1) == 0);
+    CHECK(cfg[0][2] == 0 && cfg[1][2] == 0);
+    sim_proto = 20;
     sim_unknown = 1u << 1 | 1u << 9 | 1u << 12;
     CHECK(messages("latency extreme --save", "does not have this setting", &code) == 1 && code == 1);
     CHECK(messages("latency", "does not have this setting", &code) == 1 && code == 1);

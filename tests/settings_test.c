@@ -50,7 +50,7 @@ void codec_set_out_level(uint8_t v) { set_level = v; }
 
 #include "../src/settings.c"
 
-/* The output level is the one field that isn't a boolean, and only where there is a codec */
+/* The output level keeps its full range only where there is a codec */
 #ifdef BOARD_MS2131
 #define LEVEL_60 0x60
 #else
@@ -202,7 +202,7 @@ static void test_disabled(void) {
     CHECK(settings_get(SETTING_PILLARBOX) == SETTINGS_UNSET && programs == 0 && erases == 0);
 }
 
-/* The latency setting has three values, the others two */
+/* Extreme survives a reload, boolean clock settings still clamp to 1 */
 static void test_latency_values(void) {
     blank();
     CHECK(settings_set(SETTING_LOW_LATENCY, 2) == SETTINGS_OK && settings_set(SETTING_FAST_USB, 2) == SETTINGS_OK);
@@ -225,6 +225,13 @@ static void test_apply(void) {
     CHECK(set_latency == NOT_SET && set_fit == NOT_SET && set_first_copy == NOT_SET && set_fast_usb == NOT_SET);
     CHECK(set_pillarbox == NOT_SET && set_hdr == NOT_SET && set_level == NOT_SET);
     CHECK(set_hpd == HDMI_HPD_ALWAYS);                      /* always set: unset means always high */
+
+    CHECK(settings_set(SETTING_PILLARBOX, VID_ASPECT_NATIVE) == SETTINGS_OK);
+    apply();
+    CHECK(settings_get(SETTING_PILLARBOX) == VID_ASPECT_NATIVE && set_pillarbox == VID_ASPECT_NATIVE);
+    CHECK(settings_set(SETTING_PILLARBOX, 3) == SETTINGS_OK);
+    apply();
+    CHECK(set_pillarbox == VID_ASPECT_FIT);
 
     CHECK(settings_set(SETTING_FAST_USB, 1) == SETTINGS_OK);
     apply();

@@ -177,8 +177,9 @@ uint8_t settings_set(uint8_t field, uint8_t val) {
 #ifdef BOARD_MS2131
     if (field != SETTING_OUT_LEVEL)
 #endif
-    if (val != SETTINGS_UNSET && !(field == SETTING_LOW_LATENCY && val == VID_LAT_EXTREME))
-        val = val ? 1u : 0u;             /* every other field is a boolean, that one is 0..2 */
+    if (val != SETTINGS_UNSET && !(field == SETTING_LOW_LATENCY && val == VID_LAT_EXTREME)
+        && !(field == SETTING_PILLARBOX && val <= VID_ASPECT_MAX))
+        val = val ? 1u : 0u;
     if (cur[field] == val && !unsaved) return SETTINGS_OK; /* already saved: don't burn a slot */
     for (i = 0; i < SETTINGS_NUM_FIELDS; i++) want[i] = cur[i];
     want[field] = val;

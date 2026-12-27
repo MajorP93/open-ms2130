@@ -1047,6 +1047,10 @@ static int pillarbox_cmd(int argc, char **argv, int argi) {
         val = k;
     }
     if (val == 2) {
+        if (dev_pid == PID_MS2130S) {
+            fprintf(stderr, "The MS2130S does not support native layout\n");
+            return 3;
+        }
         if ((r = read_status(&s)) != 0) return r;
         if (s.proto < 22) {
             fprintf(stderr, "Firmware status protocol %u has no native layout (needs >= 22)\n", s.proto);
@@ -1424,7 +1428,7 @@ static int read_status(status_t *s) {
         for (int i = 0; i < 3; i++) s->link_err[i] = le16(d + 2 * i);
     }
     s->layout = (s->flags & 0x80) ? 1 : 0;
-    if (s->proto >= 22) {
+    if (s->proto >= 22 && dev_pid != PID_MS2130S) {
         if ((r = read_page(18, d)) != 0) return r;
         s->disp_w = le16(d); s->disp_h = le16(d + 2); s->layout_flags = d[4]; s->layout = d[5];
     }

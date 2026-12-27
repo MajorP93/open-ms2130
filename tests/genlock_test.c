@@ -284,6 +284,11 @@ static void test_target(void) {
     gl_setup();
     CHECK(near(gl_dbg_tgt, expect_target(810, 50.0), 4.0));
     CHECK(gl_dbg_tgt > 1100 && gl_dbg_tgt < 1400);
+    /* Moving the same picture to the top removes 135 lines before it. */
+    int16_t centred = gl_dbg_tgt;
+    vid_dbg_layout = VID_LAYOUT_TOP_LEFT;
+    gl_setup();
+    CHECK(gl_dbg_tgt == centred + 135 * gl_line);
     /* the short blanking of 2560x1440 at 60 fps (6 lines), and its margins: 0.2 ms with low latency, 1 ms tearfree */
     defaults(&M_1440P60); match_n = 1; in = &IN_1440P60; vid_dbg_frc_big = 1; vid_top = 6;
     gl_setup();
