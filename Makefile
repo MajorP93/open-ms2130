@@ -57,14 +57,18 @@ endif
 # of these four flags per file; functions that would need too much RAM have a "#pragma nogcse".
 # Exception: --noinduction would save 80 B in spi_flash, but every byte read or written takes over 20 % longer with it.
 # Check: the link (DSEG must fit) and tools/stack_depth.py vs. the stack space in build/open_ms2130.mem.
-NOOPT_dwc3      = --noinvariant --nogcse
-NOOPT_edid      = --noinvariant --nogcse
-NOOPT_flash_update = --noinvariant --nogcse
-NOOPT_nosig     = --noinvariant
-NOOPT_spi_flash = --noinvariant
-NOOPT_uvc       = --noinvariant --noinduction
-NOOPT_video_timing = --noinvariant --noinduction --nogcse
+NOOPT_codec        = --noinvariant
+NOOPT_dwc3         = --noinvariant --nogcse
+NOOPT_edid         = --noinvariant
+NOOPT_flash_update = --noinvariant
+NOOPT_hdmitx       = --noinvariant
+NOOPT_nosig        = --noinvariant
+NOOPT_spi_flash    = --noinvariant
+NOOPT_uvc          = --noinvariant --noinduction
+NOOPT_video        = --noinvariant
 NOOPT_video_clock  = --noinvariant
+NOOPT_video_s      = --noinvariant --nogcse
+NOOPT_video_timing = --noinvariant --noinduction --nogcse
 
 # Functions that run on every main-loop pass while streaming and the register accessors they call: tools/outline.py
 # leaves their code inline, so the passes stay short (the 2560x1440 genlock needs passes under 250 us; see the
