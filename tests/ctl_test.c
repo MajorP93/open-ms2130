@@ -448,6 +448,23 @@ static void test_latency(void) {
     sim_proto = 17;
 }
 
+/* pillarbox native: key 0x02 = 2 from protocol 22 on, nothing is set on firmware without it */
+static void test_pillarbox_native(void) {
+    sim_n = 1;
+    memset(cfg, 0, sizeof cfg);
+    sim_proto = 21;
+    CHECK(run("pillarbox native --save") == 1 && count(-1, 0xA2, -1) == 0);
+    CHECK(run("pillarbox on") == 0 && cfg[0][2] == 1);
+    sim_proto = 22;
+    CHECK(run("pillarbox native") == 0 && cfg[0][2] == 2 && cfg[1][2] == 0);
+    CHECK(run("pillarbox --save") == 0 && cfg[0][2] == 2 && cfg[1][2] == 2);
+    CHECK(run("pillarbox off --save") == 0 && cfg[0][2] == 0 && cfg[1][2] == 0);
+    CHECK(run("pillarbox on native") == 1 && run("pillarbox 2") == 1 && cfg[0][2] == 0);
+    CHECK(run("status") == 0 && count(-1, 0xA1, 18) == 1);
+    CHECK(run("json") == 0 && count(-1, 0xA1, 18) == 1);
+    sim_proto = 17;
+}
+
 /* fast-usb: key 0x0C live and 0x8C saved, and nothing is set on firmware without it */
 static void test_fast_usb(void) {
     sim_n = 1;
@@ -643,6 +660,7 @@ int main(void) {
     test_flashread_arguments();
     test_blank_arguments();
     test_latency();
+    test_pillarbox_native();
     test_fast_usb();
     test_board_settings();
     test_extreme_override();

@@ -471,7 +471,8 @@ static __xdata uint8_t  switch_to_nosig;
 
 /*
  * Processing Unit controls. Brightness and hue are signed (-128..127), contrast and saturation
- * unsigned (0..255); Backlight Compensation is the pillarbox switch (0..1).
+ * unsigned (0..255); Backlight Compensation is the layout switch (VID_ASPECT_*: 0 stretch, 1 pillarbox /
+ * letterbox, MS2130/MS2131 also 2 native).
  */
 #define PU_BRIGHTNESS   0u
 #define PU_CONTRAST     1u
@@ -484,7 +485,7 @@ static const __code struct { uint8_t cs, min_hi, min, max, def; } pu_info[PU_NUM
     { UVC_PU_CONTRAST,       0x00u, 0x00u, 255u, 128u },
     { UVC_PU_SATURATION,     0x00u, 0x00u, 255u, 128u },
     { UVC_PU_HUE,            0xFFu, 0x80u, 127u, 0u },
-    { UVC_PU_BACKLIGHT_COMP, 0x00u, 0x00u, 1u,   1u }
+    { UVC_PU_BACKLIGHT_COMP, 0x00u, 0x00u, VID_ASPECT_MAX, VID_ASPECT_FIT }
 };
 static __xdata uint8_t  pu_val[PU_NUM];     /* current values, two's complement if signed */
 
@@ -595,7 +596,7 @@ uint8_t uvc_pu_get(uint8_t cs, uint8_t req_code, __xdata uint8_t *buf) {
         case UVC_GET_DEF:
             v = pu_info[i].def;
             /* the saved boot default, if any */
-            if (i == PU_PILLARBOX && settings_get(SETTING_PILLARBOX) == 0u) v = 0u;
+            if (i == PU_PILLARBOX && settings_get(SETTING_PILLARBOX) <= VID_ASPECT_MAX) v = settings_get(SETTING_PILLARBOX);
             break;
         default:
             return 0u;
@@ -862,10 +863,10 @@ uint8_t uvc_get_pillarbox(void) {
     return pu_val[PU_PILLARBOX];
 }
 
-void uvc_set_pillarbox(uint8_t enabled) {
-    enabled = enabled ? 1u : 0u;
-    pu_val[PU_PILLARBOX] = enabled;
-    video_set_pillarbox(enabled);
+void uvc_set_pillarbox(uint8_t mode) {
+    if (mode > VID_ASPECT_MAX) mode = VID_ASPECT_FIT;     /* any other nonzero value, as before */
+    pu_val[PU_PILLARBOX] = mode;
+    video_set_pillarbox(mode);
 #ifdef BOARD_MS2130S
     aspect_recheck = 1u;        /* not here: this runs in a control request */
 #endif
