@@ -827,7 +827,7 @@ static void gl_setup(void) {
     gl_period();
     par_dbg_ok = 0u;
     rd_dbg_ok = 0u;
-    if (match_cad) gl_slot = gl_p / match_cad;
+    gl_slot = match_cad ? gl_p / match_cad : 0u;
     gl_dbg_tgt = (int16_t)(gl_p >> 4);                      /* no input timing: 1 ms at 60 Hz */
     gl_raw = hdmirx_get_pixclk_raw();
     if (!gl_raw || !hdmirx_get_input_size(&gl_iw, &gl_ih)) return;
@@ -944,7 +944,8 @@ static void gl_on_output(void) {
     if (gl_dbg_state == 2u) {
         gl_e = (int16_t)(gl_now - gl_t_in);
         if (GL_BIG && !par_slide) rd_start();
-        corr = gl_error(match_cad ? gl_cadence() : gl_dbg_tgt);
+        /* gl_slot is 0 while match_cad is new and gl_setup() hasn't run for it: an input re-check can come in between */
+        corr = gl_error((match_cad && gl_slot) ? gl_cadence() : gl_dbg_tgt);
         if (GL_BIG) rd_check(corr);
         if (vid_dbg_frc_big && !gl_first && !par_slide && (corr < -(int16_t)gl_dbg_max
             || (match_n == 1u && gl_e > (int16_t)(gl_p >> 2) && (int16_t)(gl_e - gl_last) > (int16_t)MS(2u)))) {
