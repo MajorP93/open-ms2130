@@ -18,6 +18,7 @@
 #define SENT_MAX 0x40000                /* above the longest flashread; the stick leaves USB there */
 static int sim_n = 1, sim_lists, sim_list_errors, n_sent;   /* errors: the next lists that fail */
 static int sim_duplicate_serial;
+static unsigned sim_no_serial;          /* bit n: stick n's serial number cannot be read */
 static int sim_ms2130s;                 /* stick 1 is an MS2130S */
 static int sim_ms2131;                  /* one-based device number, 0 for none */
 static const char *sim_maker;            /* NULL simulates a failed manufacturer read */
@@ -29,10 +30,11 @@ static uint8_t reply[8], staged[256], live_edid[256], page_buf[256], cfg[2][16];
    be listed again some listings later as itself, as the ROM loader, or never */
 enum { BACK_FW, BACK_ROM, BACK_NEVER, BACK_STAYS };
 static uint8_t sim_proto = 17, sim_build, sim_reload_result;
+static uint8_t sim_usb_fast;            /* status page 9: the USB bus clock now, 0 = 250 MHz, 1 = 320, 2 = 309 */
 static int sim_back, sim_armed, sim_away, sim_silent, sim_away_lists, sim_roms;
 
 static unsigned sim_unknown;                /* settings the firmware answers as unknown, bit = key */
-static uint8_t sim_sdram;                   /* status page 9 d3 */
+static uint8_t sim_sdram;                   /* status page 9 d3: the SDRAM clock, with the two bits of the boot test */
 static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint16_t value, uint16_t index,
                         unsigned char *d, uint16_t len, unsigned timeout) {
     const uint8_t *c = d;
@@ -56,7 +58,11 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
     reply[0] = c[0];
     reply[1] = c[1];
     switch (c[0]) {
-    case 0xA1: if (c[1] == 9) reply[5] = sim_sdram; if (c[1] == 4) { reply[2] = sim_proto; reply[5] = cfg[0][1] == 2 ? 3 : 0; reply[6] = sim_build; } break;   /* everything else 0 */
+    case 0xA1:                                              /* everything else 0 */
+        /* d3: bit 0 = low latency, bit 1 = extreme, which is low as well */
+        if (c[1] == 4) { reply[2] = sim_proto; reply[5] = cfg[0][1] == 2 ? 3 : cfg[0][1] == 1; reply[6] = sim_build; }
+        if (c[1] == 9) { reply[5] = sim_sdram; reply[6] = sim_usb_fast; }
+        break;
     case 0xA4:
         reply[2] = c[2] == 'L' && c[3] == 'D' && c[1] <= 1 ? sim_reload_result : 2;
         sim_armed = c[1] == 1 && reply[2] == 0;
@@ -128,6 +134,7 @@ static int sim_open(libusb_device *d, libusb_device_handle **h) {
 }
 static int sim_string(libusb_device_handle *h, uint8_t i, unsigned char *b, int n) {
     if (i == 1) return sim_maker ? snprintf((char *)b, (size_t)n, "%s", sim_maker) : LIBUSB_ERROR_IO;
+    if (sim_no_serial >> ((int)(intptr_t)h - 1) & 1) return LIBUSB_ERROR_IO;
     if (sim_duplicate_serial) return snprintf((char *)b, (size_t)n, "00000001");
     return snprintf((char *)b, (size_t)n, "SIM%d", (int)(intptr_t)h - 1);
 }
@@ -196,6 +203,8 @@ static long file_size(void) {
     return n;
 }
 
+static int messages(const char *line, const char *text, int *code);
+
 static void test_several_sticks(void) {
     sim_n = 2;
     /* No choice: nothing is sent, also not by the forms that only show */
@@ -223,6 +232,46 @@ static void test_several_sticks(void) {
     CHECK(run("version") == 0 && n_sent > 0 && count(1, -1, -1) == 0);
     CHECK(run("-i 1 status") == 0 && n_sent > 0 && count(0, -1, -1) == 0);
     CHECK(run("list") == 0 && n_sent == 0);
+    /* Two sticks with the fallback serial of a flash without a UID: -s does not choose between them */
+    sim_duplicate_serial = 1;
+    CHECK(run("-s 00000001 settings reset") == 1 && n_sent == 0);
+    CHECK(run("-s 00000001 status") == 1 && n_sent == 0);
+    CHECK(run("-i 1 settings reset") == 0 && count(1, 0xA2, 0xFE) == 1 && count(0, -1, -1) == 0);
+    /* The same serial with the other stick unreadable: it may be a second one, so -s still does not choose */
+    for (unsigned which = 1; which <= 2; which++) {
+        int code;
+        sim_locked = which;                             /* it cannot be opened */
+        CHECK(messages("-s 00000001 settings reset", "could not be read", &code) == 1 && code == 1 && n_sent == 0);
+        CHECK(run("-s 00000001 status") == 1 && n_sent == 0);
+        CHECK(run("-i 0 settings reset") == 0 && count(which == 1 ? 1 : 0, 0xA2, 0xFE) == 1);   /* the one that opens */
+        sim_locked = 0;
+        sim_no_serial = which;                          /* its serial number cannot be read */
+        /* run() splits on spaces, so pass an empty shell argument directly. */
+        char *args[] = { "ctl", "-s", "", "settings", "reset", NULL };
+        n_sent = sim_lists = 0;
+        CHECK(ctl_main(5, args) == 1 && sim_lists == 0 && n_sent == 0);
+        CHECK(messages("-s 00000001 settings reset", "could not be read", &code) == 1 && code == 1 && n_sent == 0);
+        CHECK(run("-s 00000001 status") == 1 && n_sent == 0);
+        CHECK(run("-i 1 settings reset") == 0 && count(1, 0xA2, 0xFE) == 1 && count(0, -1, -1) == 0);
+        sim_no_serial = 0;
+    }
+    sim_duplicate_serial = 0;
+    /* A serial of its own is no fallback serial: an unreadable other stick cannot be that one */
+    sim_locked = 1;
+    CHECK(run("-s SIM1 settings reset") == 0 && count(1, 0xA2, 0xFE) == 1 && count(0, -1, -1) == 0);
+    sim_locked = 0;
+    sim_no_serial = 1;
+    CHECK(run("-s SIM1 settings reset") == 0 && count(1, 0xA2, 0xFE) == 1 && count(0, -1, -1) == 0);
+    sim_no_serial = 0;
+    /* A choice after the command is not dropped without a word, nor is anything else */
+    CHECK(run("status -s SIM1") == 1 && n_sent == 0);
+    CHECK(run("json -i 1") == 1 && n_sent == 0);
+    CHECK(run("version -s SIM1") == 1 && n_sent == 0);
+    CHECK(run("flash -i 1") == 1 && n_sent == 0);
+    CHECK(run("list all") == 1 && sim_lists == 0);
+    CHECK(run("watch 1s") == 1 && n_sent == 0);
+    CHECK(run("watch -5") == 1 && n_sent == 0);
+    CHECK(run("watch 500 -s SIM1") == 1 && n_sent == 0);
     /* One stick needs no choice */
     sim_n = 1;
     CHECK(run("settings reset") == 0 && count(0, 0xA2, 0xFE) == 1);
@@ -233,14 +282,14 @@ static void test_several_sticks(void) {
 }
 
 /* How often the tool's messages of one command line have this text */
-static int messages(const char *line, const char *text, int *code) {
-    static char buf[4096];
+static int printed(FILE *stream, const char *line, const char *text, int *code) {
+    static char buf[8192];
     size_t n = 0;
     int found = 0;
     FILE *f;
-    if (!freopen(name, "w", stderr)) return -1;
+    if (!freopen(name, "w", stream)) return -1;
     *code = run(line);
-    if (!freopen("/dev/null", "w", stderr)) return -1;
+    if (!freopen("/dev/null", "w", stream)) return -1;
     if ((f = fopen(name, "rb")) != NULL) {
         n = fread(buf, 1, sizeof buf - 1, f);
         fclose(f);
@@ -249,6 +298,9 @@ static int messages(const char *line, const char *text, int *code) {
     for (const char *p = buf; (p = strstr(p, text)) != NULL; p++) found++;
     return found;
 }
+static int messages(const char *line, const char *text, int *code) { return printed(stderr, line, text, code); }
+/* The same for what a command prints as its result */
+static int output(const char *line, const char *text, int *code) { return printed(stdout, line, text, code); }
 
 /* A stick that cannot be opened is still one of several, and is reported once */
 static void test_locked_stick(void) {
@@ -465,6 +517,30 @@ static void test_pillarbox_native(void) {
     sim_proto = 17;
 }
 
+/* What status and json say of the latency: low and extreme are two bits of status page 4, and low alone is
+ * not extreme */
+static void test_latency_status(void) {
+    static const char *const frc[3] = { "FRC mode   : tear-free", "FRC mode   : low-latency", "FRC mode   : extreme" };
+    static const char *const json[3] = { "\"latency\":\"tearfree\",\"low_latency\":false",
+                                         "\"latency\":\"low\",\"low_latency\":true",
+                                         "\"latency\":\"extreme\",\"low_latency\":true" };
+    int code;
+    sim_n = 1;
+    sim_proto = 20;
+    memset(cfg, 0, sizeof cfg);
+    for (int set = 0; set < 3; set++) {
+        cfg[0][1] = (uint8_t)set;
+        for (int i = 0; i < 3; i++) {
+            CHECK(output("status", frc[i], &code) == (i == set) && code == 0);
+            CHECK(output("json", json[i], &code) == (i == set) && code == 0);
+        }
+    }
+    sim_proto = 19;                                         /* firmware before extreme: the bit means nothing */
+    CHECK(output("status", frc[1], &code) == 1 && output("json", json[1], &code) == 1);
+    cfg[0][1] = 0;
+    sim_proto = 17;
+}
+
 /* fast-usb: key 0x0C live and 0x8C saved, and nothing is set on firmware without it */
 static void test_fast_usb(void) {
     sim_n = 1;
@@ -476,6 +552,59 @@ static void test_fast_usb(void) {
     CHECK(run("fast-usb --save") == 0 && cfg[0][0x0C] == 1 && cfg[1][0x0C] == 1);
     CHECK(run("fast-usb off --save") == 0 && cfg[0][0x0C] == 0 && cfg[1][0x0C] == 0);
     CHECK(run("fast-usb fast") == 1 && cfg[0][0x0C] == 0);
+    sim_proto = 17;
+}
+
+/* The USB bus clock in status and json: 250 MHz, 320 while a stream runs with fast-usb, or 309 for 2560x1440 at
+ * 60 fps (status page 9, d4); firmware without fast-usb has no such line */
+static void test_usb_bus_status(void) {
+    int code;
+    sim_n = 1;
+    sim_proto = 20;
+    sim_usb_fast = 0;
+    CHECK(output("status", "USB bus    : 250 MHz", &code) == 1 && code == 0);
+    CHECK(output("status", "320", &code) == 0);
+    CHECK(output("json", "\"usb_bus_mhz\":250,", &code) == 1 && code == 0);
+    sim_usb_fast = 1;
+    CHECK(output("status", "USB bus    : 320 MHz", &code) == 1 && code == 0);
+    CHECK(output("status", "USB bus    : 250", &code) == 0);
+    CHECK(output("json", "\"usb_bus_mhz\":320,", &code) == 1 && code == 0);
+    sim_proto = 21;
+    sim_usb_fast = 2;
+    CHECK(output("status", "USB bus    : 309 MHz", &code) == 1 && code == 0);
+    CHECK(output("json", "\"usb_bus_mhz\":309,", &code) == 1 && code == 0);
+    sim_usb_fast = 3;                                       /* a level this tool doesn't know */
+    CHECK(output("status", "USB bus    : ? MHz", &code) == 1 && code == 0);
+    CHECK(output("json", "\"usb_bus_mhz\":null,", &code) == 1 && code == 0);
+    sim_proto = 19;
+    CHECK(output("status", "USB bus", &code) == 0 && code == 0 && output("json", "usb_bus_mhz", &code) == 0);
+    sim_usb_fast = 0;
+    sim_proto = 17;
+}
+
+/* The SDRAM clock (status page 9, d3): bits 2..0 say which, 4 = the 273 MHz of 2560x1440 at 60 fps, and bits 6
+ * and 7 are the boot test for 282 MHz, whatever the clock is */
+static void test_sdram_status(void) {
+    static const char *const mhz[5] = { "180", "210", "282", NULL, "273" };
+    char want[64];
+    int code;
+    sim_n = 1;
+    sim_proto = 21;
+    for (int i = 0; i < 5; i++) {
+        sim_sdram = (uint8_t)i;
+        snprintf(want, sizeof want, "SDRAM      : %s MHz, not tested", mhz[i] ? mhz[i] : "?");
+        CHECK(output("status", want, &code) == 1 && code == 0);
+        snprintf(want, sizeof want, "\"sdram_mhz\":%s,\"sdram_282_tested\":false,", mhz[i] ? mhz[i] : "null");
+        CHECK(output("json", want, &code) == 1 && code == 0);
+    }
+    sim_sdram = 0xC4;
+    CHECK(output("status", "SDRAM      : 273 MHz, 282 MHz test at boot passed", &code) == 1 && code == 0);
+    CHECK(output("json", "\"sdram_mhz\":273,\"sdram_282_tested\":true,\"sdram_282_ok\":true,", &code) == 1 && code == 0);
+    sim_sdram = 0x44;
+    CHECK(output("status", "SDRAM      : 273 MHz, 282 MHz test at boot failed", &code) == 1 && code == 0);
+    sim_proto = 15;                                         /* firmware before the clock was reported */
+    CHECK(output("status", "SDRAM", &code) == 0 && code == 0 && output("json", "sdram_mhz", &code) == 0);
+    sim_sdram = 0;
     sim_proto = 17;
 }
 
@@ -492,6 +621,7 @@ static void test_extreme_override(void) {
     CHECK(cfg[0][1] == 2 && cfg[1][1] == 2);
     CHECK(run("latency low --save") == 0);
     CHECK(messages("fast-usb off", "extreme overrides", &code) == 0 && code == 0);
+    CHECK(messages("first-copy off", "extreme overrides", &code) == 0 && code == 0);
     sim_proto = 17;
 }
 
@@ -661,8 +791,11 @@ int main(void) {
     test_blank_arguments();
     test_latency();
     test_pillarbox_native();
+    test_latency_status();
     test_fast_usb();
     test_board_settings();
+    test_usb_bus_status();
+    test_sdram_status();
     test_extreme_override();
     test_reload();
     remove(name);
