@@ -2003,6 +2003,7 @@ static void usage(const char *p) {
         "  status        Print live HDMI input / UVC output / audio telemetry (default)\n"
         "  json          Same as status, as one JSON object\n"
         "  watch [ms]    Re-print status every ms milliseconds (default 1000, min 100)\n"
+        "                -s and -i go before the command\n"
         "  list          List connected sticks with their serial numbers\n"
         "                With several sticks, only status, json, watch, flash and version work\n"
         "                without -s or -i (on the first stick)\n"
@@ -2102,6 +2103,21 @@ int main(int argc, char **argv) {
         && strcmp(cmd, "first-copy") && strcmp(cmd, "fast-sdram") && strcmp(cmd, "fast-usb")
         && strcmp(cmd, "hdr") && strcmp(cmd, "jack-level")
         && strcmp(cmd, "restart") && strcmp(cmd, "pattern") && strcmp(cmd, "blank")) {
+        usage(argv[0]);
+        return 1;
+    }
+    /* These take no argument. Without this check "status -s SERIAL" would ignore the choice and
+       show the first stick. watch takes its interval only. */
+    long watch_ms = 1000;
+    if (strcmp(cmd, "watch") == 0 && argi + 1 < argc) {
+        char *end;
+        watch_ms = strtol(argv[argi + 1], &end, 10);
+        if (argi + 2 != argc || end == argv[argi + 1] || *end != '\0' || watch_ms < 0 || watch_ms > 3600000L) {
+            usage(argv[0]);
+            return 1;
+        }
+    } else if (argi + 1 < argc && !(strcmp(cmd, "status") && strcmp(cmd, "json") && strcmp(cmd, "list")
+                                    && strcmp(cmd, "flash") && strcmp(cmd, "version"))) {
         usage(argv[0]);
         return 1;
     }
@@ -2215,7 +2231,7 @@ int main(int argc, char **argv) {
     } else if (strcmp(cmd, "edid") == 0) {
         r = edid_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "watch") == 0) {
-        long ms = argi + 1 < argc ? atol(argv[argi + 1]) : 1000;
+        long ms = watch_ms;
         if (ms < 100) ms = 100; /* never hammer EP0/HID */
 #ifdef _WIN32
         /* conhost/cmd need this for the clear-screen escape below (Windows 10 and later) */

@@ -229,6 +229,15 @@ static void test_several_sticks(void) {
     CHECK(run("-s 00000001 status") == 1 && n_sent == 0);
     CHECK(run("-i 1 settings reset") == 0 && count(1, 0xA2, 0xFE) == 1 && count(0, -1, -1) == 0);
     sim_duplicate_serial = 0;
+    /* A choice after the command is not dropped without a word, nor is anything else */
+    CHECK(run("status -s SIM1") == 1 && n_sent == 0);
+    CHECK(run("json -i 1") == 1 && n_sent == 0);
+    CHECK(run("version -s SIM1") == 1 && n_sent == 0);
+    CHECK(run("flash -i 1") == 1 && n_sent == 0);
+    CHECK(run("list all") == 1 && sim_lists == 0);
+    CHECK(run("watch 1s") == 1 && n_sent == 0);
+    CHECK(run("watch -5") == 1 && n_sent == 0);
+    CHECK(run("watch 500 -s SIM1") == 1 && n_sent == 0);
     /* One stick needs no choice */
     sim_n = 1;
     CHECK(run("settings reset") == 0 && count(0, 0xA2, 0xFE) == 1);
