@@ -64,8 +64,8 @@ __xdata uint8_t  gl_dbg_late = 2u;        /* events after a longer pass gap (ufr
 __xdata uint8_t  gl_dbg_late_in;     /* input events seen late (wrap-around) */
 __xdata uint8_t  gl_dbg_late_out;    /* output events seen late (wrap-around) */
 __xdata uint8_t  gl_dbg_gap_max;     /* longest pass gap while the genlock ran (uframes, write 0) */
-/* The genlock armed 0xF620 since the watchdog did: a set bit at the next watchdog check is
- * then that arm waiting for VSYNC, not a stall (it reset the bridge: short frame, phase jump) */
+/* 0xF620 was armed since the watchdog did it (genlock, new timing or scaler values): a set bit at the next
+ * watchdog check is then that arm waiting for VSYNC, not a stall (it reset the bridge: short frame, phase jump) */
 __bit gl_latched;
 /*
  * Times are 16 bits, 1/64 uframe (1.95 us), so they wrap after 128 ms: every difference below is between

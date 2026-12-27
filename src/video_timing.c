@@ -324,6 +324,7 @@ void video_configure_scaler(void) {
 /* The timing and scaler registers take effect */
 void video_latch(void) {
     XREG(REG_TG_LATCH_ADDR) = 0x01;
+    gl_latched = 1u;
     XREG(REG_VID_LATCH) = 0x01;
 }
 
@@ -603,6 +604,16 @@ static void clocks_recheck(void) {
     usb_level = usb;
 }
 
+/* Up to the next output VSYNC, at most ~100 ms. The frame that follows starts ~0.4 ms later */
+static void video_wait_vsync(void) {
+    uint16_t t = 1500u;
+    XREG(REG_TG_LATCH_ADDR) = 0x01;
+    while ((XREG(REG_TG_LATCH_ADDR) & 0x01u) && --t) {
+        delay_10us(5u);
+        usb_hid_poll();
+    }
+}
+
 void video_update_framerate(void) {
     uint8_t f006_changed;
     if (!video_streaming) return;
@@ -614,6 +625,13 @@ void video_update_framerate(void) {
     if (!video_streaming) return;
     clocks_recheck();
     if (match_f006 != cur_f006 || match_htot != cur_htot || match_vtot != cur_vtot) {
+        /* In the blanking. A pixel counter already past a shorter htot runs on for 65536 pixels, and inside the
+         * picture that damages the frame (1080p60 -> 50 fps, a switch to low latency: 3 in 40). A line counter past
+         * a shorter vtot stops the picture for 0.2 s. Over 1080p video_leave_60() has picked the moment */
+        if (!vid_dbg_frc_big) {
+            video_wait_vsync();
+            if (!video_streaming) return;
+        }
         f006_changed = (match_f006 != cur_f006) ? 1u : 0u;
         cur_f006 = match_f006;
         cur_htot = match_htot;
@@ -622,6 +640,7 @@ void video_update_framerate(void) {
             video_apply_pixel_clock(cur_f006);
         }
         XREG16(REG_TG_HTOT) = cur_htot;
+        gl_latched = 1u;                     /* this frame may end late, and the watchdog may look right after this */
         if (!gl_dbg_state) {                 /* else the genlock writes it after the next VSYNC */
             XREG16(REG_TG_VTOT) = cur_vtot;
             XREG(REG_TG_LATCH_ADDR) = 0x01;
