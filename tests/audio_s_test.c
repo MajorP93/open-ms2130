@@ -80,6 +80,16 @@ int main(void) {
     CHECK(regs[0xF0B0] == 1 && regs[0xF0B1] == 0xF1 && !memcmp(&regs[0xF0B2], "\x0f\0\xff\x1f\xdf", 5) && regs[0xF0B8] == 0x1F);
     CHECK(regs[0xF061] == 0x60 && regs[0xF00D] == 4 && regs[0xD28E] == 2 && regs[0xD2A2] == 8 && regs[0xD2A4] == 9 && regs[0xD2A6] == 9);
     CHECK(!memcmp(&regs[0xF084], "\x40\x71\2", 3) && !memcmp(&regs[0xF025], "\x40\x71\2", 3));
+    for (uint8_t i = 0; i < 2u * ACLK_CNT; i++) {     /* the servo moves the clock of the 3.5 mm output along */
+        aclk_set(i % ACLK_CNT);
+        CHECK(regs[0xF084] == aclk_n[i % ACLK_CNT]);
+#ifdef BOARD_MS2131S
+        CHECK(!memcmp(&regs[0xF084], &regs[0xF025], 3));
+#else
+        CHECK(!memcmp(&regs[0xF025], "\x40\x71\2", 3));
+#endif
+    }
+    aclk_set(ACLK_NOM); aclk_adv = 0;
     CHECK(TR0 && ET0 && EA && regs[0xF051] == 1 && rec[0] == 0xA5 && rec[1] == 0x5A && rec[2] == 0);
     rec[2] = WD_MAX_RESTARTS; EA = 0; audio_init(); CHECK(!EA);
     rec[2] = 0; audio_init(); CHECK(EA); lo = 0xE800;

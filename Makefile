@@ -41,9 +41,9 @@ ifeq ($(BOARD),ms2131)
 SRCS += src/hdmitx.c src/codec.c
 endif
 ifdef S_TEMPLATE
-# The MS2131S also has the HDMI output.
+# The MS2131S also has the outputs.
 ifeq ($(BOARD),ms2131s)
-SRCS += src/hdmitx.c
+SRCS += src/hdmitx.c src/codec.c
 endif
 # Its own video driver instead of these. It enters its ROM loader with a reset (src/restart.c), so no reload.c
 SRCS := $(filter-out src/video.c src/video_clock.c src/video_want.c src/video_timing.c src/genlock.c,$(SRCS)) src/video_s.c src/flash_update.c src/restart.c
@@ -231,22 +231,26 @@ test: $(wildcard tests/*_test.c) tests/nosig_check.py tests/pack_fw_test.py tool
 	$(PYTHON) -m unittest discover -s tests -p 'test_*.py'
 	$(TEST_CC) tests/hdmitx_test.c -o $(B)/hdmitx_test
 	$(TEST_CC) tests/codec_test.c -o $(B)/codec_test
+	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -DBOARD_MS2131S tests/codec_test.c -o $(B)/codec_s_test
 	$(TEST_CC) tests/settings_test.c -o $(B)/settings_test
 	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S tests/flash_update_test.c -o $(B)/flash_update_test
 	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S tests/restart_test.c -o $(B)/restart_test
 	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -Wno-int-to-pointer-cast -Wno-unknown-pragmas -fno-sanitize=alignment tests/hdmirx_s_test.c -o $(B)/hdmirx_s_test
 	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -Wno-int-to-pointer-cast -Wno-unknown-pragmas tests/video_s_test.c -o $(B)/video_s_test
 	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -Wno-int-to-pointer-cast -Wno-unknown-pragmas -fno-sanitize=alignment,shift tests/audio_s_test.c -o $(B)/audio_s_test
+	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -DBOARD_MS2131S -Wno-int-to-pointer-cast -Wno-unknown-pragmas -fno-sanitize=alignment,shift tests/audio_s_test.c -o $(B)/audio_s31_test
 	$(TEST_CC) -Wno-unknown-pragmas -fno-sanitize=alignment tests/nosig_test.c -o $(B)/nosig_test
 	$(TEST_CC) -fno-sanitize=alignment,shift tests/audio_clock_test.c -o $(B)/audio_clock_test -lm
 	$(B)/hdmitx_test
 	$(B)/codec_test
+	$(B)/codec_s_test
 	$(B)/settings_test
 	$(B)/flash_update_test
 	$(B)/restart_test
 	$(B)/hdmirx_s_test
 	$(B)/video_s_test
 	$(B)/audio_s_test
+	$(B)/audio_s31_test
 	$(TEST_CC) -Wno-unused -fno-sanitize=alignment -fpack-struct=1 tests/uvc_test.c -o $(B)/uvc_test
 	$(B)/uvc_test
 	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -Wno-unused -fno-sanitize=alignment -fpack-struct=1 tests/uvc_test.c -o $(B)/uvc_s_test
@@ -272,7 +276,7 @@ test: tests/usb_hid_test.c src/usb_hid.c tests/uvc_test.c src/uvc.c $(B)/fw_vers
 # Leave local research, backups and release artifacts alone.
 GENERATED = raw/* outline.stamp *.rel *.asm *.lst *.rst *.sym open_ms2130.ihx open_ms2130.lk open_ms2130.map \
             open_ms2130.mem open_ms2130.bin fw_version.h open-ms2130-ctl open-ms2130-ctl.exe \
-            ctl_win_test.exe hdmitx_test codec_test audio_clock_test flash_tool_test flash_update_test restart_test hdmirx_s_test video_s_test audio_s_test nosig_test nosig_s_test nosig_frames/* \
+            ctl_win_test.exe hdmitx_test codec_test codec_s_test audio_clock_test flash_tool_test flash_update_test restart_test hdmirx_s_test video_s_test audio_s_test audio_s31_test nosig_test nosig_s_test nosig_frames/* \
             open-ms2130-flash open-ms2130-flash.exe settings_test audio_clock_test_ms2130 usb_hid_test usb_hid_test_ms2130 usb_hid_s_test uvc_test uvc_s_test \
             flash_tool_hid_test flash_select_test flash_win_select_test ctl_test
 clean:

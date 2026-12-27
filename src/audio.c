@@ -412,6 +412,13 @@ static void aclk_set(uint8_t i) {
     XREG(0xF085) = ml;
     XREG(0xF086) = mh;                  /* M bits 9:8; bits 7:2 unused */
     XREG(0xF084) = n;
+#ifdef BOARD_MS2131S
+    /* The clock of the I2S output (codec.c). The sound for it comes at the rate of the one above: with the
+     * two apart, samples are lost or repeated and the 3.5 mm output is distorted. */
+    XREG(0xF026) = XREG(0xF085);        /* read back: no internal RAM left for keeping ml, mh and n */
+    XREG(0xF027) = XREG(0xF086);
+    XREG(0xF025) = XREG(0xF084);
+#endif
     EA = ea;
 }
 

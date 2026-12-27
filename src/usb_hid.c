@@ -19,7 +19,7 @@
 #ifdef HAS_HDMI_OUT
 #include "hdmitx.h"
 #endif
-#ifdef BOARD_MS2131
+#ifdef HAS_CODEC
 #include "codec.h"
 #endif
 #include "fw_version.h" /* generated into build/ by tools/gen_version.py */
@@ -581,7 +581,7 @@ static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
             if (set) hid_set_blank(val);
             hid_resp_buf[2] = hid_blank | HID_BLANK_HAS_OUT;
             return;
-#ifdef BOARD_MS2131
+#ifdef HAS_CODEC
         case HID_CFG_OUT_LEVEL:
             if (set) codec_set_out_level(val);
             hid_resp_buf[2] = codec_get_out_level();

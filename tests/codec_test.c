@@ -58,6 +58,23 @@ int16_t audio_get_volume(void) { return volume; }
 #include "../src/hw.c"
 #include "../src/codec.c"
 
+#ifdef BOARD_MS2131S
+/* The same codec with the MS2131S's audio routing and without the mic */
+int main(void) {
+    int n;
+    memset(codec, 0xFF, sizeof codec);
+    regs[0xF018] = 0xF3; regs[0xF01A] = 0x0F; regs[0xF015] = 0x15; regs[0xD28E] = 0x02; regs[0xD090] = 0x01; regs[0xD096] = 0xD2;
+    codec_init();
+    CHECK(codec_dbg_present && errors == 0 && codec[2] == 0x17F && codec[21] == 0x100 && codec[26] == 0x1F8);
+    CHECK(regs[0xF018] == 0x03 && regs[0xF01A] == 0x00 && regs[0xF015] == 0x05 && regs[0xD090] == 0x02);
+    CHECK((regs[0xD28E] & 3) == 2);                                 /* the USB audio's source stays */
+    n = writes; MIC_JACK = 1; codec_tick(); CHECK(writes == n && regs[0xF0A2] == 0);
+    codec_set_out_level(0x50); codec_tick(); CHECK(codec[2] == 0x1D0 && codec[3] == 0x1D0 && errors == 0);
+    fitted = 0; n = writes; codec_init(); codec_set_out_level(0x40); codec_tick();
+    CHECK(!codec_dbg_present && writes == n);
+    puts("codec, MS2131S: all tests passed"); return 0;
+}
+#else
 int main(void) {
     static const struct { uint8_t r; uint16_t v; } want[] = { {0,0x12A},{1,0x12A},{2,0x17F},{3,0x17F},{5,0},{7,0x00A},{10,0x1E8},{11,0x1E8},{21,0x100},{22,0x100},{23,0x001},{25,0x17C},{26,0x1F8},{32,0x050},{33,0x050},{34,0x152},{37,0x150} };
     /* Read from an MS2131 with stock firmware */
@@ -98,3 +115,4 @@ int main(void) {
     codec_set_out_level(0x50); codec_init(); codec_tick(); CHECK(writes == n && out_written == CODEC_OUT_MAX);
     puts("codec: all tests passed"); return 0;
 }
+#endif

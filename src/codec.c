@@ -44,6 +44,47 @@ static const __code uint8_t codec_table[] = {
     CODEC_REG(5,  0x000),   /* DACs unmuted */
 };
 
+#ifdef BOARD_MS2131S
+/* The audio pins, the 48 kHz clock and the route HDMI RX -> I2S, as the stock firmware sets them.
+ * 0xD28E bits 0 and 1 choose what goes to USB: audio.c does that. */
+static const __code regop_t audio_table[] = {
+    REG_CLR(0xF018, 0xF0),          /* pins */
+    REG_CLR(0xF01A, 0x0F),
+    REG_CLR(0xF015, 0x10),
+    REG_SET(0xF005, 0x18),
+    REG_SET(0xF00A, 0x08),
+    REG_SET(0xF00D, 0x08),
+    REG_SET(0xD280, 0x01),
+    REG_SET(0xD281, 0x01),
+    REG_SET(0xD282, 0x01),
+    REG_WR (0xD292, 0xFF),
+    REG_CLR(0xD095, 0x20),          /* clock */
+    REG_WR (0xD0AB, 0x03),
+    REG_WR (0xD0AC, 0x00),
+    REG_WR (0xD0AA, 0x01),
+    REG_WR (0xD09B, 0xFF),
+    REG_WR (0xD0A8, 0x30),
+    REG_WR (0xD0A9, 0x20),
+    REG_MOD(0xD0A7, 0xF0, 0xB0),
+    REG_CLR(0xF00C, 0x20),
+    REG_SET(0xF004, 0x20),
+    REG_SET(0xD090, 0x02),
+    REG_CLR(0xD090, 0x01),
+    REG_MOD(0xD093, 0x73, 0x10),
+    REG_WR (0xD091, 0x00),
+    REG_WR (0xD092, 0x3C),
+    REG_MOD(0xD096, 0x77, 0x21),
+    REG_MOD(0xD28D, 0x18, 0x08),    /* route */
+    REG_WR (0xD284, 0x08),
+    REG_WR (0xD285, 0x00),
+    REG_WR (0xD286, 0x09),
+    REG_MOD(0xD28E, 0x3C, 0x20),
+    REG_SET(0xF065, 0x08),
+    REG_SET(0xF00D, 0x20),
+    REG_SET(0xF015, 0x04),
+    REG_END
+};
+#else
 /* Audio clock for 48 kHz, and the route HDMI RX -> I2S. Same values as the stock firmware. */
 static const __code regop_t audio_table[] = {
     REG_WR (0xD0AB, 0x03),
@@ -74,9 +115,12 @@ static const __code regop_t audio_table[] = {
     REG_WR (0xF0A4, 0x00),
     REG_END
 };
+#endif
 
 __xdata uint8_t codec_dbg_present;
+#ifndef BOARD_MS2131S
 static __xdata uint8_t mic_level;
+#endif
 static __xdata uint8_t out_level = CODEC_OUT_MAX;
 static __xdata uint8_t out_written;     /* as the codec has it */
 
@@ -140,7 +184,9 @@ uint8_t codec_get_out_level(void) {
 void codec_init(void) {
     uint8_t i;
 
+#ifndef BOARD_MS2131S
     mic_level = 0u;
+#endif
     out_written = CODEC_OUT_MAX;        /* from the table */
     codec_dbg_present = 1u;
     run_table(audio_table);
@@ -153,6 +199,11 @@ void codec_init(void) {
     out_update();
 }
 
+#ifdef BOARD_MS2131S
+void codec_tick(void) {     /* no mic jack here yet */
+    out_update();
+}
+#else
 /*
  * The USB audio is HDMI * gain + mic * (1 - gain), gain being the UAC volume in 0xF0A3: the mic
  * has to be silent in the codec while it isn't wanted, or a UAC mute would switch over to it.
@@ -177,3 +228,4 @@ void codec_tick(void) {
     codec_write((22u << 1) | 1u, level);
     BUS_GIVE();
 }
+#endif

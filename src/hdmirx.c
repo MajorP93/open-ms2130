@@ -14,7 +14,7 @@
 #ifdef HAS_HDMI_OUT
 #include "hdmitx.h"
 #endif
-#ifdef BOARD_MS2131
+#ifdef HAS_CODEC
 #include "codec.h"
 #endif
 
@@ -1128,6 +1128,9 @@ void hdmirx_poll(void) {
     hdmi_poll_uf = (uint16_t)(dwc3_reg_read(DWC3_DSTS) >> 3);
 #ifdef HAS_HDMI_OUT
     hdmitx_tick();
+#endif
+#ifdef HAS_CODEC
+    codec_tick();
 #endif
 
     hdmi_poll_step = 1u;

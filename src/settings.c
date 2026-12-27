@@ -8,7 +8,7 @@
 #ifdef HAS_HDMI_OUT
 #include "hdmitx.h"
 #endif
-#ifdef BOARD_MS2131
+#ifdef HAS_CODEC
 #include "codec.h"
 #endif
 
@@ -89,7 +89,7 @@ void settings_apply(void) {
 #ifdef HAS_HDMI_OUT
     if (cur[SETTING_HDR] != SETTINGS_UNSET) hdmitx_set_hdr(cur[SETTING_HDR]);
 #endif
-#ifdef BOARD_MS2131
+#ifdef HAS_CODEC
     if (cur[SETTING_OUT_LEVEL] != SETTINGS_UNSET) codec_set_out_level(cur[SETTING_OUT_LEVEL]);
 #endif
 }
@@ -178,7 +178,7 @@ uint8_t settings_set(uint8_t field, uint8_t val) {
     uint8_t i;
     if (settings_dbg_state == SETTINGS_ST_DISABLED) return SETTINGS_ERR_DISABLED;
     if (field >= SETTINGS_NUM_FIELDS) return SETTINGS_ERR_FIELD;
-#ifdef BOARD_MS2131
+#ifdef HAS_CODEC
     if (field != SETTING_OUT_LEVEL)
 #endif
     if (val != SETTINGS_UNSET && !(field == SETTING_LOW_LATENCY && val == VID_LAT_EXTREME))

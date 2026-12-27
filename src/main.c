@@ -17,7 +17,7 @@
 #ifdef HAS_HDMI_OUT
 #include "hdmitx.h"
 #endif
-#ifdef BOARD_MS2131
+#ifdef HAS_CODEC
 #include "codec.h"
 #endif
 
@@ -124,6 +124,9 @@ void main(void) {
     hdmirx_init(edid_init());
 #ifdef HAS_HDMI_OUT
     hdmitx_init();
+#endif
+#ifdef HAS_CODEC
+    codec_init();
 #endif
     for (;;) {
         usb_hid_poll();
