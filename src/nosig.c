@@ -86,9 +86,9 @@ static const __code uint8_t msg_len[2] = { 9u, 12u };
 /* Ping-pong animation sequence across 4 indicator segments: 0-1-2-3-2-1 */
 static const __code uint8_t anim_seq[6] = { 0, 1, 2, 3, 2, 1 };
 
-static __xdata uint8_t  ns_active;
+static __bit ns_active;
 static __xdata uint8_t  ns_aborted;
-static __xdata uint8_t  ns_handover_req;
+static __bit ns_handover_req;
 static __xdata uint16_t ns_width;
 static __xdata uint16_t ns_height;
 static __xdata uint16_t ns_rendered_w;
@@ -110,7 +110,7 @@ static __xdata uint16_t ns_ind_y1  = 588u;
 static __xdata uint8_t  ns_scale   = 12u;
 /* Row buffers: x origin / width (px) of the text and indicator rows, their SRAM base and
  * stride, background rows per payload; ns_wide = three payloads per text/indicator row */
-static __xdata uint8_t  ns_wide;
+static __bit ns_wide;
 static __xdata uint8_t  ns_piece;
 static __xdata uint8_t  ns_bg_rows = 4u;
 static __xdata uint16_t ns_trx0, ns_trw, ns_irx0, ns_irw;
@@ -185,27 +185,40 @@ static void nosig_render_sram(uint16_t width) {
     uint16_t ind_tot_w = (uint16_t)(4u * seg_w + 3u * seg_gap);
     uint16_t ind_x0    = ((width - ind_tot_w) >> 1) & align;
 
-    ns_wide = (width > 1920u || ns_bpp != 2u) ? 1u : 0u;
+    if (width > 1920u || ns_bpp != 2u) {
+        ns_wide = 1u;
 #ifdef BOARD_MS2130S
-    ns_bg_rows = ns_wide ? (uint8_t)((ns_chroma ? 12288u : 25600u) / row_bytes) : 4u;
+        ns_bg_rows = (uint8_t)((ns_chroma ? 12288u : 25600u) / row_bytes);
 #else
-    ns_bg_rows = ns_wide ? 5u : 4u;
+        ns_bg_rows = 5u;
 #endif
-    ns_trx0 = ns_wide ? text_x0 : 0u;
-    ns_trw  = ns_wide ? text_w : width;
-    ns_irx0 = ns_wide ? ind_x0 : 0u;
-    ns_irw  = ns_wide ? ind_tot_w : width;
-    ns_row_base   = ns_wide ? NOSIG_WIDE_ROW_BASE : NOSIG_BUF_ROW_BASE;
-    ns_row_stride = ns_wide ? NOSIG_WIDE_ROW_STRIDE : NOSIG_ROW_STRIDE;
-    ns_ind_base   = ns_wide ? NOSIG_WIDE_IND_BASE : NOSIG_BUF_IND_BASE;
-    ns_ind_stride = ns_wide ? NOSIG_WIDE_IND_STRIDE : NOSIG_ROW_STRIDE;
+        ns_trx0 = text_x0;
+        ns_trw  = text_w;
+        ns_irx0 = ind_x0;
+        ns_irw  = ind_tot_w;
+        ns_row_base   = NOSIG_WIDE_ROW_BASE;
+        ns_row_stride = NOSIG_WIDE_ROW_STRIDE;
+        ns_ind_base   = NOSIG_WIDE_IND_BASE;
+        ns_ind_stride = NOSIG_WIDE_IND_STRIDE;
 #ifdef BOARD_MS2130S
-    if (ns_bpp != 2u) {
-        ns_row_stride = NOSIG_RAW_ROW_STRIDE;
-        ns_ind_base   = NOSIG_RAW_IND_BASE;
-        ns_ind_stride = NOSIG_RAW_IND_STRIDE;
-    }
+        if (ns_bpp != 2u) {
+            ns_row_stride = NOSIG_RAW_ROW_STRIDE;
+            ns_ind_base   = NOSIG_RAW_IND_BASE;
+            ns_ind_stride = NOSIG_RAW_IND_STRIDE;
+        }
 #endif
+    } else {
+        ns_wide = 0u;
+        ns_bg_rows = 4u;
+        ns_trx0 = 0u;
+        ns_trw  = width;
+        ns_irx0 = 0u;
+        ns_irw  = width;
+        ns_row_base   = NOSIG_BUF_ROW_BASE;
+        ns_row_stride = NOSIG_ROW_STRIDE;
+        ns_ind_base   = NOSIG_BUF_IND_BASE;
+        ns_ind_stride = NOSIG_ROW_STRIDE;
+    }
 
     /* 1. Fill BUF_BG4 (4 solid dark-slate rows; 5 when wide) */
     write_uvc_hdr(NOSIG_BUF_BG4);
@@ -431,7 +444,7 @@ static __xdata nsj_len_t nsj_row_len[NSJ_NUM_KINDS];
 static __xdata uint16_t nsj_mcu_rows;
 static __xdata uint16_t nsj_row;               /* next MCU row to send */
 static __xdata uint8_t  nsj_hdr_sent;
-static __xdata uint8_t  nsj_reset;             /* 1 = sending the reset frame (handover pending) */
+static __bit nsj_reset;             /* 1 = sending the reset frame (handover pending) */
 static __xdata nsj_zeros_t nsj_zeros;             /* zero scan bytes of the reset frame still to send */
 static __xdata uint8_t  nsj_wait;              /* frame done, waiting for pacing */
 static __xdata uint16_t nsj_frame_uf;          /* target frame period in 125 us uframes */
@@ -596,22 +609,27 @@ static void nsj_render_reset(void) {
 }
 
 static void nsj_render_sram(void) {
-    uint16_t gp = (ns_width >= 1600u) ? 16u : 8u;
     uint16_t ind_w;
 
     /* Geometry (block aligned; mirrors tools/nosig_jpeg.py layout()) */
-    nsj_gp_shift      = (ns_width >= 1600u) ? 4u : 3u;
-    nsj_rows_per_font = (uint8_t)(gp >> 3);
-    ind_w             = (uint16_t)(6u * msg_len[ns_msg] - 1u) * gp;  /* text width */
+    nsj_gp_shift      = 3u;                 /* a glyph pixel is 8 px, */
+    nsj_seg_w         = 32u;
+    nsj_seg_pitch     = 32u + 16u;
+    nsj_ind_rows      = 1u;
+    if (ns_width >= 1600u) {                /* or 16 */
+        nsj_gp_shift  = 4u;
+        nsj_seg_w     = 48u;
+        nsj_seg_pitch = 48u + 32u;
+        nsj_ind_rows  = 2u;
+    }
+    nsj_rows_per_font = nsj_ind_rows;
+    ind_w             = (uint16_t)(uint8_t)(6u * msg_len[ns_msg] - 1u) << nsj_gp_shift;  /* text width */
     /* Too narrow for the text (MJPEG glyph pixels are whole 8x8 blocks: "NO SIGNAL" is 424 px,
      * wider than 384x216 / 320x240): show only the indicator, which is amber for OUT OF RANGE */
     nsj_text_x0       = (ind_w > ns_width) ? 0xFFFFu
                       : (uint16_t)(((ns_width - ind_w) >> 1) & 0xFFF8u);
-    nsj_seg_w         = (ns_width >= 1600u) ? 48u : 32u;
-    nsj_seg_pitch     = (uint16_t)(nsj_seg_w + ((ns_width >= 1600u) ? 32u : 16u));
     ind_w             = (uint16_t)(4u * nsj_seg_w + 3u * (nsj_seg_pitch - nsj_seg_w));
     nsj_ind_x0        = (uint16_t)(((ns_width - ind_w) >> 1) & 0xFFF0u);
-    nsj_ind_rows      = (ns_width >= 1600u) ? 2u : 1u;
     nsj_mcu_rows      = ns_height >> 3;
     nsj_text_r0       = (uint16_t)((nsj_mcu_rows - (7u * nsj_rows_per_font + 2u + nsj_ind_rows)) >> 1);
     nsj_ind_r0        = (uint16_t)(nsj_text_r0 + 7u * nsj_rows_per_font + 2u);

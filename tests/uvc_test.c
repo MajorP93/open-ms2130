@@ -33,6 +33,7 @@ uint8_t big_60_off;
 #endif
 
 uint8_t usb_hid_is_superspeed(void) { return superspeed; }
+uint32_t u32_abs_diff(uint32_t a, uint32_t b) { return (a >= b) ? a - b : b - a; }
 uint8_t video_stream_start(uint16_t w, uint16_t h, uint32_t ival, uint8_t mjpeg) {
     live.starts++; live.w = w; live.h = h; live.ival = ival; live.mjpeg = mjpeg;
     return 1;

@@ -214,7 +214,7 @@ static __xdata uint8_t ep0_state = EP0_SETUP;
 static __xdata uint8_t ep0_setup_armed;
 static __xdata uint8_t ep0_pending_out = OUT_NONE;
 static __xdata uint8_t ep0_pu_cs;
-static __xdata uint8_t usb_is_ss;
+static __bit usb_is_ss;
 
 uint8_t usb_hid_is_superspeed(void) {
     return usb_is_ss;
@@ -224,8 +224,8 @@ static __xdata uint8_t audio_alt;
 #ifdef BOARD_MS2130S
 static __xdata uint8_t ep5_wants_start;    /* usb_hid_drain() took an XFERNOTREADY of the audio endpoint */
 #endif
-static __xdata uint8_t ep7_start_pending;
-static __xdata uint8_t ep5_start_pending;
+static __bit ep7_start_pending;
+static __bit ep5_start_pending;
 static __xdata uint16_t ep5_pending_uframe;
 static __xdata uint8_t setup_pkt[8];
 
@@ -460,6 +460,13 @@ static void build_serial_from_uid(void) {
     *s = 0;
 }
 
+/* An answer starts with the request's first bytes: op code and address or sub-command */
+static void hid_resp_head(void) {
+    hid_resp_buf[0] = hid_cmd[0];
+    hid_resp_buf[1] = hid_cmd[1];
+    hid_resp_buf[2] = hid_cmd[2];
+}
+
 static uint8_t read_sfr_by_addr(uint8_t addr) {
     switch (addr) {
         case 0xA0: return P2;
@@ -524,8 +531,24 @@ static void hid_set_blank(uint8_t v) {
 #endif
 }
 
+/* The settings field of each saved default, indexed by the live key; SETTINGS_UNSET = no such key on this board */
+static const __code uint8_t saved_field[] = {
+#ifdef BOARD_MS2130S
+    SETTINGS_UNSET, SETTINGS_UNSET, SETTING_PILLARBOX, SETTING_FORCE_USB2, SETTING_HPD_ON_STREAM
+#else
+    SETTINGS_UNSET, SETTING_LOW_LATENCY, SETTING_PILLARBOX, SETTING_FORCE_USB2, SETTING_HPD_ON_STREAM,
+    SETTING_FIT, SETTING_FIRST_COPY,
+#ifdef BOARD_MS2131
+    SETTING_HDR, SETTING_OUT_LEVEL,
+#else
+    SETTINGS_UNSET, SETTINGS_UNSET,
+#endif
+    SETTING_FAST_SDRAM, SETTINGS_UNSET, SETTINGS_UNSET, SETTING_FAST_USB
+#endif
+};
+
 static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
-    uint8_t field = 0xFFu;
+    uint8_t field = SETTINGS_UNSET;
     uint8_t res = SETTINGS_OK;
 
     hid_resp_buf[0] = HID_OP_CONFIG;
@@ -581,29 +604,15 @@ static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
             hid_resp_buf[2] = codec_get_out_level();
             hid_resp_buf[3] = codec_dbg_present;
             return;
-        case HID_CFG_SAVED | HID_CFG_OUT_LEVEL: field = SETTING_OUT_LEVEL; break;
-#endif
-#ifndef BOARD_MS2130S
-        case HID_CFG_SAVED | HID_CFG_LOW_LATENCY: field = SETTING_LOW_LATENCY; break;
 #endif
         case HID_CFG_FORCE_USB2:
             hid_resp_buf[2] = dwc3_forced_hs;
             return;
-        case HID_CFG_SAVED | HID_CFG_PILLARBOX:   field = SETTING_PILLARBOX;   break;
-        case HID_CFG_SAVED | HID_CFG_FORCE_USB2:  field = SETTING_FORCE_USB2;  break;
-        case HID_CFG_SAVED | HID_CFG_HPD_ON_STREAM: field = SETTING_HPD_ON_STREAM; break;
-#ifndef BOARD_MS2130S
-        case HID_CFG_SAVED | HID_CFG_FIT:           field = SETTING_FIT;           break;
-        case HID_CFG_SAVED | HID_CFG_FIRST_COPY:    field = SETTING_FIRST_COPY;    break;
-        case HID_CFG_SAVED | HID_CFG_FAST_SDRAM:    field = SETTING_FAST_SDRAM;    break;
-        case HID_CFG_SAVED | HID_CFG_FAST_USB:      field = SETTING_FAST_USB;      break;
-#endif
 #ifdef BOARD_MS2131
         case HID_CFG_HDR:
             if (set) hdmitx_set_hdr(val);
             hid_resp_buf[2] = hdmitx_get_hdr();
             return;
-        case HID_CFG_SAVED | HID_CFG_HDR:           field = SETTING_HDR;           break;
 #endif
         case HID_CFG_RESET_SAVED:
             /* Also drops the saved EDID; the live one stays until replug or "edid default" */
@@ -614,9 +623,12 @@ static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
             }
             hid_resp_buf[2] = settings_state();
             return;
-        default:
-            hid_resp_buf[3] = 0u;
-            return;
+    }
+    key ^= HID_CFG_SAVED;                    /* now below sizeof(saved_field) if it was a saved default's key */
+    if (key < sizeof(saved_field)) field = saved_field[key];
+    if (field == SETTINGS_UNSET) {
+        hid_resp_buf[3] = 0u;
+        return;
     }
     if (set) res = settings_set(field, val);
     hid_resp_buf[2] = settings_get(field);
@@ -638,8 +650,7 @@ static void hid_handle_edid(void) {
     uint8_t sub = hid_cmd[1];
     uint8_t i;
 
-    hid_resp_buf[0] = HID_OP_EDID;
-    hid_resp_buf[1] = sub;
+    hid_resp_head();
     switch (sub) {
         case 0x00u:
             hid_resp_buf[2] = edid_live_source();
@@ -650,10 +661,8 @@ static void hid_handle_edid(void) {
             break;
         case 0x01u:
             edid_stage(hid_cmd[2], &hid_cmd[3], 5u);
-            hid_resp_buf[2] = hid_cmd[2];
             break;
         case 0x02u:
-            hid_resp_buf[2] = hid_cmd[2];
             hdmirx_read_edid(hid_cmd[2], &hid_resp_buf[3], 5u);
             break;
         case 0x03u:
@@ -662,7 +671,6 @@ static void hid_handle_edid(void) {
             hid_resp_buf[4] = edid_has_saved();
             break;
         case 0x04u:
-            hid_resp_buf[2] = hid_cmd[2];
             for (i = 0; i < 5u; i++) hid_resp_buf[3u + i] = edid_staged_byte((uint8_t)(hid_cmd[2] + i));
             break;
         default:
@@ -743,20 +751,12 @@ static void reload_answer_read(void) {
 
 static void hid_handle_reload(void) {
     uint8_t r = RELOAD_ERR_KEY;
-    hid_resp_buf[0] = HID_OP_RELOAD;
-    hid_resp_buf[1] = hid_cmd[1];
+    hid_resp_head();
     if (hid_cmd[1] <= 1u && hid_cmd[2] == 'L' && hid_cmd[3] == 'D') {
         r = reload_check();
         if (r == RELOAD_OK && hid_cmd[1]) reload_state = RELOAD_ARMED;
     }
     hid_resp_buf[2] = r;
-}
-
-/* The answer to a read starts with the request's op code and address */
-static void hid_resp_head(void) {
-    hid_resp_buf[0] = hid_cmd[0];
-    hid_resp_buf[1] = hid_cmd[1];
-    hid_resp_buf[2] = hid_cmd[2];
 }
 
 /* 24-bit flash address of a flash read or write request */
@@ -1568,7 +1568,7 @@ static __xdata uint32_t evt_kept[EVT_KEPT_MAX];
 static __xdata uint8_t evt_kept_n, evt_kept_pos;
 #endif
 
-static __xdata uint8_t in_usb_poll;
+static __bit in_usb_poll;
 
 void usb_hid_init(void) {
     evt_pos = 0;
@@ -1741,6 +1741,25 @@ static void evt_next(void) {
     dwc3_reg_write(DWC3_GEVNTCOUNT0, 4uL);
 }
 
+/* Take the events out that mean nothing. At one that does: set it aside, if fewer than keep are, else stop */
+static void evt_drain(uint8_t keep) {
+    uint8_t n;
+    uint32_t ev;
+    if (!uvc_is_streaming()) return;
+    for (n = evt_waiting(); n; n--) {
+        ev = dwc3_mem_read32((uint16_t)(DWC3_DMA_EVT_BUF + evt_pos));
+        /* Endpoint event (bit 0 = 0), EP 7 (bits 5..1), XFERNOTREADY (bits 9..6). The low byte alone is the
+         * same for EPCMDCMPLT */
+        if (((uint16_t)ev & 0x03FFu) != ((DWC3_EP_BULK_IN_PHYS << 1) | (DWC3_DEPEVT_XFERNOTREADY << 6))
+            || dwc3_ep_bulk_in_is_ending()) {
+            if (evt_kept_n >= keep) return;
+            evt_kept[evt_kept_n++] = ev;
+        }
+        evt_next();
+        if (evt_drained < EVT_BUF_ENTRIES) evt_drained++;
+    }
+}
+
 /*
  * For code that keeps the main loop busy for milliseconds. While the CPU-drawn screen streams,
  * EP 7 raises XFERNOTREADY events. (Live video did too, for about every 30 KB payload, and filled the event buffer in
@@ -1749,16 +1768,7 @@ static void evt_next(void) {
  * so it can't start or stop a stream or answer a request under the caller, and is safe anywhere.
  */
 void usb_hid_drain(void) {
-    uint8_t n;
-    if (!uvc_is_streaming() || dwc3_ep_bulk_in_is_ending()) return;
-    for (n = evt_waiting(); n; n--) {
-        /* Endpoint event (bit 0 = 0), EP 7 (bits 5..1), XFERNOTREADY (bits 9..6). The low byte alone is the
-         * same for EPCMDCMPLT */
-        if (((uint16_t)dwc3_mem_read32((uint16_t)(DWC3_DMA_EVT_BUF + evt_pos)) & 0x03FFu)
-            != ((DWC3_EP_BULK_IN_PHYS << 1) | (DWC3_DEPEVT_XFERNOTREADY << 6))) return;
-        evt_next();
-        if (evt_drained < EVT_BUF_ENTRIES) evt_drained++;
-    }
+    evt_drain(0u);
 }
 
 /*
@@ -1769,19 +1779,7 @@ void usb_hid_drain(void) {
  * goes on. With the list full it stops like usb_hid_drain(). Measured: one event set aside per save.
  */
 void usb_hid_drain_long(void) {
-    uint8_t n;
-    uint32_t ev;
-    if (!uvc_is_streaming()) return;
-    for (n = evt_waiting(); n; n--) {
-        ev = dwc3_mem_read32((uint16_t)(DWC3_DMA_EVT_BUF + evt_pos));
-        if (((uint16_t)ev & 0x03FFu) != ((DWC3_EP_BULK_IN_PHYS << 1) | (DWC3_DEPEVT_XFERNOTREADY << 6))
-            || dwc3_ep_bulk_in_is_ending()) {
-            if (evt_kept_n == EVT_KEPT_MAX) return;
-            evt_kept[evt_kept_n++] = ev;
-        }
-        evt_next();
-        if (evt_drained < EVT_BUF_ENTRIES) evt_drained++;
-    }
+    evt_drain(EVT_KEPT_MAX);
 }
 
 void usb_hid_poll(void) {

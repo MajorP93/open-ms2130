@@ -16,12 +16,12 @@
 #define NO_UPDATE    0xFFFFu
 
 /* 1 = this boot cleared the flash header */
-__xdata uint8_t trial_dbg_cleared = 0u;
+__xdata uint8_t trial_dbg_cleared;
 /* How far writing the header back has got, see flash_trial_poll() */
 __xdata uint8_t trial_dbg_state = TRIAL_OFF;
 static __xdata uint8_t trial_buf[SPI_PAGE_SIZE];
 static __xdata uint8_t trial_hdr[HEADER_LEN];
-static __xdata uint8_t trial_ticks = 0u, trial_page;
+static __xdata uint8_t trial_ticks, trial_page;
 
 /*
  * Trial boot: the image runs from RAM, so clear its own header magic in flash before touching

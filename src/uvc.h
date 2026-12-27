@@ -4,7 +4,6 @@
 
 #include <stdint.h>
 
-/* UVC 1.1 Probe/Commit control block size & class request codes */
 /* USB audio endpoint */
 #ifdef BOARD_MS2130S
 /* Always 48 samples: the device clock follows the USB clock (aclk_* in audio.c) */
@@ -15,6 +14,7 @@
 #define UAC_EP_LEN    196
 #endif
 
+/* UVC 1.1 Probe/Commit control block size & class request codes */
 #define UVC_PROBE_LEN         34u
 #define UVC_SET_CUR           0x01u
 #define UVC_GET_CUR           0x81u

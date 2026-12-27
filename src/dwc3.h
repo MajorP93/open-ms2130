@@ -127,7 +127,7 @@ void     dwc3_mem_read_bytes(uint16_t addr, __xdata uint8_t *dst, uint8_t len);
 uint16_t dwc3_uframe(void);          /* USB time, 125 us units, wraps at 0x4000 */
 
 /* High-level DWC3 device helpers */
-void     dwc3_ep_cmd(uint8_t ep, uint32_t cmd, uint32_t p0, uint32_t p1, uint32_t p2);
+void     dwc3_ep_cmd(uint8_t ep, uint32_t cmd, uint32_t p0, uint32_t p1);
 void     dwc3_ep_cmd0(uint8_t ep, uint8_t cmd);   /* parameters all 0 */
 void     dwc3_ep0_cfg(uint8_t ep, uint16_t mps, uint8_t modify);
 void     dwc3_ep_start_cfg(void);

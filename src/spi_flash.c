@@ -36,8 +36,8 @@
  */
 #define SPI_BUSY_POLLS     500000uL
 #define SPI_NO_ANSWER      255u
-__xdata uint8_t spi_flash_error = 0u;
-static __xdata uint8_t spi_erasing = 0u;   /* spi_flash_erase_start() not finished yet */
+__xdata uint8_t spi_flash_error;
+static __xdata uint8_t spi_erasing;   /* spi_flash_erase_start() not finished yet */
 static void spi_op_begin(void);
 #define SPI_OP_BEGIN()     spi_op_begin()
 #else
@@ -311,15 +311,15 @@ static void spi_mode_reset(void) {
  */
 uint8_t spi_flash_raw_read(const __xdata uint8_t *out, uint8_t nout, uint8_t skip,
                            __xdata uint8_t *in, uint8_t nin) {
-    uint8_t op = out[0];
+    static const __code uint8_t raw_ops[9] = { 0x9F, 0x4B, 0x5A, 0x90, 0x05, 0x35, 0x15, 0xAB, 0xFF };
+    uint8_t i, op = out[0];
     if (nout == 0u || nout > 5u) return 0u;
-    if (op != 0x9Fu && op != 0x4Bu && op != 0x5Au && op != 0x90u && op != 0x05u
-        && op != 0x35u && op != 0x15u && op != 0xABu && op != 0xFFu) {
-        return 0u;
+    for (i = 0u; raw_ops[i] != op; i++) {
+        if (i == sizeof(raw_ops) - 1u) return 0u;
     }
     SPI_OP_BEGIN();
     SPI_CS = 0;
-    for (uint8_t i = 0; i < nout; i++) spi_xfer(out[i]);
+    for (i = 0u; i < nout; i++) spi_xfer(out[i]);
     while (skip--) spi_xfer(0xFF);
     spi_read_end(in, nin);
     return 1u;

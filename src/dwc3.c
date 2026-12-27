@@ -163,8 +163,9 @@ __xdata uint8_t  dwc3_dbg_max_cmd;        /* DEPCMD bits 7:0 of the slowest comp
 __xdata uint16_t dwc3_dbg_max_polls;      /* polls needed by the slowest completed cmd */
 static __xdata uint16_t cmd_polls;
 
-void dwc3_ep_cmd(uint8_t ep, uint32_t cmd, uint32_t p0, uint32_t p1, uint32_t p2) {
-    dwc3_reg_write(DWC3_DEPCMDPAR2(ep), p2);
+/* Send a command to an endpoint. No command here uses its parameter 2 */
+void dwc3_ep_cmd(uint8_t ep, uint32_t cmd, uint32_t p0, uint32_t p1) {
+    dwc3_reg_write(DWC3_DEPCMDPAR2(ep), 0uL);
     dwc3_reg_write(DWC3_DEPCMDPAR1(ep), p1);
     dwc3_reg_write(DWC3_DEPCMDPAR0(ep), p0);
     dwc3_reg_write(DWC3_DEPCMD(ep), cmd | DWC3_DEPCMD_CMDACT);
@@ -203,12 +204,12 @@ static __xdata uint32_t cfg_p1;
 
 /* DEPCMD with all parameters 0 (stall, clear stall, start config) */
 void dwc3_ep_cmd0(uint8_t ep, uint8_t cmd) {
-    dwc3_ep_cmd(ep, (uint32_t)cmd, 0uL, 0uL, 0uL);
+    dwc3_ep_cmd(ep, (uint32_t)cmd, 0uL, 0uL);
 }
 
 /* DEPSTARTXFER: bits 31:16 of the command (isoch start microframe), TRB address in par1 */
 static void ep_start_xfer(uint8_t ep, uint16_t cmd_hi, uint16_t trb) {
-    dwc3_ep_cmd(ep, DWC3_DEPCMD_STARTTRANSFER | ((uint32_t)cmd_hi << 16), 0uL, (uint32_t)trb, 0uL);
+    dwc3_ep_cmd(ep, DWC3_DEPCMD_STARTTRANSFER | ((uint32_t)cmd_hi << 16), 0uL, (uint32_t)trb);
 }
 
 static __xdata uint16_t trb_at;
@@ -237,10 +238,10 @@ static void trb_ring(uint16_t buf0, uint16_t buf1, uint16_t len) {
 
 /* DEPCFG + DEPXFERCFG (1 resource) for an IN endpoint, then enable it in DALEPENA */
 static void ep_in_cfg(uint8_t phys_ep, uint16_t mps, uint32_t p0_bits, uint32_t p1_bits) {
-    cfg_p0 = ((uint32_t)mps << 3) | p0_bits;
+    cfg_p0 = p0_bits | (uint16_t)(mps << 3);
     cfg_p1 = p1_bits | ((uint32_t)phys_ep << 25);
-    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_DEPCFG, cfg_p0, cfg_p1, 0uL);
-    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_DEPXFERCFG, 1uL, 0uL, 0uL);
+    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_DEPCFG, cfg_p0, cfg_p1);
+    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_DEPXFERCFG, 1uL, 0uL);
     cfg_p0 = dwc3_reg_read(DWC3_DALEPENA);
     dwc3_reg_write(DWC3_DALEPENA, cfg_p0 | (uint16_t)(1u << phys_ep));
 }
@@ -251,13 +252,13 @@ void dwc3_ep0_cfg(uint8_t ep, uint16_t mps, uint8_t modify) {
      *   p0: EPType=0 (Control), MPS in [13:3], Action=[31:30] (0=init, 2=modify)
      *   p1: XferCompleteEn (bit 8) | XferNotReadyEn (bit 10) | USB EP num (ep in [29:25])
      */
-    cfg_p0 = (uint32_t)mps << 3;
+    cfg_p0 = (uint16_t)(mps << 3);
     if (modify) cfg_p0 |= (2uL << 30);
     cfg_p1 = (uint32_t)ep << 25;
     cfg_p1 |= (1uL << 8) | (1uL << 10);
-    dwc3_ep_cmd(ep, DWC3_DEPCMD_DEPCFG, cfg_p0, cfg_p1, 0uL);
+    dwc3_ep_cmd(ep, DWC3_DEPCMD_DEPCFG, cfg_p0, cfg_p1);
     if (!modify) {
-        dwc3_ep_cmd(ep, DWC3_DEPCMD_DEPXFERCFG, 1uL, 0uL, 0uL);
+        dwc3_ep_cmd(ep, DWC3_DEPCMD_DEPXFERCFG, 1uL, 0uL);
     }
 }
 
@@ -301,7 +302,7 @@ static void ep_stop(__xdata ep_xfer_t *x, uint8_t ep) {
     x->ending = 1u;
     x->active = 0u;
     dwc3_ep_cmd(ep, DWC3_DEPCMD_ENDTRANSFER | DWC3_DEPCMD_CMDIOC | DWC3_DEPCMD_FORCERM
-                    | ((uint32_t)x->rsc << 16), 0uL, 0uL, 0uL);
+                    | ((uint32_t)x->rsc << 16), 0uL, 0uL);
 }
 
 void dwc3_ep_bulk_in_reset_state(void) {
@@ -327,7 +328,7 @@ uint8_t dwc3_ep_isoch_in_is_active(void) {
 
 void dwc3_ep_start_cfg(void) {
     /* Reset resource allocation for all non-EP0 endpoints ONCE in SET_CONFIGURATION (XferRscIdx = 2) */
-    dwc3_ep_cmd(0, DWC3_DEPCMD_DEPSTARTCFG | (2uL << 16), 0uL, 0uL, 0uL);
+    dwc3_ep_cmd(0, DWC3_DEPCMD_DEPSTARTCFG | (2uL << 16), 0uL, 0uL);
 }
 
 void dwc3_ep_bulk_in_cfg(uint16_t mps, uint8_t max_burst) {
@@ -338,7 +339,7 @@ void dwc3_ep_bulk_in_cfg(uint16_t mps, uint8_t max_burst) {
      */
     bulk_p0 = (2uL << 1) | (1uL << 17) | ((uint32_t)(max_burst & 0x0Fu) << 22);
     ep_in_cfg(DWC3_EP_BULK_IN_PHYS, mps, bulk_p0, (1uL << 8) | (1uL << 10) | (1uL << 13));
-    bulk_p0 |= ((uint32_t)mps << 3) | (2uL << 30);   /* Modify, for bulk_events() */
+    bulk_p0 |= (2uL << 30) | (uint16_t)(mps << 3);   /* Modify, for bulk_events() */
     dwc3_ep_bulk_in_reset_state();
 }
 
@@ -353,7 +354,7 @@ void dwc3_ep_bulk_in_cfg(uint16_t mps, uint8_t max_burst) {
 #define BULK_EV_LIVE  0x2100u     /* without XferNotReady */
 static void bulk_events(uint16_t ev) {
     cfg_p1 = ((uint32_t)DWC3_EP_BULK_IN_PHYS << 25) | ev;
-    dwc3_ep_cmd(DWC3_EP_BULK_IN_PHYS, DWC3_DEPCMD_DEPCFG, bulk_p0, cfg_p1, 0uL);
+    dwc3_ep_cmd(DWC3_EP_BULK_IN_PHYS, DWC3_DEPCMD_DEPCFG, bulk_p0, cfg_p1);
 }
 
 void dwc3_ep_isoch_in_cfg(uint16_t mps, uint8_t binterval) {

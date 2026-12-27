@@ -2,6 +2,7 @@
 #include "uvc.h"
 #include "settings.h"
 #include "dwc3.h"
+#include "hw.h"
 #include "video.h"
 #include "hdmirx.h"
 #include "nosig.h"
@@ -55,8 +56,6 @@
  * The rate lists are the only per-speed difference. Any listed interval is honoured (see
  * video_compute_matched_timing), so the first (fastest) rate is the default.
  */
-#define B2(v) ((v) & 0xFFu), (((v) >> 8) & 0xFFu)
-
 #ifdef BOARD_MS2130S
 #define UVC_FORMATS 4u       /* + NV12 and RGB24, as stock */
 #define UVC_FRAMES_MAX 20u
@@ -455,7 +454,7 @@ static uint32_t uvc_snap_interval(uint32_t ival) {
         if (v < iv_lo) iv_lo = v;
         if (v > iv_hi) iv_hi = v;
         if (ival == 0uL) continue;
-        err = (v > ival) ? v - ival : ival - v;
+        err = u32_abs_diff(v, ival);
         if (err < best_err) { best_err = err; best = v; }
     }
     return best;
@@ -466,8 +465,8 @@ static void uvc_cur_dims(void) {
     if (!uvc_frame(uvc_state.format_index, uvc_state.frame_index)) uvc_frame(uvc_state.format_index, 1u);
 }
 
-static __xdata uint8_t  stream_active;
-static __xdata uint8_t  switch_to_nosig;
+static __bit stream_active;
+static __bit switch_to_nosig;
 
 /*
  * Processing Unit controls. Brightness and hue are signed (-128..127), contrast and saturation
@@ -657,11 +656,13 @@ static void uvc_start_path(void) {
     uvc_start_as(uvc_input_live());
 }
 
-/* Live -> CPU-drawn screen: stop the 0xF120 DMA, then start the screen at DEPENDXFER
- * EPCMDCMPLT (uvc_on_ep7_cmd_complete) or right away if EP 7 is already idle. */
-static void uvc_switch_to_screen(void) {
+/* Live video ends: stop the 0xF120 DMA, then start what uvc_input_live() picks (the CPU-drawn screen, or
+ * live video again) at DEPENDXFER EPCMDCMPLT (uvc_on_ep7_cmd_complete) or right away if EP 7 is already
+ * idle. audio = 1: the sound starts again too */
+static void uvc_switch_path(uint8_t audio) {
     switch_to_nosig = 1u;
     video_stream_stop();
+    if (audio) audio_stream_stop();
     if (!dwc3_ep_bulk_in_is_ending()) {
         switch_to_nosig = 0u;
         uvc_start_path();
@@ -721,7 +722,7 @@ static void uvc_input_recheck(void) {
             nosig_request_hdmi_handover();
         }
     } else if (!live && video_is_live()) {
-        uvc_switch_to_screen();
+        uvc_switch_path(0u);
     }
 }
 
@@ -749,19 +750,19 @@ static const __code uint16_t stall_regs[] = {
     0xC16Cu /* GDBGBMU */, 0xC178u, 0xC17Cu /* GDBGEPINFO */, DWC3_GEVNTCOUNT0 };
 #define STALL_REGS  (sizeof(stall_regs) / sizeof(stall_regs[0]))
 #define STALL_TRBS  12u            /* words from the video ring on (0xF830: two TRBs and the link) */
-__xdata uint8_t  usb_dbg_stalls = 0u;        /* stalls seen */
-__xdata uint8_t  usb_dbg_stall_len = 0u;     /* length of the last one, in 0.1 s (255 = longer) */
-__xdata uint8_t  usb_dbg_stall_restarts = 0u;    /* video and audio; fewer than stalls: audio was enough */
+__xdata uint8_t  usb_dbg_stalls;        /* stalls seen */
+__xdata uint8_t  usb_dbg_stall_len;     /* length of the last one, in 0.1 s (255 = longer) */
+__xdata uint8_t  usb_dbg_stall_restarts;    /* video and audio; fewer than stalls: audio was enough */
 __xdata uint32_t usb_dbg_stall_regs[STALL_REGS];         /* controller during the last one, see stall_regs */
 __xdata uint32_t usb_dbg_stall_trbs[2u * STALL_TRBS];    /* video ring 0xF830.., audio ring 0xF860.. */
 __xdata uint8_t  usb_dbg_stall_pkt[24];                  /* video packetizer 0xF720..0xF737 */
-static __xdata uint8_t stall_moving = 0u, stall_still = 0u, stall_next;
+static __xdata uint8_t stall_moving, stall_still, stall_next;
 static __xdata uint8_t stall_last[3];
 
 /* The packetizer's state and fill levels change with every payload. One of them per main loop pass */
 static void stall_watch(void) {
     static const __code uint8_t reg[3] = { 0x30u, 0x34u, 0x36u };
-    static __xdata uint8_t i = 0u;
+    static __xdata uint8_t i;
     uint8_t v;
     if (++i >= 3u) i = 0u;
     v = XREG(0xF700u + reg[i]);
@@ -813,7 +814,7 @@ void uvc_poll(void) {
     stall_watch();
     if (aspect_recheck && !switch_to_nosig) {
         aspect_recheck = 0u;
-        if (video_aspect_changed()) uvc_switch_to_screen();     /* starts the picture again; the sound goes on */
+        if (video_aspect_changed()) uvc_switch_path(0u);     /* starts the picture again; the sound goes on */
     }
 #endif
     if (!input_recheck) return;
@@ -828,7 +829,7 @@ void uvc_on_hdmi_locked(void) {
 void uvc_on_hdmi_unlocked(void) {
     if (!stream_active) return;
     if (!nosig_is_active()) {
-        uvc_switch_to_screen();
+        uvc_switch_path(0u);
     } else {
         uvc_input_recheck();   /* OUT OF RANGE -> NO SIGNAL */
     }
@@ -845,13 +846,7 @@ void uvc_on_video_stall(void) {
     if (!stream_active || nosig_is_active()) return;
     /* Cleanly tear down stalled 0xF120 + EP7 transfer and re-arm on EPCMDCMPLT;
      * also re-arm Isoch EP 5 since a 0xF120 packetizer stall can stall 0xF100 too. */
-    switch_to_nosig = 1u;
-    video_stream_stop();
-    audio_stream_stop();
-    if (!dwc3_ep_bulk_in_is_ending()) {
-        switch_to_nosig = 0u;
-        uvc_start_path();
-    }
+    uvc_switch_path(1u);
 }
 
 uint8_t uvc_is_streaming(void) {
