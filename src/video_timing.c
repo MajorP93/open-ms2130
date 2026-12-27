@@ -591,6 +591,19 @@ void video_apply_frc_drop(void) {
     wd_frame_ticks = (uint8_t)(match_tout / 1200000uL + 1uL);
 }
 
+/* The input of a running stream can now fill 2560x1440 at 50 or 60 fps, but the stream started without (a console's
+ * 24 or 30 Hz film) or without the USB clock for 60. Only a start can set them: the watchdog starts it again.
+ * Which of the faster clocks it is doesn't matter */
+static void clocks_recheck(void) {
+    static __xdata uint8_t sd, usb;
+    sd = sd_level;
+    usb = usb_level;
+    video_want_fast(cur_out_w);
+    if (video_is_60() && sd_level >= SDRAM_282 && (sd < SDRAM_282 || (usb_level && !usb))) wd_dbg_force = 2u;
+    sd_level = sd;
+    usb_level = usb;
+}
+
 /* Up to the next output VSYNC, at most ~100 ms. The frame that follows starts ~0.4 ms later */
 static void video_wait_vsync(void) {
     uint16_t t = 1500u;
@@ -610,6 +623,7 @@ void video_update_framerate(void) {
     video_compute_matched_timing();
     usb_hid_poll();                          /* the DWC3 event buffer lasts ~5 ms at 2560x1440 */
     if (!video_streaming) return;
+    clocks_recheck();
     if (match_f006 != cur_f006 || match_htot != cur_htot || match_vtot != cur_vtot) {
         /* In the blanking. A pixel counter already past a shorter htot runs on for 65536 pixels, and inside the
          * picture that damages the frame (1080p60 -> 50 fps, a switch to low latency: 3 in 40). A line counter past

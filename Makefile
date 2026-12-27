@@ -188,6 +188,8 @@ test: tests/hdmitx_test.c tests/codec_test.c tests/settings_test.c tests/audio_c
 	$(B)/hdmitx_test
 	$(B)/codec_test
 	$(B)/settings_test
+	$(TEST_CC) -Wno-unused -fno-sanitize=alignment -fpack-struct=1 tests/uvc_test.c -o $(B)/uvc_test
+	$(B)/uvc_test
 	$(B)/audio_clock_test
 	$(TEST_CC) -UBOARD_MS2131 -fno-sanitize=alignment,shift tests/audio_clock_test.c -o $(B)/audio_clock_test_ms2130 -lm
 	$(B)/audio_clock_test_ms2130
@@ -199,7 +201,7 @@ test: tests/hdmitx_test.c tests/codec_test.c tests/settings_test.c tests/audio_c
 	$(TEST_CC) -UBOARD_MS2131 -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast tests/usb_hid_test.c -o $(B)/usb_hid_test_ms2130
 	$(B)/usb_hid_test_ms2130
 	$(PYTHON) tests/pack_fw_test.py
-test: tests/usb_hid_test.c src/usb_hid.c $(B)/fw_version.h
+test: tests/usb_hid_test.c src/usb_hid.c tests/uvc_test.c src/uvc.c $(B)/fw_version.h
 
 clean:
 	rm -rf build build-ms2131

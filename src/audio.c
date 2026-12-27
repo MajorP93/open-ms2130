@@ -799,6 +799,17 @@ static const __code regop_t audio_init_table[] = {
     REG_END
 };
 
+/* What a stream leaves in the USB SRAM, the next one sends in its first two packets */
+static void audio_clear(void) {
+    static __xdata uint16_t a;
+    a = DWC3_DMA_AUDIO_BUF;
+    do {                                 /* 49 samples at most in a packet */
+        dwc3_mem_write32(a, 0uL);
+        dwc3_mem_write32(a + (DWC3_DMA_AUDIO_BUF1 - DWC3_DMA_AUDIO_BUF), 0uL);
+        a += 4u;
+    } while ((uint8_t)a != 200u);
+}
+
 void audio_init(void) {
     audio_muted = 0u;
     audio_streaming = 0u;
@@ -806,9 +817,7 @@ void audio_init(void) {
 
     /* 3. Stop hardware audio packetizer and zero ping-pong SRAM 0xF000..0xF3FF */
     XREG(REG_AUD_PKT_CTRL) = AUD_PKT_STOP;
-    for (uint16_t off = 0; off < 0x0400u; off += 4u) {
-        dwc3_mem_write32((uint16_t)(DWC3_DMA_AUDIO_BUF + off), 0uL);
-    }
+    audio_clear();
 
     /* 4. Configure default 48 kHz HDMI audio -> 48 kHz UAC ASRC */
     audio_asrc_configure(48000uL);
@@ -963,6 +972,7 @@ void audio_stream_stop(void) {
     audio_streaming = 0u;
     XREG(REG_AUD_PKT_CTRL) = AUD_PKT_STOP;
     dwc3_ep_isoch_in_stop();
+    audio_clear();
 }
 
 void audio_on_xfer_complete(void) {
@@ -1003,21 +1013,12 @@ uint8_t audio_get_mute(void) {
  * Silence for a blanked capture, on top of the host's own mute. 0xF0B0 bit 2 zeroes the samples on their
  * way to USB and leaves the analogue output alone (measured: exact zeros in the capture, the jack unchanged).
  * mode 2 (HDMI OUT is blanked as well) also takes the gain to 0, which silences the analogue output too.
- * A stream's first two packets are what the last stream left in the USB SRAM (measured: 84 old samples
- * in the first 2 ms), so a mute that starts between streams clears them.
  */
 void audio_set_blank_mute(uint8_t mode) {
-    uint8_t i;
     audio_blank_mute = mode;
     if (mode) XREG(0xF0B0) |= 0x04u;
     else XREG(0xF0B0) &= (uint8_t)~0x04u;
     audio_apply_gain();
-    if (mode && !audio_streaming) {
-        for (i = 0u; i < 50u; i++) {        /* 49 samples at most in a packet */
-            dwc3_mem_write32((uint16_t)(DWC3_DMA_AUDIO_BUF + ((uint16_t)i << 2)), 0uL);
-            dwc3_mem_write32((uint16_t)(DWC3_DMA_AUDIO_BUF1 + ((uint16_t)i << 2)), 0uL);
-        }
-    }
 }
 
 uint8_t audio_is_silent(void) {
