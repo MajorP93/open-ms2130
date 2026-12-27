@@ -59,7 +59,7 @@ typedef struct {
 extern __xdata uvc_state_t uvc_state;
 
 void    uvc_init(void);
-void    uvc_fill_probe(__xdata uint8_t *buf, uint8_t req_code);
+void    uvc_fill_probe(__xdata uint8_t *buf, uint8_t req_code, uint8_t is_commit);
 void    uvc_apply_probe(__xdata uint8_t *buf, uint8_t is_commit);
 uint8_t uvc_pu_get(uint8_t cs, uint8_t req_code, __xdata uint8_t *buf);
 uint8_t uvc_pu_known(uint8_t cs);  /* 1 = a control selector uvc_pu_set() takes */

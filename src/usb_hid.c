@@ -1091,7 +1091,7 @@ static uint8_t ep0_class_request(void) {
                 case UVC_GET_MIN:
                 case UVC_GET_MAX:
                 case UVC_GET_DEF:
-                    uvc_fill_probe(uvc_ctrl_buf, bReq);
+                    uvc_fill_probe(uvc_ctrl_buf, bReq, cs == UVC_VS_COMMIT_CONTROL);
                     ep0_send(uvc_ctrl_buf, UVC_PROBE_LEN);
                     return 1u;
                 case UVC_GET_LEN:

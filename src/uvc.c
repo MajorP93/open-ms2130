@@ -278,8 +278,9 @@ void uvc_put_config(void) {
     if (ss) ep0_put_bytes(cfg_comp_84, sizeof(cfg_comp_84));
 }
 
-/* uvc_state: the mode of the stream, for all its restarts (signal lost, watchdog). uvc_probe: what the host negotiates.
- * Not the same while a stream runs: another program may ask for a format then (VIDIOC_TRY_FMT) */
+/* uvc_state: the committed mode, for the stream and all its restarts (signal lost, watchdog). uvc_probe: what the host
+ * negotiates. Only a commit changes the first one: after it, also before the stream starts, another program may still ask
+ * for a format (VIDIOC_TRY_FMT) */
 __xdata uvc_state_t uvc_state;
 static __xdata uvc_state_t uvc_probe;
 
@@ -342,11 +343,18 @@ static uint8_t pu_find(uint8_t cs) {
     return i;
 }
 
+/* Not a struct assignment: SDCC calls ___memcpy for one, which is larger and unknown to tools/stack_depth.py */
+static void uvc_copy(__xdata uvc_state_t *to, const __xdata uvc_state_t *from) {
+    to->format_index   = from->format_index;
+    to->frame_index    = from->frame_index;
+    to->frame_interval = from->frame_interval;
+}
+
 void uvc_init(void) {
     uvc_probe.format_index   = 1u;
     uvc_probe.frame_index    = 1u;
-    uvc_probe.frame_interval = 0uL; /* set from the descriptor by the first probe/commit */
-    uvc_state                = uvc_probe;
+    uvc_probe.frame_interval = 0uL; /* uvc_resolve() makes it the default */
+    uvc_copy(&uvc_state, &uvc_probe);
     stream_active            = 0u;
     switch_to_nosig          = 0u;
     for (uint8_t i = 0u; i < PU_NUM; i++) pu_val[i] = pu_info[i].def;
@@ -366,12 +374,12 @@ static void uvc_resolve(__xdata uvc_state_t *m) {
 /* bFormatIndex (1 = YUY2, 2 = MJPEG), bFrameIndex and dwFrameInterval of a probe / commit block */
 #define PROBE_MODE(buf) ((__xdata uvc_state_t *)((buf) + 2))
 
-void uvc_fill_probe(__xdata uint8_t *buf, uint8_t req_code) {
+void uvc_fill_probe(__xdata uint8_t *buf, uint8_t req_code, uint8_t is_commit) {
     __xdata uvc_state_t *m = PROBE_MODE(buf);
 
     for (uint8_t i = 0; i < UVC_PROBE_LEN; i++) buf[i] = 0u;
 
-    if (req_code != UVC_GET_DEF) *m = uvc_probe;     /* else 0, which uvc_resolve() makes the default */
+    if (req_code != UVC_GET_DEF) uvc_copy(m, is_commit ? &uvc_state : &uvc_probe);     /* else 0: the default */
     uvc_resolve(m);
     if (req_code == UVC_GET_MIN) m->frame_interval = iv_lo;
     else if (req_code == UVC_GET_MAX) m->frame_interval = iv_hi;
@@ -384,8 +392,7 @@ void uvc_fill_probe(__xdata uint8_t *buf, uint8_t req_code) {
 void uvc_apply_probe(__xdata uint8_t *buf, uint8_t is_commit) {
     __xdata uvc_state_t *m = PROBE_MODE(buf);
     uvc_resolve(m);
-    uvc_probe = *m;
-    if (is_commit || !stream_active) uvc_state = *m;
+    uvc_copy(is_commit ? &uvc_state : &uvc_probe, m);
 }
 
 /* --- UVC 1.10 Processing Unit (Unit ID 3: Brightness, Contrast, Hue, Saturation) --- */
