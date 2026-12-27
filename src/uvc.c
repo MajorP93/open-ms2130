@@ -57,8 +57,17 @@
  */
 #define B2(v) ((v) & 0xFFu), (((v) >> 8) & 0xFFu)
 
+#ifdef BOARD_MS2130S
+#define UVC_FORMATS 4u       /* + NV12 and RGB24, as stock */
+#define UVC_FRAMES_MAX 20u
+#else
+#define UVC_FORMATS 2u
 #define UVC_FRAMES_NUM 14u   /* + 2560x1440 (15) where listed */
+#define UVC_FRAMES_MJPEG (UVC_FRAMES_NUM + 1u)
+#define UVC_FRAMES_MAX UVC_FRAMES_MJPEG
+#endif
 
+#ifndef BOARD_MS2130S
 /* Frame sizes for bFrameIndex 1..15: width / 16, height / 8 */
 static const __code uint8_t frame_size[15][2] = {
     {1920u / 16u, 1080u / 8u}, {1600u / 16u, 1200u / 8u}, {1360u / 16u, 768u / 8u},
@@ -108,6 +117,74 @@ static const __code uint8_t hs_yuy2_rates[UVC_FRAMES_NUM] = {
     RL_HS10, RL_HS10, RL_HS15, RL_HS15, RL_HS15, RL_HS20, RL_HS20,
     RL_HS30, RL_HS50, RL_HS60, RL_HS60, RL_5R, RL_5R, RL_5R
 };
+#else
+/*
+ * MS2130S: everything the stock firmware lists (4 formats, 7 to 8 sizes, 25 to 240 fps), and in
+ * YUY2 and MJPEG also this firmware's other sizes and its 20 and 10 fps.
+ */
+#define FRAME_SIZES 20u
+static const __code uint16_t frame_size[FRAME_SIZES][2] = {
+    {1920u, 1080u}, {1600u, 1200u}, {1360u, 768u}, {1280u, 1024u}, {1280u, 960u}, {1280u, 720u}, {1024u, 768u},
+    { 800u,  600u}, { 720u,  576u}, { 720u, 480u}, { 640u,  480u}, {2560u, 1440u}, {3840u, 2160u}, {4096u, 2160u},
+    {2560u, 1080u}, {1920u, 1200u}, {1280u, 800u}, {640u, 360u}, {384u, 216u}, {320u, 240u}
+};
+/* Rate lists as above. The default is 60 fps where listed, else the first */
+#define RL_6     0u
+#define RL_240   7u
+#define RL_Y144 17u
+#define RL_144  26u
+#define RL_N120 33u
+#define RL_4    39u
+#define RL_3    44u
+#define RL_2    48u
+#define RL_HS50 51u
+#define RL_HS25 57u
+#define RL_HS30 61u
+#define RL_HS20 65u
+#define RL_HS15 68u
+#define RL_HS10 71u
+#define RL_N240 74u
+static const __code uint8_t rate_lists[] = {
+    6, 60, 50, 30, 25, 20, 10,                  /* RL_6 */
+    9, 240, 144, 120, 60, 50, 30, 25, 20, 10,   /* RL_240 */
+    8, 144, 120, 60, 50, 30, 25, 20, 10,        /* RL_Y144 */
+    6, 144, 120, 60, 50, 30, 25,                /* RL_144 */
+    5, 120, 60, 50, 30, 25,                     /* RL_N120 */
+    4, 60, 50, 30, 25,                          /* RL_4 */
+    3, 50, 30, 25,                              /* RL_3 */
+    2, 30, 25,                                  /* RL_2 */
+    5, 50, 30, 25, 20, 10,                      /* RL_HS50 */
+    3, 25, 20, 10,                              /* RL_HS25 */
+    3, 30, 20, 10,                              /* RL_HS30 */
+    2, 20, 10,                                  /* RL_HS20 */
+    2, 15, 8,                                   /* RL_HS15 */
+    2, 10, 5,                                   /* RL_HS10 */
+    7, 240, 144, 120, 60, 50, 30, 25            /* RL_N240 */
+};
+/* Per speed and format: the number of frames, then frame_size index and rate list of each */
+static const __code uint8_t frames_ss_yuy2[] = { 19,
+    0, RL_6, 1, RL_6, 2, RL_6, 3, RL_6, 4, RL_6, 5, RL_Y144, 6, RL_6, 7, RL_6, 8, RL_6, 9, RL_6, 10, RL_6,
+    11, RL_3, 12, RL_2, 14, RL_6, 15, RL_6, 16, RL_6, 17, RL_6, 18, RL_6, 19, RL_6 };
+static const __code uint8_t frames_ss_mjpeg[] = { 20,
+    0, RL_240, 1, RL_6, 2, RL_6, 3, RL_6, 4, RL_6, 5, RL_240, 6, RL_6, 7, RL_6, 8, RL_6, 9, RL_6, 10, RL_6,
+    11, RL_144, 12, RL_4, 13, RL_4, 14, RL_6, 15, RL_6, 16, RL_6, 17, RL_6, 18, RL_6, 19, RL_6 };
+static const __code uint8_t frames_ss_nv12[] = { 7,
+    0, RL_N120, 5, RL_N240, 8, RL_4, 9, RL_4, 10, RL_4, 11, RL_4, 12, RL_2 };
+static const __code uint8_t frames_ss_rgb[] = { 6,
+    0, RL_4, 5, RL_N120, 8, RL_4, 9, RL_4, 10, RL_4, 11, RL_2 };
+static const __code uint8_t frames_hs_yuy2[] = { 15,
+    0, RL_HS10, 1, RL_HS10, 2, RL_HS15, 3, RL_HS15, 4, RL_HS15, 5, RL_HS25, 6, RL_HS20, 7, RL_HS30, 8, RL_HS50,
+    9, RL_6, 10, RL_6, 16, RL_HS15, 17, RL_6, 18, RL_6, 19, RL_6 };
+static const __code uint8_t frames_hs_mjpeg[] = { 16,
+    0, RL_6, 1, RL_6, 2, RL_6, 3, RL_6, 4, RL_6, 5, RL_6, 6, RL_6, 7, RL_6, 8, RL_6, 9, RL_6, 10, RL_6,
+    15, RL_6, 16, RL_6, 17, RL_6, 18, RL_6, 19, RL_6 };
+static const __code uint8_t frames_hs_nv12[] = { 4, 5, RL_2, 8, RL_4, 9, RL_4, 10, RL_4 };
+static const __code uint8_t frames_hs_rgb[] = { 3, 8, RL_2, 9, RL_2, 10, RL_2 };
+static const __code uint8_t * const __code frame_lists[2][4] = {
+    { frames_hs_yuy2, frames_hs_mjpeg, frames_hs_nv12, frames_hs_rgb },
+    { frames_ss_yuy2, frames_ss_mjpeg, frames_ss_nv12, frames_ss_rgb }
+};
+#endif
 
 /* VS_COLORFORMAT (6 B; BT.709 primaries/transfer, BT.601 matrix = the CSC's output) */
 #define UVC_VS_COLORFORMAT 6, 0x24, 0x0D, 1, 1, 4
@@ -117,14 +194,21 @@ static const __code uint8_t hs_yuy2_rates[UVC_FRAMES_NUM] = {
     'Y','U','Y','2', 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71, \
     16, 1, 0, 0, 0, 0
 
+#ifndef BOARD_MS2130S
 /* MJPEG format #2 (11 B; 15 frames, same at both speeds) */
 #define UVC_VS_FORMAT_MJPEG \
-    11, 0x24, 0x06, 2, UVC_FRAMES_NUM + 1u, 0x01, 1, 0, 0, 0, 0
+    11, 0x24, 0x06, 2, UVC_FRAMES_MJPEG, 0x01, 1, 0, 0, 0, 0
+#endif
 
 /* VS class-specific totals (wTotalLength of VS_INPUT_HEADER): header, YUY2 format + frames
  * + colour, MJPEG format + frames + colour */
+#ifdef BOARD_MS2130S
+#define UVC_VS_SS_TOTAL (17u + 3u * 27u + 11u + 4u * 6u + 930u + 1008u + 302u + 248u)  /* 2621 */
+#define UVC_VS_HS_TOTAL (17u + 3u * 27u + 11u + 4u * 6u + 610u + 800u + 160u + 102u)  /* 1805 */
+#else
 #define UVC_VS_SS_TOTAL (15u + 27u + 698u + 6u + 11u + 686u + 6u)  /* 1449 */
 #define UVC_VS_HS_TOTAL (15u + 27u + 540u + 6u + 11u + 686u + 6u)  /* 1291 */
+#endif
 
 #define UAC_COMMON_AC_AND_AS_HEAD \
     /* IAD: Audio Interface Collection (IF 2..3) (8 B) */ \
@@ -147,9 +231,8 @@ static const __code uint8_t hs_yuy2_rates[UVC_FRAMES_NUM] = {
     7, 0x24, 0x01, 3, 0, 0x01, 0x00, \
     /* CS_INTERFACE: AS_FORMAT_TYPE I (11 B; 2ch, 2B/sample, 16-bit, 48000 Hz) */ \
     11, 0x24, 0x02, 0x01, 2, 2, 16, 1, 0x80, 0xBB, 0x00, \
-    /* Standard AS Isochronous IN EP 0x82 (9 B; Async, MPS=196, bInterval=4 -> 1 ms):   \
-     * 48 samples, now and then 47 or 49 (pkt_* in audio.c) */ \
-    9, 0x05, 0x82, 0x05, 0xC4, 0x00, 4, 0, 0
+    /* Standard AS Isochronous IN EP 0x82 (9 B; bInterval=4 -> 1 ms) */ \
+    9, 0x05, 0x82, UAC_EP_SYNC, UAC_EP_LEN, 0x00, 4, 0, 0
 
 #define UAC_CS_EP_AND_HID_IF4 \
     /* CS_ENDPOINT: AS_EP_GENERAL (7 B) */ \
@@ -170,15 +253,31 @@ static const __code uint8_t cfg_head[] = {
 };
 static const __code uint8_t cfg_vc[] = {
     UVC_COMMON_VC_AND_VS_IF,
-    /* VS_INPUT_HEADER (15 B; 2 formats: YUY2 + MJPEG), up to wTotalLength */
-    15, 0x24, 0x01, 2
+    /* VS_INPUT_HEADER (13 B + 1 per format), up to wTotalLength */
+    13 + UVC_FORMATS, 0x24, 0x01, UVC_FORMATS
 };
+#ifdef BOARD_MS2130S
+static const __code uint8_t cfg_vs_head[] = {
+    0x83, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0   /* rest of VS_INPUT_HEADER */
+};
+static const __code uint8_t cfg_color[] = { UVC_VS_COLORFORMAT };
+/* After bNumFrameDescriptors: GUID, bits per pixel, default frame 1 */
+static const __code uint8_t cfg_raw_tail[3][22] = {
+    { UVC_VS_FORMAT_YUY2_TAIL },
+    { 'N','V','1','2', 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
+      12, 1, 0, 0, 0, 0 },
+    { 0x7D, 0xEB, 0x36, 0xE4, 0x4F, 0x52, 0xCE, 0x11, 0x9F, 0x53, 0x00, 0x20, 0xAF, 0x0B, 0xA7, 0x70,
+      24, 1, 0, 0, 0, 0 }
+};
+static const __code uint8_t cfg_mjpeg_tail[] = { 0x01, 1, 0, 0, 0, 0 };
+#else
 static const __code uint8_t cfg_vs_head[] = {
     0x83, 0, 2, 0, 0, 0, 1, 0, 0,   /* rest of VS_INPUT_HEADER */
     27, 0x24, 0x04, 1               /* VS_FORMAT_UNCOMPRESSED, up to bNumFrameDescriptors */
 };
 static const __code uint8_t cfg_yuy2_tail[] = { UVC_VS_FORMAT_YUY2_TAIL };
 static const __code uint8_t cfg_mjpeg[] = { UVC_VS_COLORFORMAT, UVC_VS_FORMAT_MJPEG };
+#endif
 static const __code uint8_t cfg_bulk[] = {
     UVC_VS_COLORFORMAT,
     /* Bulk IN EP 0x83 (7 B) up to wMaxPacketSize high byte (SS 1024 + companion, HS 512),
@@ -191,8 +290,8 @@ static const __code uint8_t cfg_bulk_ss[] = {
     6, 0x30, 15, 0x00, 0x00, 0x00
 };
 static const __code uint8_t cfg_uac[] = { UAC_COMMON_AC_AND_AS_HEAD };
-/* SuperSpeed Endpoint Companion for Isoch IN EP 0x82 (wBytesPerInterval=196) (6 B) */
-static const __code uint8_t cfg_comp_82[] = { 6, 0x30, 0x00, 0x00, 0xC4, 0x00 };
+/* SuperSpeed Endpoint Companion for Isoch IN EP 0x82 (wBytesPerInterval) (6 B) */
+static const __code uint8_t cfg_comp_82[] = { 6, 0x30, 0x00, 0x00, UAC_EP_LEN, 0x00 };
 static const __code uint8_t cfg_hid[] = { UAC_CS_EP_AND_HID_IF4 };
 /* SuperSpeed Endpoint Companion for Interrupt IN EP 0x84 (wBytesPerInterval=64) (6 B) */
 static const __code uint8_t cfg_comp_84[] = { 6, 0x30, 0x00, 0x00, 64, 0x00 };
@@ -208,6 +307,17 @@ static __xdata uint32_t fr_px;
 
 static uint8_t uvc_frame(uint8_t fmt, uint8_t fidx) {
     uint8_t i = (uint8_t)(fidx - 1u);
+#ifdef BOARD_MS2130S
+    const __code uint8_t *l;
+    if ((uint8_t)(fmt - 1u) >= UVC_FORMATS) return 0u;
+    l = frame_lists[usb_hid_is_superspeed() ? 1u : 0u][(uint8_t)(fmt - 1u)];
+    if (i >= l[0]) return 0u;
+    l += (uint8_t)(i << 1) + 1u;
+    fr_rl = l[1];
+    i = l[0];
+    fr_w = frame_size[i][0];
+    fr_h = frame_size[i][1];
+#else
     if ((uint8_t)(fmt - 1u) >= 2u || i >= UVC_FRAMES_NUM + 1u) return 0u;
     if (fmt == 1u && !usb_hid_is_superspeed()) {
         if (i == UVC_FRAMES_NUM) return 0u;
@@ -219,6 +329,7 @@ static uint8_t uvc_frame(uint8_t fmt, uint8_t fidx) {
     }
     fr_w = (uint16_t)frame_size[i][0] << 4;
     fr_h = (uint16_t)frame_size[i][1] << 3;
+#endif
     fr_px = (uint32_t)fr_w * fr_h;
     return 1u;
 }
@@ -228,9 +339,37 @@ static uint32_t fr_ival(uint8_t k) {
     return 10000000uL / rate_lists[(uint8_t)(fr_rl + k)];
 }
 
+#ifdef BOARD_MS2130S
+/* Bytes of a raw frame, or the most an MJPEG frame may take */
+static uint32_t fr_bytes(uint8_t fmt) {
+    if (fmt == 3u) return fr_px + (fr_px >> 1);
+    if (fmt == 4u) return fr_px * 3uL;
+    return fr_px << 1;
+}
+
+/* Bits per second at the k-th rate, at most what the field holds (1920x1080 at 240 fps doesn't fit) */
+static uint32_t fr_bitrate(uint8_t fmt, uint8_t k) {
+    uint32_t b = (fr_bytes(fmt) >> 5) * rate_lists[(uint8_t)(fr_rl + k)];   /* 256 bit/s units */
+    return (b >= 0x01000000uL) ? 0xFFFFFFFFuL : b << 8;
+}
+
+/* 60 fps where listed, else the fastest: hosts that don't ask for a rate should not get 240 fps */
+static uint32_t fr_default(void) {
+    uint8_t n = rate_lists[fr_rl];
+    for (uint8_t k = 1u; k <= n; k++) {
+        if (rate_lists[(uint8_t)(fr_rl + k)] == 60u) return fr_ival(k);
+    }
+    return fr_ival(1u);
+}
+#else
+#define fr_bytes(fmt)      (fr_px << 1)
+#define fr_bitrate(fmt, k) (fr_px * 16uL * rate_lists[(uint8_t)(fr_rl + (k))])
+#define fr_default()       fr_ival(1u)
+#endif
+
 /* VS_FRAME_UNCOMPRESSED (sub 0x05) / VS_FRAME_MJPEG (sub 0x07) for each listed size */
 static void put_frames(uint8_t fmt, uint8_t sub) {
-    for (uint8_t idx = 1u; idx <= UVC_FRAMES_NUM + 1u; idx++) {
+    for (uint8_t idx = 1u; idx <= UVC_FRAMES_MAX; idx++) {
         uint8_t n;
         if (!uvc_frame(fmt, idx)) continue;
         n = rate_lists[fr_rl];
@@ -241,10 +380,10 @@ static void put_frames(uint8_t fmt, uint8_t sub) {
         ep0_put(0x00u);
         ep0_put16(fr_w);
         ep0_put16(fr_h);
-        ep0_put32(fr_px * 16uL * rate_lists[(uint8_t)(fr_rl + n)]);  /* dwMinBitRate */
-        ep0_put32(fr_px * 16uL * rate_lists[(uint8_t)(fr_rl + 1u)]); /* dwMaxBitRate */
-        ep0_put32(fr_px << 1);                       /* dwMaxVideoFrameBufferSize */
-        ep0_put32(fr_ival(1u));                      /* dwDefaultFrameInterval */
+        ep0_put32(fr_bitrate(fmt, n));               /* dwMinBitRate */
+        ep0_put32(fr_bitrate(fmt, 1u));              /* dwMaxBitRate */
+        ep0_put32(fr_bytes(fmt));                    /* dwMaxVideoFrameBufferSize */
+        ep0_put32(fr_default());                     /* dwDefaultFrameInterval */
         ep0_put(n);
         for (uint8_t k = 1u; k <= n; k++) ep0_put32(fr_ival(k));
     }
@@ -261,11 +400,26 @@ void uvc_put_config(void) {
     ep0_put_bytes(cfg_vc, sizeof(cfg_vc));
     ep0_put16(ss ? UVC_VS_SS_TOTAL : UVC_VS_HS_TOTAL);
     ep0_put_bytes(cfg_vs_head, sizeof(cfg_vs_head));
-    ep0_put(ss ? UVC_FRAMES_NUM + 1u : UVC_FRAMES_NUM);
+#ifdef BOARD_MS2130S
+    for (uint8_t f = 1u; f <= UVC_FORMATS; f++) {
+        uint8_t mjpeg = (f == 2u) ? 1u : 0u;
+        if (f > 1u) ep0_put_bytes(cfg_color, sizeof(cfg_color));
+        ep0_put(mjpeg ? 11u : 27u);
+        ep0_put(0x24u);
+        ep0_put(mjpeg ? 0x06u : 0x04u);              /* VS_FORMAT_MJPEG / _UNCOMPRESSED */
+        ep0_put(f);
+        ep0_put(frame_lists[ss ? 1u : 0u][(uint8_t)(f - 1u)][0]);
+        if (mjpeg) ep0_put_bytes(cfg_mjpeg_tail, sizeof(cfg_mjpeg_tail));
+        else ep0_put_bytes(cfg_raw_tail[(f == 1u) ? 0u : (uint8_t)(f - 2u)], 22u);
+        put_frames(f, mjpeg ? 0x07u : 0x05u);
+    }
+#else
+    ep0_put(ss ? UVC_FRAMES_MJPEG : UVC_FRAMES_NUM);
     ep0_put_bytes(cfg_yuy2_tail, sizeof(cfg_yuy2_tail));
     put_frames(1u, 0x05u);
     ep0_put_bytes(cfg_mjpeg, sizeof(cfg_mjpeg));
     put_frames(2u, 0x07u);
+#endif
     ep0_put_bytes(cfg_bulk, sizeof(cfg_bulk));
     if (ss) {
         ep0_put_bytes(cfg_bulk_ss, sizeof(cfg_bulk_ss));
@@ -293,7 +447,7 @@ uint16_t uvc_max_payload(void) {
 static __xdata uint32_t iv_lo, iv_hi;
 static uint32_t uvc_snap_interval(uint32_t ival) {
     uint8_t n = rate_lists[fr_rl];
-    uint32_t best = fr_ival(1u), best_err = 0xFFFFFFFFuL, v, err;
+    uint32_t best = fr_default(), best_err = 0xFFFFFFFFuL, v, err;
     iv_lo = 0xFFFFFFFFuL;
     iv_hi = 0uL;
     for (uint8_t k = 1u; k <= n; k++) {
@@ -343,6 +497,20 @@ static uint8_t pu_find(uint8_t cs) {
     return i;
 }
 
+uint8_t uvc_get_size_id(void) {
+#ifdef BOARD_MS2130S
+    /* The first 11 of frame_size[] have the MS2130's numbers, then 15 to 20. Its small sizes are 12 to 14 */
+    uint8_t i;
+    if (!uvc_frame(uvc_state.format_index, uvc_state.frame_index)) return 1u;
+    for (i = 0u; i < FRAME_SIZES - 1u; i++) {
+        if (frame_size[i][0] == fr_w && frame_size[i][1] == fr_h) break;
+    }
+    return (i < 11u) ? i + 1u : (i < 17u) ? i + 4u : i - 5u;
+#else
+    return uvc_state.frame_index;
+#endif
+}
+
 /* Not a struct assignment: SDCC calls ___memcpy for one, which is larger and unknown to tools/stack_depth.py */
 static void uvc_copy(__xdata uvc_state_t *to, const __xdata uvc_state_t *from) {
     to->format_index   = from->format_index;
@@ -363,7 +531,7 @@ void uvc_init(void) {
 
 /* Clamp a mode to something the active descriptors list; leaves the frame in fr_* */
 static void uvc_resolve(__xdata uvc_state_t *m) {
-    if ((uint8_t)(m->format_index - 1u) >= 2u) m->format_index = 1u;
+    if ((uint8_t)(m->format_index - 1u) >= UVC_FORMATS) m->format_index = 1u;
     if (!uvc_frame(m->format_index, m->frame_index)) {
         m->frame_index = 1u;
         uvc_frame(m->format_index, 1u);
@@ -371,7 +539,7 @@ static void uvc_resolve(__xdata uvc_state_t *m) {
     m->frame_interval = uvc_snap_interval(m->frame_interval);
 }
 
-/* bFormatIndex (1 = YUY2, 2 = MJPEG), bFrameIndex and dwFrameInterval of a probe / commit block */
+/* bFormatIndex (1 = YUY2, 2 = MJPEG, MS2130S also 3 = NV12, 4 = RGB24), bFrameIndex and dwFrameInterval of a probe / commit block */
 #define PROBE_MODE(buf) ((__xdata uvc_state_t *)((buf) + 2))
 
 void uvc_fill_probe(__xdata uint8_t *buf, uint8_t req_code, uint8_t is_commit) {
@@ -385,7 +553,7 @@ void uvc_fill_probe(__xdata uint8_t *buf, uint8_t req_code, uint8_t is_commit) {
     else if (req_code == UVC_GET_MAX) m->frame_interval = iv_hi;
 
     buf[0] = 0x01; /* bmHint = dwFrameInterval */
-    LE32(buf + 18) = fr_px << 1;
+    LE32(buf + 18) = fr_bytes(m->format_index);
     LE32(buf + 22) = uvc_max_payload();
 }
 
@@ -466,7 +634,7 @@ void uvc_pu_set(uint8_t cs, const __xdata uint8_t *buf) {
 static uint8_t uvc_input_live(void) {
     uint8_t st;
     uvc_cur_dims();
-    st = video_check_input(fr_w, fr_h, uvc_state.frame_interval, (uvc_state.format_index == 2u) ? 1u : 0u);
+    st = video_check_input(fr_w, fr_h, uvc_state.frame_interval, (uint8_t)(uvc_state.format_index - 1u));
     nosig_set_message((st == VID_IN_OOR_SIZE || st == VID_IN_OOR_BW)
                       ? NOSIG_MSG_OUT_OF_RANGE : NOSIG_MSG_NO_SIGNAL);
     return (st == VID_IN_LIVE || st == VID_IN_FITTED) ? 1u : 0u;
@@ -475,13 +643,13 @@ static uint8_t uvc_input_live(void) {
 /* Start live hardware video, or with live = 0 the CPU-drawn screen. The screen doesn't need the SDRAM, so it
  * is also shown when the SDRAM clock didn't lock; the next input change or stream start tries that again. */
 static void uvc_start_as(uint8_t live) {
-    uint8_t is_mjpeg = (uvc_state.format_index == 2u) ? 1u : 0u;
+    uint8_t fmt = (uint8_t)(uvc_state.format_index - 1u);   /* VID_FMT_* */
     uvc_cur_dims();
     if (live) {
         nosig_invalidate_sram();
-        if (video_stream_start(fr_w, fr_h, uvc_state.frame_interval, is_mjpeg)) return;
+        if (video_stream_start(fr_w, fr_h, uvc_state.frame_interval, fmt)) return;
     }
-    nosig_stream_start(fr_w, fr_h, is_mjpeg, uvc_state.frame_interval);
+    nosig_stream_start(fr_w, fr_h, fmt, uvc_state.frame_interval);
 }
 
 /* Whichever uvc_input_live() picks */
@@ -506,7 +674,9 @@ void uvc_stream_start(void) {
     uvc_resolve(&uvc_state);
     stream_active = 1u;
     switch_to_nosig = 0u;
+#ifndef BOARD_MS2130S
     big_60_off = 0u;
+#endif
     /* Live HDMI uses the hardware pipeline; when unlocked or out of range, both YUY2 and MJPEG
      * stream the CPU-composed animated screen from DWC3 SRAM (see nosig.c). */
     uvc_start_path();
@@ -538,6 +708,9 @@ void uvc_stream_on_xfer_complete(void) {
 /* Re-check the input (size, rate, fit setting) against the committed mode and switch between
  * live video, OUT OF RANGE and NO SIGNAL at a clean boundary when the answer changed. */
 static __xdata uint8_t input_recheck;
+#ifdef BOARD_MS2130S
+static __xdata uint8_t aspect_recheck;
+#endif
 
 static void uvc_input_recheck(void) {
     uint8_t live;
@@ -559,7 +732,90 @@ void uvc_on_input_changed(void) {
     input_recheck = 1u;
 }
 
+#ifdef BOARD_MS2130S
+/*
+ * With 2160p60 input the video and audio of a stream sometimes stand still together, up to an hour
+ * apart, and stay so for up to 49 s if nothing is done. Both video TRBs are then full and owned by
+ * the controller, the link is in U0 and USB time runs, but nothing is sent. Cause unknown. A link
+ * recovery (DCTL.ULSTCHNGREQ) does not help; restarting video and audio does. So: note the state of
+ * the controller after 0.4 s and restart the audio only, which the picture does not show; restart
+ * both after 0.7 s, then every 5 s. The slowest mode sends a frame every 0.2 s.
+ */
+#define STALL_TICKS    4u
+#define STALL_RESTART  7u
+#define STALL_REPEAT  57u
+static const __code uint16_t stall_regs[] = {
+    DWC3_DSTS, DWC3_DSTS, DWC3_DCTL, 0xC118u /* GSTS */, 0xC164u /* GDBGLTSSM */, 0xC168u /* GDBGLNMCC */,
+    0xC16Cu /* GDBGBMU */, 0xC178u, 0xC17Cu /* GDBGEPINFO */, DWC3_GEVNTCOUNT0 };
+#define STALL_REGS  (sizeof(stall_regs) / sizeof(stall_regs[0]))
+#define STALL_TRBS  12u            /* words from the video ring on (0xF830: two TRBs and the link) */
+__xdata uint8_t  usb_dbg_stalls = 0u;        /* stalls seen */
+__xdata uint8_t  usb_dbg_stall_len = 0u;     /* length of the last one, in 0.1 s (255 = longer) */
+__xdata uint8_t  usb_dbg_stall_restarts = 0u;    /* video and audio; fewer than stalls: audio was enough */
+__xdata uint32_t usb_dbg_stall_regs[STALL_REGS];         /* controller during the last one, see stall_regs */
+__xdata uint32_t usb_dbg_stall_trbs[2u * STALL_TRBS];    /* video ring 0xF830.., audio ring 0xF860.. */
+__xdata uint8_t  usb_dbg_stall_pkt[24];                  /* video packetizer 0xF720..0xF737 */
+static __xdata uint8_t stall_moving = 0u, stall_still = 0u, stall_next;
+static __xdata uint8_t stall_last[3];
+
+/* The packetizer's state and fill levels change with every payload. One of them per main loop pass */
+static void stall_watch(void) {
+    static const __code uint8_t reg[3] = { 0x30u, 0x34u, 0x36u };
+    static __xdata uint8_t i = 0u;
+    uint8_t v;
+    if (++i >= 3u) i = 0u;
+    v = XREG(0xF700u + reg[i]);
+    if (v != stall_last[i]) {
+        stall_last[i] = v;
+        stall_moving = 1u;
+    }
+}
+
+static void stall_note(void) {
+    uint8_t i;
+    for (i = 1u; i < STALL_REGS; i++) usb_dbg_stall_regs[i] = dwc3_reg_read(stall_regs[i]);
+    for (i = 0u; i < 2u * STALL_TRBS; i++) usb_dbg_stall_trbs[i] = dwc3_mem_read32(DWC3_DMA_BULK_TRB + ((uint16_t)i << 2));
+    for (i = 0u; i < sizeof(usb_dbg_stall_pkt); i++) usb_dbg_stall_pkt[i] = XREG(0xF720u + i);
+}
+
+void uvc_stall_poll(void) {
+    uint8_t moving = stall_moving;
+    stall_moving = 0u;
+    if (!stream_active || switch_to_nosig || nosig_is_active() || !video_is_live()) {
+        stall_still = 0u;
+        return;
+    }
+    if (moving) {
+        if (stall_still >= STALL_TICKS) usb_dbg_stall_len = stall_still;
+        stall_still = 0u;
+        return;
+    }
+    if (stall_still != 0xFFu) stall_still++;
+    if (stall_still == STALL_TICKS - 1u) {
+        usb_dbg_stall_regs[0] = dwc3_reg_read(DWC3_DSTS);   /* 0.1 s before the rest: does USB time run? */
+    } else if (stall_still == STALL_TICKS) {
+        usb_dbg_stalls++;
+        stall_next = STALL_RESTART;
+        stall_note();
+        audio_stream_stop();        /* the next XferNotReady starts it again */
+    } else if (stall_still == stall_next) {
+        usb_dbg_stall_restarts++;
+        usb_dbg_stall_len = stall_still;
+        if (stall_next == STALL_REPEAT) stall_still = STALL_RESTART;
+        else stall_next = STALL_REPEAT;
+        uvc_on_video_stall();
+    }
+}
+#endif
+
 void uvc_poll(void) {
+#ifdef BOARD_MS2130S
+    stall_watch();
+    if (aspect_recheck && !switch_to_nosig) {
+        aspect_recheck = 0u;
+        if (video_aspect_changed()) uvc_switch_to_screen();     /* starts the picture again; the sound goes on */
+    }
+#endif
     if (!input_recheck) return;
     input_recheck = 0u;
     uvc_input_recheck();
@@ -610,4 +866,7 @@ void uvc_set_pillarbox(uint8_t enabled) {
     enabled = enabled ? 1u : 0u;
     pu_val[PU_PILLARBOX] = enabled;
     video_set_pillarbox(enabled);
+#ifdef BOARD_MS2130S
+    aspect_recheck = 1u;        /* not here: this runs in a control request */
+#endif
 }

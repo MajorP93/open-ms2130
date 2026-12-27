@@ -18,6 +18,7 @@
 #define SENT_MAX 0x40000                /* above the longest flashread; the stick leaves USB there */
 static int sim_n = 1, sim_lists, sim_list_errors, n_sent;   /* errors: the next lists that fail */
 static int sim_duplicate_serial;
+static int sim_ms2130s;                 /* stick 1 is an MS2130S */
 static int sim_ms2131;                  /* one-based device number, 0 for none */
 static const char *sim_maker;            /* NULL simulates a failed manufacturer read */
 static unsigned sim_locked;             /* bit n: stick n cannot be opened */
@@ -30,6 +31,8 @@ enum { BACK_FW, BACK_ROM, BACK_NEVER, BACK_STAYS };
 static uint8_t sim_proto = 17, sim_build, sim_reload_result;
 static int sim_back, sim_armed, sim_away, sim_silent, sim_away_lists, sim_roms;
 
+static unsigned sim_unknown;                /* settings the firmware answers as unknown, bit = key */
+static uint8_t sim_sdram;                   /* status page 9 d3 */
 static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint16_t value, uint16_t index,
                         unsigned char *d, uint16_t len, unsigned timeout) {
     const uint8_t *c = d;
@@ -53,7 +56,7 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
     reply[0] = c[0];
     reply[1] = c[1];
     switch (c[0]) {
-    case 0xA1: if (c[1] == 4) { reply[2] = sim_proto; reply[5] = cfg[0][1] == 2 ? 3 : 0; reply[6] = sim_build; } break;   /* everything else 0 */
+    case 0xA1: if (c[1] == 9) reply[5] = sim_sdram; if (c[1] == 4) { reply[2] = sim_proto; reply[5] = cfg[0][1] == 2 ? 3 : 0; reply[6] = sim_build; } break;   /* everything else 0 */
     case 0xA4:
         reply[2] = c[2] == 'L' && c[3] == 'D' && c[1] <= 1 ? sim_reload_result : 2;
         sim_armed = c[1] == 1 && reply[2] == 0;
@@ -61,7 +64,7 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
     case 0xA2:
         if (c[1] == 0xFE) { if (c[2]) memset(cfg[1], 0xFF, 16); reply[2] = 1; }
         else { if (c[2]) cfg[c[1] >> 7][c[1] & 15] = c[3]; reply[2] = cfg[c[1] >> 7][c[1] & 15]; }
-        reply[3] = 1;
+        reply[3] = !(sim_unknown >> (c[1] & 15) & 1);
         break;
     case 0xA3:
         if (c[1] == 0x01) { for (int i = 0; i < 5 && c[2] + i < 256; i++) staged[c[2] + i] = c[3 + i]; reply[2] = c[2]; }
@@ -103,10 +106,15 @@ static ssize_t sim_list(libusb_context *c, libusb_device ***l) {
 static int sim_desc(libusb_device *d, struct libusb_device_descriptor *dd) {
     memset(dd, 0, sizeof *dd);
     if ((intptr_t)d == 100 || ((intptr_t)d == sim_away && sim_back == BACK_ROM)) {
-        dd->idVendor = 0x534D; dd->idProduct = 0x2130;      /* the ROM loader */
+        dd->idVendor = sim_ms2130s ? 0x345F : 0x534D;       /* the ROM loader */
+        dd->idProduct = sim_ms2130s ? 0x0001 : 0x2130;
         return 0;
     }
     dd->idVendor = 0x345F; dd->idProduct = 0x2130; dd->iSerialNumber = 3;
+    if (sim_ms2130s && (intptr_t)d == 1) {
+        dd->idProduct = 0x2132;
+        dd->iManufacturer = 1;
+    }
     if ((intptr_t)d == sim_ms2131) {
         dd->idProduct = 0x2131;
         dd->iManufacturer = 1;
@@ -470,6 +478,39 @@ static void test_extreme_override(void) {
     sim_proto = 17;
 }
 
+/* What only some boards have: the MS2130S answers these settings as unknown, and has neither clock in its status */
+static int prints(const char *line, const char *text) {
+    int found, fd = dup(1), code;
+    char buf[8192];
+    FILE *f;
+    fflush(stdout);
+    if (!freopen(name, "w", stdout)) return -1;
+    code = run(line);
+    fflush(stdout);
+    dup2(fd, 1); close(fd); clearerr(stdout);
+    buf[(f = fopen(name, "rb")) ? fread(buf, 1, sizeof buf - 1, f) : 0] = '\0';
+    if (f) fclose(f);
+    found = strstr(buf, text) != NULL;
+    return code ? -1 : found;
+}
+static void test_board_settings(void) {
+    int code;
+    sim_n = 1; sim_proto = 20;
+    memset(cfg, 0, sizeof cfg);
+    sim_sdram = 3;                                          /* MS2130 / MS2131: PLL2 not locked */
+    CHECK(prints("status", "SDRAM      : ? MHz") == 1 && prints("status", "USB bus    : 250 MHz") == 1);
+    sim_unknown = 1u << 7;
+    CHECK(messages("hdr on", "no HDR setting", &code) == 1 && code == 1);
+    sim_ms2130s = 1; sim_maker = "open-ms2130";
+    CHECK(prints("status", "SDRAM ") == 0 && prints("status", "USB bus") == 0 && prints("json", "usb_bus_mhz") == 0);
+    sim_unknown = 1u << 1 | 1u << 9 | 1u << 12;
+    CHECK(messages("latency extreme --save", "does not have this setting", &code) == 1 && code == 1);
+    CHECK(messages("latency", "does not have this setting", &code) == 1 && code == 1);
+    CHECK(messages("fast-usb on", "does not have this setting", &code) == 1 && code == 1);
+    CHECK(messages("fast-sdram on", "does not have this setting", &code) == 1 && code == 1);
+    sim_ms2130s = 0; sim_maker = NULL; sim_unknown = 0; sim_sdram = 0; sim_proto = 17;
+}
+
 /* restart --reload: only sent to firmware that says it can, and what the stick does afterwards */
 static void test_reload(void) {
     sim_n = 1;
@@ -551,7 +592,22 @@ static void test_reload(void) {
         CHECK(messages("restart --reload", "Refused by the firmware", &code) == 1 && code == 1 && !sim_away);
         sim_reload_result = 0;
     }
-    sim_ms2131 = 0; sim_maker = NULL;
+    sim_ms2131 = 0;
+
+    /* an MS2130S: its ROM loader has another ID, and refusal 5 means that it has only just started */
+    {
+        int code;
+        sim_ms2130s = 1;
+        sim_back = BACK_FW; sim_silent = 0;
+        CHECK(run("restart --reload") == 0 && count(0, 0xA4, 1) == 1 && count(-1, 0xB6, -1) == 0);
+        sim_back = BACK_ROM;
+        CHECK(messages("restart --reload", "345f:0001", &code) == 1 && code == 1);
+        CHECK(messages("restart --reload", "-b ms2130s IMAGE", &code) == 1 && code == 1);
+        sim_reload_result = 5;
+        CHECK(messages("restart --reload", "try again", &code) == 1 && code == 1 && !sim_away && count(0, 0xA4, 1) == 20);
+        sim_reload_result = 0; sim_ms2130s = 0;
+    }
+    sim_maker = NULL;
     sim_proto = 17; sim_build = 0; sim_back = BACK_FW;
     sim_armed = sim_away = 0;
 }
@@ -588,6 +644,7 @@ int main(void) {
     test_blank_arguments();
     test_latency();
     test_fast_usb();
+    test_board_settings();
     test_extreme_override();
     test_reload();
     remove(name);

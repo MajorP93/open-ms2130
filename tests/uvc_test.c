@@ -23,7 +23,14 @@
 /* --- stand-ins: a locked input, and the last mode a live stream was started with --- */
 static uint8_t superspeed = 1;
 static struct { int starts; uint16_t w, h; uint32_t ival; uint8_t mjpeg; } live;
+#ifdef BOARD_MS2130S
+#define XREG(a) (*(uint8_t *)&(uint8_t){ 0 })
+uint32_t dwc3_reg_read(uint16_t a) { (void)a; return 0; }
+uint32_t dwc3_mem_read32(uint16_t a) { (void)a; return 0; }
+uint8_t video_aspect_changed(void) { return 0; }
+#else
 uint8_t big_60_off;
+#endif
 
 uint8_t usb_hid_is_superspeed(void) { return superspeed; }
 uint8_t video_stream_start(uint16_t w, uint16_t h, uint32_t ival, uint8_t mjpeg) {
@@ -101,7 +108,11 @@ static void test_defaults_and_ranges(void) {
     CHECK(reads(PROBE, UVC_GET_CUR, YUY2, F1080, UVC_IVAL_60FPS, UVC_FRAME_1080P_SIZE));
     CHECK(reads(COMMIT, UVC_GET_CUR, YUY2, F1080, UVC_IVAL_60FPS, UVC_FRAME_1080P_SIZE));
     set_cur(PROBE, YUY2, F720, UVC_IVAL_30FPS);
+#ifdef BOARD_MS2130S
+    CHECK(reads(PROBE, UVC_GET_MIN, YUY2, F720, 10000000uL / 144u, UVC_FRAME_720P_SIZE));
+#else
     CHECK(reads(PROBE, UVC_GET_MIN, YUY2, F720, UVC_IVAL_120FPS, UVC_FRAME_720P_SIZE));
+#endif
     CHECK(reads(PROBE, UVC_GET_MAX, YUY2, F720, 1000000uL, UVC_FRAME_720P_SIZE));
     CHECK(reads(PROBE, UVC_GET_DEF, YUY2, F1080, UVC_IVAL_60FPS, UVC_FRAME_1080P_SIZE));
     set_cur(PROBE, 9, 99, 1);                           /* nothing of this is listed */
@@ -117,9 +128,33 @@ static void test_defaults_and_ranges(void) {
     superspeed = 1;
 }
 
+#ifdef BOARD_MS2130S
+/* The formats only this board has, by their own frame lists */
+static void test_raw_formats(void) {
+    enum { NV12 = 3, RGB24 = 4 };
+    uvc_init();
+    set_cur(PROBE, NV12, 1, UVC_IVAL_60FPS);
+    CHECK(reads(PROBE, UVC_GET_CUR, NV12, 1, UVC_IVAL_60FPS, 1920u * 1080u * 3u / 2u));
+    set_cur(COMMIT, NV12, 2, 10000000uL / 240u);
+    CHECK(reads(COMMIT, UVC_GET_CUR, NV12, 2, 10000000uL / 240u, 1280u * 720u * 3u / 2u));
+    set_cur(PROBE, RGB24, 1, UVC_IVAL_30FPS);           /* another program asks before the stream starts */
+    CHECK(reads(PROBE, UVC_GET_CUR, RGB24, 1, UVC_IVAL_30FPS, 1920u * 1080u * 3u));
+    uvc_stream_start();
+    CHECK(streams(1280, 720, 10000000uL / 240u, VID_FMT_NV12) && uvc_get_size_id() == F720);
+    uvc_stream_stop();
+    set_cur(COMMIT, RGB24, 99, 0);                      /* no such frame: the first one, at 60 fps */
+    uvc_stream_start();
+    CHECK(streams(1920, 1080, UVC_IVAL_60FPS, VID_FMT_RGB24));
+    uvc_stream_stop();
+}
+#endif
+
 int main(void) {
     test_probe_after_commit();
     test_defaults_and_ranges();
+#ifdef BOARD_MS2130S
+    test_raw_formats();
+#endif
     puts("uvc: all tests passed");
     return 0;
 }
