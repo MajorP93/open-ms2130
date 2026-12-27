@@ -7,7 +7,7 @@
 #include "settings.h"
 
 /*
- * The MS2131's HDMI transmitter. Its DDC master is laid out like the Synopsys DesignWare HDMI
+ * The HDMI transmitter of the MS2131 and, with the same registers and PHY values, the MS2131S. Its DDC master is laid out like the Synopsys DesignWare HDMI
  * TX "I2CM" block (Linux dw-hdmi: 0x7E00 is 0xFD80 here). Checked on an MS2131 over HID: with
  * stock running, clearing 0xF016 bit 6 or 0xFD1F stopped DDC reads, and clearing 0xFD04 bit 2
  * made 0xFB02 bit 0 read 0 with a monitor connected. No other TX enable affected either.

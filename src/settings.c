@@ -5,8 +5,10 @@
 #include "video.h"
 #include "uvc.h"
 #include "hdmirx.h"
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
 #include "hdmitx.h"
+#endif
+#ifdef BOARD_MS2131
 #include "codec.h"
 #endif
 
@@ -84,8 +86,10 @@ void settings_apply(void) {
     /* SETTING_FAST_SDRAM: video_init() has read it, the boot test needs it */
     if (cur[SETTING_FAST_USB] != SETTINGS_UNSET) video_set_fast_usb(cur[SETTING_FAST_USB]);
 #endif
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
     if (cur[SETTING_HDR] != SETTINGS_UNSET) hdmitx_set_hdr(cur[SETTING_HDR]);
+#endif
+#ifdef BOARD_MS2131
     if (cur[SETTING_OUT_LEVEL] != SETTINGS_UNSET) codec_set_out_level(cur[SETTING_OUT_LEVEL]);
 #endif
 }

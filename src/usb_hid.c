@@ -16,8 +16,10 @@
 #include "settings.h"
 #include "edid.h"
 #include "reload.h"
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
 #include "hdmitx.h"
+#endif
+#ifdef BOARD_MS2131
 #include "codec.h"
 #endif
 #include "fw_version.h" /* generated into build/ by tools/gen_version.py */
@@ -497,7 +499,7 @@ static void write_sfr_by_addr(uint8_t addr, uint8_t val) {
 #define HID_BLANK_OUT       0x10u
 #define HID_BLANK_CAPTURE   0x20u
 #define HID_BLANK_MUTE      0x40u
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
 #define HID_BLANK_HAS_OUT   0x80u
 #else
 #define HID_BLANK_HAS_OUT   0x00u
@@ -509,12 +511,12 @@ static void hid_set_blank(uint8_t v) {
     uint8_t cap, mute;
 
     if (colour > 5u) colour = 1u;
-#ifndef BOARD_MS2131
+#ifndef HAS_HDMI_OUT
     /* No HDMI OUT here. Asked for that side alone, nothing changes: what is blanked stays blanked */
     if (colour && (v & (HID_BLANK_OUT | HID_BLANK_CAPTURE)) == HID_BLANK_OUT) return;
 #endif
     if (!(v & (HID_BLANK_OUT | HID_BLANK_CAPTURE))) v |= HID_BLANK_OUT | HID_BLANK_CAPTURE;
-#ifndef BOARD_MS2131
+#ifndef HAS_HDMI_OUT
     v &= (uint8_t)~HID_BLANK_OUT;
 #endif
     if (colour == 0u || !(v & (HID_BLANK_OUT | HID_BLANK_CAPTURE))) v = 0u;
@@ -523,7 +525,7 @@ static void hid_set_blank(uint8_t v) {
     mute = (hid_blank & HID_BLANK_MUTE) ? 1u : 0u;
     video_set_blank(cap);
     audio_set_blank_mute((cap && mute) ? ((hid_blank & HID_BLANK_OUT) ? 2u : 1u) : 0u);
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
     hdmitx_set_blank((hid_blank & HID_BLANK_OUT) ? colour : 0u, mute);
 #endif
 }
@@ -602,7 +604,7 @@ static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
         case HID_CFG_SAVED | HID_CFG_FAST_SDRAM:    field = SETTING_FAST_SDRAM;    break;
         case HID_CFG_SAVED | HID_CFG_FAST_USB:      field = SETTING_FAST_USB;      break;
 #endif
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
         case HID_CFG_HDR:
             if (set) hdmitx_set_hdr(val);
             hid_resp_buf[2] = hdmitx_get_hdr();

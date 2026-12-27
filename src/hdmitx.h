@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 /*
- * MS2131 HDMI OUT (loop-through transmitter), built only with BOARD=ms2131.
+ * MS2131 and MS2131S HDMI OUT (loop-through transmitter), built only for these (HAS_HDMI_OUT).
  *
  * Monitor hot-plug, an EDID for the source made from the monitor's, and the transmitter, which
  * sends on what the HDMI receiver gets. It works without USB and without an open stream.

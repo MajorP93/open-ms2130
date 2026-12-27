@@ -2,6 +2,7 @@
 #ifndef EDID_H
 #define EDID_H
 
+#include "board.h"
 #include <stdint.h>
 #include "settings.h"
 
@@ -38,7 +39,7 @@ void    edid_stage(uint8_t off, const __xdata uint8_t *src, uint8_t n); /* clamp
 uint8_t edid_staged_byte(uint8_t off);
 uint8_t edid_apply(uint8_t flags);
 uint8_t edid_clear_saved(void);
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
 /* Use src as the live EDID, unless the host chose one (uploaded or saved) */
 void    edid_apply_monitor(const __xdata uint8_t *src);
 #endif

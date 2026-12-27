@@ -41,6 +41,10 @@ ifeq ($(BOARD),ms2131)
 SRCS += src/hdmitx.c src/codec.c
 endif
 ifdef S_TEMPLATE
+# The MS2131S also has the HDMI output.
+ifeq ($(BOARD),ms2131s)
+SRCS += src/hdmitx.c
+endif
 # Its own video driver instead of these. It enters its ROM loader with a reset (src/restart.c), so no reload.c
 SRCS := $(filter-out src/video.c src/video_clock.c src/video_want.c src/video_timing.c src/genlock.c,$(SRCS)) src/video_s.c src/flash_update.c src/restart.c
 else
@@ -88,7 +92,7 @@ OUTLINE_KEEP = aclk_t0_isr evt_waiting evt_next video_genlock_poll gl_time gl_av
             dwc_hdmi_read32 dwc_hdmi_write32 dwc_hdmi_mod32 \
             hdmirx_get_pixclk_raw video_pkt_progress hdmitx_poll hdmitx_has_monitor \
             reload_switch reload_go reload_catch
-ifeq ($(BOARD),ms2130s)
+ifdef S_TEMPLATE
 # Every pass or every byte; wd_restart and restart_go move the stack, so they can't call anything
 OUTLINE_KEEP += wd_restart restart_go restart_go_rom hdmirx_s_watch audio_stall_poll uvc_stall_poll flash_trial_poll \
             spi_queue_wait spi_flash_read_page_fast spi_flash_write_page_fast dwc3_mem_read_page dwc3_mem_write_page

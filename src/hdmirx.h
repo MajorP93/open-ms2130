@@ -2,6 +2,7 @@
 #ifndef HDMIRX_H
 #define HDMIRX_H
 
+#include "board.h"
 #include <stdint.h>
 
 /*

@@ -11,8 +11,10 @@
 #include "flash_update.h"
 #include "restart.h"
 #endif
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
 #include "hdmitx.h"
+#endif
+#ifdef BOARD_MS2131
 #include "codec.h"
 #endif
 
@@ -205,7 +207,7 @@ void hdmirx_set_edid(const __xdata uint8_t *src) {
 
 /* HPD should be high: always, or (on-stream policy) while a UVC or UAC stream is open */
 static uint8_t hdmirx_hpd_wanted(void) {
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
     if (hdmitx_has_monitor()) return 1u; /* loop-through needs the source without a stream too */
 #endif
     return (hdmi_dbg_hpd_policy != HDMI_HPD_ON_STREAM || uvc_is_streaming() || audio_is_streaming())
@@ -1124,6 +1126,9 @@ void hdmirx_poll(void) {
     }
     hdmi_poll_div = 0u;
     hdmi_poll_uf = (uint16_t)(dwc3_reg_read(DWC3_DSTS) >> 3);
+#ifdef HAS_HDMI_OUT
+    hdmitx_tick();
+#endif
 
     hdmi_poll_step = 1u;
 }

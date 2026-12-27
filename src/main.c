@@ -14,8 +14,10 @@
 #include "uvc.h"
 #include "settings.h"
 #include "edid.h"
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
 #include "hdmitx.h"
+#endif
+#ifdef BOARD_MS2131
 #include "codec.h"
 #endif
 
@@ -120,9 +122,15 @@ void main(void) {
     audio_init();
     settings_apply();
     hdmirx_init(edid_init());
+#ifdef HAS_HDMI_OUT
+    hdmitx_init();
+#endif
     for (;;) {
         usb_hid_poll();
         hdmirx_poll();
+#ifdef HAS_HDMI_OUT
+        hdmitx_poll();
+#endif
         uvc_poll();
         nosig_poll();
         flash_trial_poll();
