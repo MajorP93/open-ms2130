@@ -835,7 +835,9 @@ static void gl_setup(void) {
     if (!gl_raw || !hdmirx_get_input_size(&gl_iw, &gl_ih)) return;
     match_num = gl_in_lines(gl_ih);          /* write and read of the picture. Not gl_line: it is rounded down */
     match_tmp = gl_out_lines(g_disp_h);
-    gl_e = (int16_t)(match_num - match_tmp);
+    /* A slow read (10 fps up to 1080p) takes over 64 ms longer than the write: more than 16 bits hold, and the
+     * difference came out positive (a target of 46 ms, so the output never locked and ran 16 lines long) */
+    gl_e = (match_tmp > match_num + 32767uL) ? -32767 : (int16_t)(match_num - match_tmp);
     gl_iw = hdmirx_get_input_vtot();
     if (gl_iw > gl_ih && gl_iw - gl_ih <= 255u) {
         gl_dbg_tgt = (int16_t)gl_in_lines(gl_iw - gl_ih + 4u) + gl_dbg_margin;
