@@ -43,6 +43,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "host_common.h"
 
 #define VID 0x345f
 #define PID 0x2130
@@ -156,10 +157,6 @@ static uint32_t le32(const uint8_t *p) {
  */
 #ifdef _WIN32
 
-#ifndef IOCTL_HID_GET_FEATURE /* hidclass.h, not always installed with the user-mode headers */
-#define IOCTL_HID_GET_FEATURE CTL_CODE(FILE_DEVICE_KEYBOARD, 100, METHOD_OUT_DIRECT, FILE_ANY_ACCESS)
-#define IOCTL_HID_SET_FEATURE CTL_CODE(FILE_DEVICE_KEYBOARD, 100, METHOD_IN_DIRECT, FILE_ANY_ACCESS)
-#endif
 #ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
 #define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
 #endif
@@ -179,20 +176,6 @@ static DWORD report_len = 9; /* report ID + 8 data bytes; HidP_GetCaps confirms 
 
 static int hid_init(void) { return 0; }
 static void hid_exit(void) {}
-
-/* One lock per HID interface in this Windows session. Hash the path so names stay
-   short even when the serial is unavailable. See docs/DEVELOPMENT.md. */
-static HANDLE open_mutex(const wchar_t *path) {
-    uint64_t hash = UINT64_C(14695981039346656037);
-    char name[64];
-    for (; *path; ++path) {
-        wchar_t c = *path;
-        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-        hash = (hash ^ c) * UINT64_C(1099511628211);
-    }
-    snprintf(name, sizeof(name), "Local\\open-ms2130-hid-%016llx", (unsigned long long)hash);
-    return CreateMutexA(NULL, FALSE, name);
-}
 
 static int hid_claim(void) {
     DWORD result = WaitForSingleObject(device_mutex, 3000);
@@ -334,10 +317,6 @@ static int hid_xfer(const uint8_t cmd[8], uint8_t resp[8], unsigned timeout_ms) 
     return 0;
 }
 
-static void utf8_of(const wchar_t *w, char *out, int n) {
-    if (!WideCharToMultiByte(CP_UTF8, 0, w, -1, out, n, NULL, NULL)) out[0] = 0;
-}
-
 /* Composite device: IF 4's HID collection has "&MI_04" in its device path. */
 static int is_if4(const wchar_t *path) {
     wchar_t low[512];
@@ -345,11 +324,6 @@ static int is_if4(const wchar_t *path) {
     for (i = 0; path[i] && i + 1 < sizeof(low) / sizeof(low[0]); i++) low[i] = (wchar_t)towlower(path[i]);
     low[i] = 0;
     return wcsstr(low, L"&mi_04") != NULL;
-}
-
-static int last_error(void) {
-    DWORD e = GetLastError();
-    return -(int)(e ? e : ERROR_GEN_FAILURE);
 }
 
 /* Open the HID interface at `path` (of the stick with serial `sn`) and take its mutex. */
@@ -551,21 +525,9 @@ static void sleep_ms(long ms) {
     nanosleep(&ts, NULL);
 }
 
-/*
- * Linux: keep the USB controller of the opened card awake until this program ends. With nothing
- * else on it, a controller powers down the moment a restarting card leaves, and some then miss its
- * return: the card runs, but the PC does not list it until a replug (seen on a laptop's USB-C
- * port, about 1 restart in 10; never behind a hub). An open file on the bus's root hub is enough
- * to keep it awake, and reading it needs no rights. Without it the restart works as before.
- */
+/* See keep_bus_awake() */
 static void host_awake(void) {
-#ifdef __linux__
-    static int fd = -1;
-    char path[32];
-    if (fd >= 0 || !devh) return;
-    snprintf(path, sizeof(path), "/dev/bus/usb/%03u/001", (unsigned)libusb_get_bus_number(libusb_get_device(devh)));
-    fd = open(path, O_RDONLY | O_CLOEXEC);
-#endif
+    if (devh) keep_bus_awake(libusb_get_bus_number(libusb_get_device(devh)));
 }
 
 /* One 8-byte feature report SET (cmd) + GET (resp) pair on the HID interface. */

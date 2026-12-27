@@ -157,16 +157,16 @@ flash-tool-win: $(B)/open-ms2130-flash.exe
 flash: $(B)/open_ms2130.bin $(FLASH_TOOL)
 	$(FLASH_TOOL) $(FLASH_ARGS) $<
 
-$(B)/open-ms2130-flash: tools/open_ms2130_flash.c | $(B)
+$(B)/open-ms2130-flash: tools/open_ms2130_flash.c tools/host_common.h | $(B)
 	$(CC) -O2 -Wall -Wextra $< -o $@ $$(pkg-config --cflags --libs libusb-1.0)
 
-$(B)/open-ms2130-flash.exe: tools/open_ms2130_flash.c | $(B)
+$(B)/open-ms2130-flash.exe: tools/open_ms2130_flash.c tools/host_common.h | $(B)
 	$(WIN_CC) -O2 -Wall -Wextra -static $< -o $@ -lsetupapi -lhid
 
 # Its board checks and both protocols against simulated cards, then once more built as for
 # Windows: through a simulated HID class driver, with the slow protocol alone (needs the
 # libusb header, no card)
-flash-test: tests/flash_tool_test.c tools/open_ms2130_flash.c | $(B)
+flash-test: tests/flash_tool_test.c tools/open_ms2130_flash.c tools/host_common.h | $(B)
 	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all tests/flash_tool_test.c -o $(B)/flash_tool_test $$(pkg-config --cflags libusb-1.0)
 	$(B)/flash_tool_test
 	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -DFLASH_SIM_HIDCLASS tests/flash_tool_test.c -o $(B)/flash_tool_hid_test $$(pkg-config --cflags libusb-1.0)
@@ -174,7 +174,7 @@ flash-test: tests/flash_tool_test.c tools/open_ms2130_flash.c | $(B)
 
 # The libusb build's choice of a card, against a simulated list of USB devices
 flash-test: flash-select-test
-flash-select-test: tests/flash_select_test.c tools/open_ms2130_flash.c | $(B)
+flash-select-test: tests/flash_select_test.c tools/open_ms2130_flash.c tools/host_common.h | $(B)
 	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all tests/flash_select_test.c -o $(B)/flash_select_test $$(pkg-config --cflags libusb-1.0)
 	cd $(B) && ./flash_select_test
 
@@ -184,7 +184,7 @@ flash-select-test: tests/flash_select_test.c tools/open_ms2130_flash.c | $(B)
 ifneq ($(OS),Windows_NT)
 flash-test: flash-win-select-test
 endif
-flash-win-select-test: tests/flash_win_select_test.c tools/open_ms2130_flash.c $(wildcard tests/fakewin/*.h) | $(B)
+flash-win-select-test: tests/flash_win_select_test.c tools/open_ms2130_flash.c tools/host_common.h $(wildcard tests/fakewin/*.h) | $(B)
 	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -Itests/fakewin tests/flash_win_select_test.c -o $(B)/flash_win_select_test
 	$(B)/flash_win_select_test
 
@@ -199,21 +199,21 @@ ctl: $(B)/open-ms2130-ctl
 endif
 ctl-win: $(B)/open-ms2130-ctl.exe
 
-$(B)/open-ms2130-ctl: tools/open_ms2130_ctl.c | $(B)
+$(B)/open-ms2130-ctl: tools/open_ms2130_ctl.c tools/host_common.h | $(B)
 	$(CC) -O2 -Wall -Wextra $< -o $@ $$(pkg-config --cflags --libs libusb-1.0)
 
-$(B)/open-ms2130-ctl.exe: tools/open_ms2130_ctl.c | $(B)
+$(B)/open-ms2130-ctl.exe: tools/open_ms2130_ctl.c tools/host_common.h | $(B)
 	$(WIN_CC) -O2 -Wall -Wextra -static $< -o $@ -lsetupapi -lhid
 
 # Its command line against simulated sticks (needs the libusb header, no stick)
-ctl-test: tests/ctl_test.c tools/open_ms2130_ctl.c | $(B)
+ctl-test: tests/ctl_test.c tools/open_ms2130_ctl.c tools/host_common.h | $(B)
 	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all tests/ctl_test.c -o $(B)/ctl_test $$(pkg-config --cflags libusb-1.0)
 	$(B)/ctl_test
 
 # The CLI's Windows HID transport against a simulated stick with another program on the
 # interface (built for Windows, run under Wine; natively in MSYS2 with WINE=)
 WINE ?= wine
-ctl-win-test: tests/ctl_win_test.c tools/open_ms2130_ctl.c | $(B)
+ctl-win-test: tests/ctl_win_test.c tools/open_ms2130_ctl.c tools/host_common.h | $(B)
 	$(WIN_CC) -O1 -Wall -Wextra -static tests/ctl_win_test.c -o $(B)/ctl_win_test.exe -lsetupapi -lhid
 	$(WINE) $(B)/ctl_win_test.exe
 

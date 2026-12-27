@@ -49,6 +49,7 @@
 #endif
 #endif
 #endif
+#include "host_common.h"
 
 #define VID         0x345F
 #define VID_ROM     0x534D      /* the mask ROM's own USB device, 534d:2130 */
@@ -208,13 +209,9 @@ static void host_awake(void);
 static int scan_cards(uint16_t pid, int *roms);
 #else
 
-#ifndef IOCTL_HID_GET_FEATURE /* hidclass.h, not always installed with the user-mode headers */
-#define IOCTL_HID_GET_FEATURE CTL_CODE(FILE_DEVICE_KEYBOARD, 100, METHOD_OUT_DIRECT, FILE_ANY_ACCESS)
-#define IOCTL_HID_SET_FEATURE CTL_CODE(FILE_DEVICE_KEYBOARD, 100, METHOD_IN_DIRECT, FILE_ANY_ACCESS)
-#endif
 
 static HANDLE devh = INVALID_HANDLE_VALUE;
-static HANDLE device_mutex;
+static HANDLE device_mutex;     /* the lock that open-ms2130-ctl and llmon take for each command: held from open_card to close_card */
 static int claimed;
 
 static int usb_init(void) { return 0; }
@@ -232,11 +229,6 @@ static const char *usb_strerror(int r) {
     while (n && (msg[n - 1] == '\n' || msg[n - 1] == '\r' || msg[n - 1] == '.')) msg[--n] = 0;
     if (!n) snprintf(msg, sizeof msg, "Windows error %d", -r);
     return msg;
-}
-
-static int last_error(void) {
-    DWORD e = GetLastError();
-    return -(int)(e ? e : ERROR_GEN_FAILURE);
 }
 
 /* One feature report with a timeout: the handle is overlapped, so a card that stops answering
@@ -257,24 +249,6 @@ static int os_feature(int get, uint8_t *report, unsigned len, unsigned timeout) 
     }
     CloseHandle(ov.hEvent);
     return err ? -(int)err : 0;
-}
-
-/* The lock that open-ms2130-ctl and llmon take for each command, see docs/DEVELOPMENT.md.
- * Held here from open_card to close_card. */
-static HANDLE open_mutex(const wchar_t *path) {
-    uint64_t hash = UINT64_C(14695981039346656037);
-    char name[64];
-    for (; *path; ++path) {
-        wchar_t c = *path;
-        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-        hash = (hash ^ c) * UINT64_C(1099511628211);
-    }
-    snprintf(name, sizeof name, "Local\\open-ms2130-hid-%016llx", (unsigned long long)hash);
-    return CreateMutexA(NULL, FALSE, name);
-}
-
-static void utf8_of(const wchar_t *w, char *out, int n) {
-    if (!WideCharToMultiByte(CP_UTF8, 0, w, -1, out, n, NULL, NULL)) out[0] = 0;
 }
 
 /* The length and ID of the feature report of the HID collection behind h. 0 = the collection
@@ -629,21 +603,9 @@ static void release_card(void) {
     devh = NULL;
 }
 
-/*
- * Linux: keep the USB controller of the open card awake until this program ends. With nothing
- * else on it, a controller powers down the moment a restarting card leaves, and some then miss its
- * return: the card runs the new firmware, but the PC does not list it until a replug (seen on a
- * laptop's USB-C port, about 1 restart in 10; never behind a hub). An open file on the bus's root
- * hub is enough to keep it awake, and reading it needs no rights. Without it all is as before.
- */
+/* See keep_bus_awake() */
 static void host_awake(void) {
-#ifdef __linux__
-    static int fd = -1;
-    char path[32];
-    if (fd >= 0 || !devh) return;
-    snprintf(path, sizeof(path), "/dev/bus/usb/%03u/001", (unsigned)libusb_get_bus_number(libusb_get_device(devh)));
-    fd = open(path, O_RDONLY | O_CLOEXEC);
-#endif
+    if (devh) keep_bus_awake(libusb_get_bus_number(libusb_get_device(devh)));
 }
 
 static void close_card(void) {
