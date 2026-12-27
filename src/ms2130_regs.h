@@ -121,7 +121,7 @@ __xdata __at(0xF6BF) volatile uint8_t REG_CHROMA_PROC;
 #define HDMI_PHY_I2C_DATAI      0xE2CCu
 #define HDMI_PHY_I2C_DATAO      0xE2D0u
 #define HDMI_PHY_I2C_OP         0xE2D4u  /* 1 = WR_OPERATION, 2 = RD_OPERATION */
-#define HDMI_ISTS               0xEFE0u  /* interrupt status; byte 3 & HDMI_ISTS3_I2CMP: PHY I2C transfer over */
+#define HDMI_ISTS               0xEFE0u  /* interrupt status; byte 3 & HDMI_ISTS3_I2CMP: PHY I2C transfer over (1 = done), cleared through ICLR */
 #define HDMI_ICLR               0xEFE8u  /* write 1 to clear bits of HDMI_ISTS */
 #define HDMI_ISTS3_I2CMP        0x70u    /* bits 30:28 = arbitration lost, no ACK, done */
 #define HDMI_MD_HCTRL1          0xE330u
@@ -134,8 +134,6 @@ __xdata __at(0xF6BF) volatile uint8_t REG_CHROMA_PROC;
 #define HDMI_ERROR_PROTECT      0xE084u
 #define HDMI_MD_STS             0xE180u  /* mode detector: ready when (value & 0x1107) == 0x1107 */
 #define HDMI_PHY_FS_HCNT        0xE2E4u
-#define HDMI_ISTS               0xEFE0u  /* bits 30:28 = PHY I2C result (1 = done), cleared through ICLR */
-#define HDMI_ICLR               0xEFE8u
 #define HDMI_CORE_SW_RST        0xEFF0u
 #define HDMI_MISC_CTRL          0xE400u  /* bit 31 must remain 0 for live video */
 

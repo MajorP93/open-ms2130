@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "ms2130_regs.h"
 #include "video.h"
+#include "video_common.h"
+#include "uvc.h"
 #include "dwc3.h"
 #include "hdmirx.h"
 #include "usb_hid.h"
@@ -21,33 +23,32 @@
 #define SDRAM_RATE    200000uL
 
 /* Debug / tuning, see docs/DEVELOPMENT.md */
-__xdata uint8_t  vid_dbg_opts = 0u;        /* b2 leave the pipeline off (packetizer only) */
+__xdata uint8_t  vid_dbg_opts;        /* b2 leave the pipeline off (packetizer only) */
 __xdata uint8_t  vid_dbg_flush_ms = 40u;   /* packetizer flush at a stream start, nominal ms */
-__xdata uint8_t  vid_dbg_clk2 = 0u;        /* 0xD196 / 0xD1D6 after setup */
-__xdata uint8_t  vid_dbg_clk3 = 0u;
-__xdata uint8_t  vid_dbg_mode = 0u;        /* PIPE_* of the last start */
-__xdata uint8_t  vid_dbg_starts = 0u;
-__xdata uint16_t vid_dbg_latch = 0u;       /* ms until 0xF620 cleared at the last start, 0xFFFF = never */
-__xdata uint16_t vid_dbg_src_rate = 0u;    /* input frame rate x 100 */
+__xdata uint8_t  vid_dbg_clk2;        /* 0xD196 / 0xD1D6 after setup */
+__xdata uint8_t  vid_dbg_clk3;
+__xdata uint8_t  vid_dbg_mode;        /* PIPE_* of the last start */
+__xdata uint8_t  vid_dbg_starts;
+__xdata uint16_t vid_dbg_latch;       /* ms until 0xF620 cleared at the last start, 0xFFFF = never */
+__xdata uint16_t vid_dbg_src_rate;    /* input frame rate x 100 */
 __xdata uint8_t  sdram_dbg_tap = 0xFFu;    /* chosen read phase, 0xFF = none passed */
-__xdata uint8_t  sdram_dbg_win = 0u;       /* length of the passing run around it */
+__xdata uint8_t  sdram_dbg_win;       /* length of the passing run around it */
 __xdata uint8_t  sdram_dbg_pass[4];
 
-static __xdata uint8_t  video_streaming = 0u;
+static __bit video_streaming;
 static __xdata uint8_t  in_state = VID_IN_NO_SIGNAL;
-static __xdata uint8_t  fit_policy = 1u;
-static __xdata uint8_t  in_encoding = 0u;
+static __xdata uint8_t  in_encoding;
 static __xdata uint8_t  pic_contrast = 128u;
-static __xdata uint8_t  pic_brightness = 0u;
+static __xdata uint8_t  pic_brightness;
 static __xdata uint8_t  pic_saturation = 128u;
 static __xdata uint8_t  out_fmt = VID_FMT_YUY2;
-static __xdata uint8_t  out_half = 0u;         /* 1 = the output runs with two pixels per clock */
-static __xdata uint8_t  h_extra = 0u;          /* columns stored beyond the output width */
+static __xdata uint8_t  out_half;         /* 1 = the output runs with two pixels per clock */
+static __xdata uint8_t  h_extra;          /* columns stored beyond the output width */
 static __xdata uint8_t  in_rgb_full = 1u;
-static __xdata uint16_t cur_htot = 0u, cur_vtot = 0u;
+static __xdata uint16_t cur_htot, cur_vtot;
 static __xdata uint16_t src_w, src_h, mem_w, mem_h;
 static __xdata uint8_t  aspect_on = 1u;
-static __xdata uint8_t  cur_mode = 0u;         /* index into vmodes */
+static __xdata uint8_t  cur_mode;         /* index into vmodes */
 static __xdata uint16_t in_full_w, in_full_h;  /* input size of the last start */
 static __xdata uint16_t disp_w, disp_h;        /* size of the picture in the output frame, black beside and below it */
 static __xdata uint16_t want_w, want_h;        /* the same as aspect_size() found it, before the path is known */
@@ -221,22 +222,23 @@ static void processing_init(void) {
 
 /* 0xFCB9 bit 0 puts the pattern generator in place of the picture, 0xFCBA bits 4:0 select what it shows:
  * the MS2130's 0xF6E9 and 0xF6EA with the same codes (0 to 4 = black, blue, green, red, white). A blank goes
- * before a test pattern, and both before the black of video_blank(). */
-static __xdata uint8_t video_pattern;       /* 0 = off, else code + 1 (not saved) */
-static __xdata uint8_t blank_colour;        /* 0 = off, 1 black, 2 white, 3 red, 4 green, 5 blue (not saved) */
+ * before a test pattern (video_common.c), and both before the black of video_blank(). */
 static __xdata uint8_t pic_hidden;          /* video_blank() */
-static const __code uint8_t blank_pattern[5] = { 0u, 4u, 3u, 2u, 1u };
 
 static void pic_apply(void) {
-    uint8_t code = 0u;
-    if (blank_colour) code = blank_pattern[blank_colour - 1u];
-    else if (video_pattern) code = video_pattern - 1u;
-    else if (!pic_hidden) {
+    uint8_t code = video_pattern_code();
+    if (code) {
+        code--;
+    } else if (!pic_hidden) {
         clr8(0xFCB9u, 0x01u);
         return;
     }
     mod8(0xFCBAu, 0x1Fu, code);
     set8(0xFCB9u, 0x01u);
+}
+
+void video_pattern_update(void) {
+    if (video_streaming) pic_apply();
 }
 
 /* Stock 0xAD93: stop input and output, then reset the video blocks */
@@ -623,20 +625,6 @@ static void pipeline_configure(uint16_t out_w, uint16_t out_h, uint8_t fps) {
  * 16x8 MCU each. Every MCU starts with a restart marker (DRI = 1). The registers are
  * write-only: reads return whatever was on the bus. */
 
-/* The same IJG quality 75 tables as video.c, zig-zag, luma then chroma */
-static const __code uint8_t jpeg_qtab_q75[128] = {
-    /* Luma (K.1 * 0.50, zig-zag order) */
-    0x08, 0x06, 0x06, 0x07, 0x06, 0x05, 0x08, 0x07, 0x07, 0x07, 0x09, 0x09, 0x08, 0x0A, 0x0C, 0x14,
-    0x0D, 0x0C, 0x0B, 0x0B, 0x0C, 0x19, 0x12, 0x13, 0x0F, 0x14, 0x1D, 0x1A, 0x1F, 0x1E, 0x1D, 0x1A,
-    0x1C, 0x1C, 0x20, 0x24, 0x2E, 0x27, 0x20, 0x22, 0x2C, 0x23, 0x1C, 0x1C, 0x28, 0x37, 0x29, 0x2C,
-    0x30, 0x31, 0x34, 0x34, 0x34, 0x1F, 0x27, 0x39, 0x3D, 0x38, 0x32, 0x3C, 0x2E, 0x33, 0x34, 0x32,
-    /* Chroma (K.2 * 0.50, zig-zag order; hardware inserts DQT table ID 0x01 automatically) */
-    0x09, 0x09, 0x09, 0x0C, 0x0B, 0x0C, 0x18, 0x0D, 0x0D, 0x18, 0x32, 0x21, 0x1C, 0x21, 0x32, 0x32,
-    0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32,
-    0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32,
-    0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32
-};
-
 #define JPEG_ENGINES 8u
 
 /* The encoder takes a write with its pixel clock, down to 4 MHz at 640x480 and 10 fps. Back to
@@ -684,7 +672,7 @@ static void jpeg_configure(uint16_t w, uint16_t h) {
     }
     jpeg_put(0xFE26, 0u);
     for (i = 0u; i < 128u; i++) {
-        jpeg_put(0xFE27, jpeg_qtab_q75[i]);
+        jpeg_put(0xFE27, video_jpeg_quant(i));
         if ((i & 15u) == 0u) usb_hid_drain();
     }
     jpeg_put(0xFE21u, (uint8_t)w);        /* low byte first here */
@@ -894,8 +882,8 @@ static void packetizer_setup(void) {
     wait_ms(vid_dbg_flush_ms);
     XREG(REG_VID_PKT_MODE) = 0u;
     XREG(REG_VID_PKT_CTRL) = VID_PKT_STOP;
-    dwc3_mem_write32(DWC3_DMA_VID_BUF0, 0x00008C0CuL);
-    dwc3_mem_write32(DWC3_DMA_VID_BUF1, 0x00008C0CuL);
+    dwc3_mem_write32(DWC3_DMA_VID_BUF0, UVC_HDR_DEFAULT);
+    dwc3_mem_write32(DWC3_DMA_VID_BUF1, UVC_HDR_DEFAULT);
     for (uint8_t i = 4u; i < 12u; i += 4u) {
         dwc3_mem_write32(DWC3_DMA_VID_BUF0 + i, 0uL);
         dwc3_mem_write32(DWC3_DMA_VID_BUF1 + i, 0uL);
@@ -986,15 +974,6 @@ void video_blank(uint8_t on) {
     pic_hidden = on;
     if (video_streaming) pic_apply();
 }
-void video_set_pattern(uint8_t v) {
-    video_pattern = (v > VIDEO_PATTERNS) ? 0u : v;
-    if (video_streaming) pic_apply();
-}
-uint8_t video_get_pattern(void) { return video_pattern; }
-void video_set_blank(uint8_t colour) {
-    blank_colour = (colour > 5u) ? 1u : colour;
-    if (video_streaming) pic_apply();
-}
 uint8_t  video_is_live(void)         { return video_streaming; }
 uint8_t  video_get_input_state(void) { return hdmirx_is_locked() ? in_state : VID_IN_NO_SIGNAL; }
 uint16_t video_get_mem_w(void)       { return mem_w - h_extra; }
@@ -1002,12 +981,10 @@ uint16_t video_get_sdram_load(void)  { return 0u; }
 uint16_t video_get_htot(void)        { return cur_htot; }
 uint16_t video_get_vtot(void)        { return cur_vtot; }
 uint8_t  video_get_pclk_div(void)    { return 0u; }
-uint8_t  video_is_gated(void)        { return !video_streaming; }
 uint32_t video_get_jpeg_last(void)   { return 0uL; }
 uint32_t video_get_jpeg_avg(void)    { return 0uL; }
 uint32_t video_get_jpeg_peak(void)   { return 0uL; }
-void     video_set_fit(uint8_t enabled) { fit_policy = enabled; }
-uint8_t  video_get_fit(void)         { return fit_policy; }
+uint8_t  video_get_fit(void)         { return 1u; }
 void     video_set_pillarbox(uint8_t enabled) { aspect_on = enabled; }
 /* 1 = the running stream has to start again to show the picture as set now */
 uint8_t  video_aspect_changed(void) {
@@ -1018,12 +995,7 @@ uint8_t  video_aspect_changed(void) {
     aspect_size();
     return (w != want_w || h != want_h) ? 1u : 0u;
 }
-void     video_set_low_latency(uint8_t enabled) { (void)enabled; }
 uint8_t  video_get_low_latency(void) { return 0u; }
-void     video_set_first_copy(uint8_t enabled) { (void)enabled; }
-uint8_t  video_get_first_copy(void)  { return 0u; }
-void     video_set_fast_sdram(uint8_t enabled) { (void)enabled; }
-uint8_t  video_get_fast_sdram(void)  { return 0u; }
 uint8_t  video_get_sdram_clock(void) { return 3u; }     /* none of the MS2130's */
 void     video_idle_power_down(void) { }
 void     video_pkt_flush_end(void)   { }

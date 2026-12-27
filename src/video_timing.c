@@ -135,7 +135,7 @@ static uint16_t fit_axis(uint32_t num, uint16_t den, uint16_t out) {
     return size;
 }
 
-uint8_t video_calc_geometry(uint16_t out_w, uint16_t out_h) {
+static uint8_t video_calc_geometry(uint16_t out_w, uint16_t out_h) {
     uint8_t st = VID_IN_LIVE;
     uint16_t in_htot, budget, pix_mhz;
 

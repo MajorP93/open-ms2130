@@ -5,6 +5,7 @@
  */
 #include "video.h"
 #include "video_int.h"
+#include "video_common.h"
 #include "hw.h"
 #include "ms2130_regs.h"
 #include "dwc3.h"
@@ -96,6 +97,24 @@ static const __code regop_t output_table[] = {
     REG_END
 };
 
+/* The chip's pattern generator in the capture path (HDMI OUT is tapped before it and stays live).
+ * Unlocked it is always on (pattern 1), as before. Locked it shows the blank colour if the capture
+ * is blanked, else the chosen test pattern, else it is off. The caller latches. */
+static void video_pattern_apply(void) {
+    uint8_t code = hdmirx_is_locked() ? video_pattern_code() : 0x01u + 1u;
+    if (code) {
+        XREG(REG_PAT_SEL) = code - 1u;
+        XREG(REG_PAT_EN) = 0x01;
+    } else {
+        XREG(REG_PAT_EN) = 0x00;
+    }
+}
+
+void video_pattern_update(void) {
+    video_pattern_apply();
+    XREG(REG_VID_LATCH) = 0x01;         /* not video_latch(): 0xF620 is what the genlock and the watchdog watch */
+}
+
 /*
  * Configure Output Timing Generator (0xF600..0xF6EF) and Pre/Post Scalers.
  */
@@ -122,46 +141,8 @@ static void video_timing_configure(void) {
 
     video_apply_bcsh();
 
-    video_pattern_apply(hdmirx_is_locked());
+    video_pattern_apply();
     video_latch();
-}
-
-/* The chip's pattern generator in the capture path (HDMI OUT is tapped before it and stays live).
- * Unlocked it is always on (pattern 1), as before. Locked it shows the blank colour if the capture
- * is blanked, else the chosen test pattern, else it is off. The caller latches. */
-static __xdata uint8_t video_pattern;       /* 0 = off, else pattern code + 1 (not saved) */
-static __xdata uint8_t blank_colour;         /* 0 = off, 1 black, 2 white, 3 red, 4 green, 5 blue (not saved) */
-static const __code uint8_t blank_pattern[5] = { 0x00, 0x04, 0x03, 0x02, 0x01 };
-
-void video_pattern_apply(uint8_t locked) {
-    if (!locked) {
-        XREG(REG_PAT_SEL) = 0x01;
-        XREG(REG_PAT_EN) = 0x01;
-    } else if (blank_colour) {
-        XREG(REG_PAT_SEL) = blank_pattern[blank_colour - 1u];
-        XREG(REG_PAT_EN) = 0x01;
-    } else if (video_pattern) {
-        XREG(REG_PAT_SEL) = (uint8_t)(video_pattern - 1u);
-        XREG(REG_PAT_EN) = 0x01;
-    } else {
-        XREG(REG_PAT_EN) = 0x00;
-    }
-}
-
-void video_set_pattern(uint8_t v) {
-    video_pattern = (v > VIDEO_PATTERNS) ? 0u : v;
-    video_pattern_apply(hdmirx_is_locked());
-    XREG(REG_VID_LATCH) = 0x01;         /* not video_latch(): 0xF620 is what the genlock and the watchdog watch */
-}
-
-void video_set_blank(uint8_t colour) {
-    blank_colour = (colour > 5u) ? 1u : colour;
-    video_pattern_apply(hdmirx_is_locked());
-    XREG(REG_VID_LATCH) = 0x01;         /* not video_latch(): 0xF620 is what the genlock and the watchdog watch */
-}
-
-uint8_t video_get_pattern(void) {
-    return video_pattern;
 }
 
 /* Stop the packetizer and the JPEG encoder and hold the video-to-USB bridge in reset */
@@ -181,20 +162,6 @@ static const __code regop_t bridge_stop_table[] = {
     REG_END
 };
 
-/*
- * ITU-T T.81 Annex K.1/K.2 zig-zag quantization tables scaled to IJG Quality 75
- * (64 B luma + 64 B chroma = 128 bytes written to 0xF826/0xF827).
- */
-static const __code uint8_t jpeg_qtab_q75[64 + 14] = {
-    /* Luma (K.1 * 0.50, zig-zag order) */
-    0x08, 0x06, 0x06, 0x07, 0x06, 0x05, 0x08, 0x07, 0x07, 0x07, 0x09, 0x09, 0x08, 0x0A, 0x0C, 0x14,
-    0x0D, 0x0C, 0x0B, 0x0B, 0x0C, 0x19, 0x12, 0x13, 0x0F, 0x14, 0x1D, 0x1A, 0x1F, 0x1E, 0x1D, 0x1A,
-    0x1C, 0x1C, 0x20, 0x24, 0x2E, 0x27, 0x20, 0x22, 0x2C, 0x23, 0x1C, 0x1C, 0x28, 0x37, 0x29, 0x2C,
-    0x30, 0x31, 0x34, 0x34, 0x34, 0x1F, 0x27, 0x39, 0x3D, 0x38, 0x32, 0x3C, 0x2E, 0x33, 0x34, 0x32,
-    /* Chroma (K.2 * 0.50, zig-zag order; hardware inserts DQT table ID 0x01 automatically) */
-    0x09, 0x09, 0x09, 0x0C, 0x0B, 0x0C, 0x18, 0x0D, 0x0D, 0x18, 0x32, 0x21, 0x1C, 0x21      /* the rest is 0x32 */
-};
-
 /* 0xF80E..0xF81F: YUV 4:2:2 component sampling factors (Y = 2x1, Cb = 1x1, Cr = 1x1) */
 static const __code uint8_t jpeg_sampling[18] = {
     0x00, 0x01, 0x00, 0x00, 0x21, 0x10, 0x00, 0x00, 0x11, 0x07, 0x00, 0x00, 0x11, 0x07, 0x00, 0x00, 0x00, 0x01
@@ -202,9 +169,7 @@ static const __code uint8_t jpeg_sampling[18] = {
 
 static void video_mjpeg_load_qtables(void) {
     XREG(REG_JPEG_QTAB_ADDR) = 0x00u;
-    for (uint8_t i = 0; i < 128u; i++) {
-        XREG(REG_JPEG_QTAB_DATA) = (i < sizeof(jpeg_qtab_q75)) ? jpeg_qtab_q75[i] : 0x32u;
-    }
+    for (uint8_t i = 0; i < 128u; i++) XREG(REG_JPEG_QTAB_DATA) = video_jpeg_quant(i);
 }
 
 /*
@@ -525,8 +490,8 @@ again:
     XREG(REG_VID_PKT_MODE)    = 0x00;
 
     /* 4. Stamp 12-byte UVC headers & arm circular 3-TRB ring, then start 0xF120 + DWC3 */
-    dwc3_mem_write32(DWC3_DMA_VID_BUF0, 0x00008C0CuL);
-    dwc3_mem_write32(DWC3_DMA_VID_BUF1, 0x00008C0CuL);
+    dwc3_mem_write32(DWC3_DMA_VID_BUF0, UVC_HDR_DEFAULT);
+    dwc3_mem_write32(DWC3_DMA_VID_BUF1, UVC_HDR_DEFAULT);
     wd_last_sig = 0xFFFFFFFFuL;
     wd_good_cnt = 0u;
     wd_grace = (uint8_t)(10u + 2u * wd_frame_ticks); /* ~1 s at the ~10 Hz tick, + 2 frames */

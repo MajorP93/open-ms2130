@@ -296,7 +296,7 @@ static void check_running(const char *name, uint16_t p06, uint16_t p10, uint16_t
 /* blank on HDMI OUT: fill colour + enable + picture mute together; kept across a restart; off = picture back */
 static void test_blank(void) {
     reset(); make_monitor(); plug(1); locked = 1; source(RAW(148500), AVI_1440P60); run(4);
-    CHECK(hdmitx_dbg_out == OUT_ON && !(regs[0xFB07] & 0x06) && !(regs[0xFB13] & 0x01) && hdmitx_get_blank() == 0);
+    CHECK(hdmitx_dbg_out == OUT_ON && !(regs[0xFB07] & 0x06) && !(regs[0xFB13] & 0x01) && tx_blank == 0);
     hdmitx_set_blank(3, 0);                                                  /* red, audio stays */
     CHECK(regs[0xFB10] == 0xFF && regs[0xFB11] == 0x00 && regs[0xFB12] == 0x00 && (regs[0xFB13] & 0x01) && (regs[0xFB07] & 0x06) == 0x02);
     uint8_t starts = hdmitx_dbg_starts;
@@ -307,7 +307,7 @@ static void test_blank(void) {
     CHECK(hdmitx_dbg_out == OUT_ON && hdmitx_dbg_starts == starts + 2 && (regs[0xFB13] & 0x01) && (regs[0xFB07] & 0x06) == 0x06);
     hdmitx_set_blank(5, 0); CHECK((regs[0xFB07] & 0x06) == 0x02 && regs[0xFB10] == 0x00 && regs[0xFB12] == 0xFF); /* audio back, blue */
     hdmitx_set_blank(0, 1);                                                  /* off: the mute flag means nothing */
-    CHECK(!(regs[0xFB13] & 0x01) && !(regs[0xFB07] & 0x06) && hdmitx_get_blank() == 0);
+    CHECK(!(regs[0xFB13] & 0x01) && !(regs[0xFB07] & 0x06) && tx_blank == 0);
     locked = 0; run(3); CHECK(hdmitx_dbg_out == OUT_OFF);
     uint8_t muted = regs[0xFB07];
     hdmitx_set_blank(1, 1); CHECK(regs[0xFB07] == muted && (regs[0xFB13] & 0x01));        /* off output: mutes left alone */
@@ -316,7 +316,7 @@ static void test_blank(void) {
     CHECK(hdmitx_dbg_out != OUT_ON); hdmitx_set_blank(2, 1); CHECK(regs[0xFB07] == muted); /* ...or powering up: not yet */
     run(3);                                                                               /* there from the first frame */
     CHECK(hdmitx_dbg_out == OUT_ON && (regs[0xFB13] & 0x01) && (regs[0xFB07] & 0x06) == 0x06 && regs[0xFB10] == 0xFF && regs[0xFB12] == 0xFF);
-    hdmitx_set_blank(9, 0); CHECK(hdmitx_get_blank() == 1); hdmitx_set_blank(0, 0);
+    hdmitx_set_blank(9, 0); CHECK(tx_blank == 1); hdmitx_set_blank(0, 0);
     CHECK(!(regs[0xFB07] & 0x06));
 }
 

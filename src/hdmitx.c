@@ -395,10 +395,6 @@ void hdmitx_set_blank(uint8_t colour, uint8_t mute) {
     blank_apply(0u);
 }
 
-uint8_t hdmitx_get_blank(void) {
-    return tx_blank;
-}
-
 void hdmitx_set_hdr(uint8_t on) {
     on = on ? 1u : 0u;
     if (on != tx_hdr) {

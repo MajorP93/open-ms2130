@@ -98,7 +98,7 @@ static void gl_time(void) {
 }
 
 /* 1 = an AVI InfoFrame arrived since the last call (0xEF80 bit 18, cleared through 0xEF88) */
-static uint8_t gl_avi_event(void) {
+uint8_t gl_avi_event(void) {
     (void)XREG(0xEF80);                      /* byte 0 latches the word */
     if (!(XREG(0xEF82) & 0x04u)) return 0u;
     XREG(0xEF88) = 0u;

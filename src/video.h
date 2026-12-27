@@ -40,6 +40,7 @@ void video_update_framerate(void);
 #define video_genlock_poll() ((void)0)   /* its video driver has no genlock */
 #else
 void video_genlock_poll(void);
+uint8_t gl_avi_event(void);                    /* 1 = an AVI InfoFrame arrived since the last call; sets hdmi_avi_seen */
 extern __xdata uint8_t gl_leave_60;            /* 1 = call video_leave_60() every pass */
 void video_leave_60(void);
 #endif
@@ -107,9 +108,6 @@ uint16_t video_get_vtot(void);
 uint16_t video_get_mem_w(void);
 uint16_t video_get_sdram_load(void);
 uint8_t  video_get_fit(void);
-uint8_t  video_get_first_copy(void);
-uint8_t  video_get_fast_sdram(void);
-uint8_t  video_is_gated(void);
 #else
 /*
  * Values the rest of the firmware only reads. Macros: a function for each costs more code than the access
@@ -139,9 +137,7 @@ extern __xdata uint8_t  big_60_off;                 /* 1 = the USB host can't ta
 #define VIDEO_PATTERNS 17u
 void    video_set_pattern(uint8_t v);
 uint8_t video_get_pattern(void);
-#ifndef BOARD_MS2130S
-void    video_pattern_apply(uint8_t locked);
-#endif
+void    video_pattern_update(void);     /* apply it: a setting or the input's lock has changed */
 /* Blank the USB capture: a solid colour in place of a locked input, before any test pattern.
  * 0 = off, 1 black, 2 white, 3 red, 4 green, 5 blue. Live only. HDMI OUT is hdmitx_set_blank(). */
 void    video_set_blank(uint8_t colour);

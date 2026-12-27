@@ -18,6 +18,7 @@ static uint8_t *simreg(unsigned addr);
 #define __endasm
 #define nop pace++                  /* counts the delay loops */
 static unsigned pace;
+#include "../src/video_common.c"
 #include "../src/video_s.c"
 
 unsigned char EA = 1;
