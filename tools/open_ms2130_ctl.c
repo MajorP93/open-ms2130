@@ -12,7 +12,7 @@
  *                   fast-usb [on|off] [--save]|
  *                   hdr [on|off] [--save]|
  *                   blank [off|on|COLOUR] [--out|--capture] [--mute]|pattern [off|NAME]|
- *                   jack-level [DB|mute] [--save]|
+ *                   jack-level [DB|mute] [--save]|line-in [on|off] [--save]|
  *                   edid [info|get [FILE]|set PRESET|FILE [--save]|default [--save]|presets|
  *                   export PRESET FILE]|flashread ADDR LEN|restart [--reload]]
  *
@@ -71,6 +71,7 @@
 #define CFG_FIRST_COPY 0x06    /* protocol >= 15: 1 = first-copy search (low latency) */
 #define CFG_HDR 0x07           /* MS2131: 1 = pass the monitor's HDR support on to the source */
 #define CFG_OUT_LEVEL 0x08     /* MS2131 with a codec: output jack level, 0x7F = +6 dB, 1 dB steps */
+#define CFG_LINE_IN 0x0D       /* MS2131S with a codec: 1 = line-in jack mixed into the USB audio */
 #define CFG_PATTERN 0x0A       /* live only: 0 = off, else pattern code + 1 */
 #define CFG_BLANK 0x0B         /* live only: colour | BLANK_OUT | BLANK_CAPTURE | BLANK_MUTE, see blank_cmd */
 #define BLANK_COLOUR 0x07      /* 0 = off, 1 black, 2 white, 3 red, 4 green, 5 blue */
@@ -1134,6 +1135,8 @@ static int reload_cmd(void) {
 #define HPD_OFF_DESC "always (source always sees a display)"
 #define HDR_ON_DESC "on (the source sees the HDMI OUT monitor's HDR support)"
 #define HDR_OFF_DESC "off (HDR removed from the EDID, as stock)"
+#define LI_ON_DESC "on (mixed into the USB audio)"
+#define LI_OFF_DESC "off"
 
 static int settings_cmd(int argc, char **argv, int argi) {
     static const char *st[] = { "disabled (flash < 128 KB or unreadable)", "empty (built-in defaults)",
@@ -1178,6 +1181,9 @@ static int settings_cmd(int argc, char **argv, int argi) {
     else if (r < 0) return r;
     if ((r = config_op((uint8_t)(CFG_OUT_LEVEL | CFG_SAVED), 0, 0, &v)) == 0)
         printf("jack-level : %s\n", level_name(v));
+    else if (r < 0) return r;
+    if ((r = config_op((uint8_t)(CFG_LINE_IN | CFG_SAVED), 0, 0, &v)) == 0)
+        printf("line-in    : %s\n", saved_name(v, LI_ON_DESC, LI_OFF_DESC));
     else if (r < 0) return r;
     return 0;
 }
@@ -2040,6 +2046,12 @@ static void usage(const char *p) {
         "                can send HDR, which the monitor then gets with its metadata; the capture\n"
         "                shows HDR video washed out. off = HDR removed, as stock (built-in default)\n"
         "  jack-level [DB|mute] [--save]\n"
+        "                MS2131 cards with jacks: show or set the level of the 3.5 mm output,\n"
+        "                -73 to +6 dB (built-in default: +6, as stock). Only the jack: the USB audio\n"
+        "                and HDMI OUT stay as they are\n"
+        "  line-in [on|off] [--save]\n"
+        "                MS2131S cards with jacks: on = mix the line-in jack into the USB audio\n"
+        "                (built-in default: off). A microphone is mixed in by itself while it is plugged in\n"
         "  pattern [off|bars|grid|hgrey|...]\n"
         "                Test pattern in the USB capture only (HDMI OUT keeps the live picture). Not\n"
         "                saved; a capture blank goes over it\n"
@@ -2047,9 +2059,6 @@ static void usage(const char *p) {
         "                A solid colour in place of the picture, on HDMI OUT and in the USB capture\n"
         "                (--out / --capture: only that one, the other stays live). --mute: their audio\n"
         "                too. Not saved: off again after a replug\n"
-        "                MS2131 cards with jacks: show or set the level of the 3.5 mm output,\n"
-        "                -73 to +6 dB (built-in default: +6, as stock). Only the jack: the USB audio\n"
-        "                and HDMI OUT stay as they are\n"
         "  hpd [always|on-stream] [--save]\n"
         "                Show or set the HPD policy: always = source always sees a display (built-in\n"
         "                default); on-stream = like stock, HPD only while a UVC/UAC stream is open\n"
@@ -2092,7 +2101,7 @@ int main(int argc, char **argv) {
         && strcmp(cmd, "flashread") && strcmp(cmd, "pillarbox") && strcmp(cmd, "settings")
         && strcmp(cmd, "edid") && strcmp(cmd, "usb2") && strcmp(cmd, "hpd") && strcmp(cmd, "fit")
         && strcmp(cmd, "first-copy") && strcmp(cmd, "fast-sdram") && strcmp(cmd, "fast-usb")
-        && strcmp(cmd, "hdr") && strcmp(cmd, "jack-level")
+        && strcmp(cmd, "hdr") && strcmp(cmd, "jack-level") && strcmp(cmd, "line-in")
         && strcmp(cmd, "restart") && strcmp(cmd, "pattern") && strcmp(cmd, "blank")) {
         usage(argv[0]);
         return 1;
@@ -2193,6 +2202,8 @@ int main(int argc, char **argv) {
         r = setting_cmd(CFG_HDR, "on", "off", HDR_ON_DESC, HDR_OFF_DESC, argc, argv, argi + 1);
     } else if (strcmp(cmd, "jack-level") == 0) {
         r = jack_level_cmd(argc, argv, argi + 1);
+    } else if (strcmp(cmd, "line-in") == 0) {
+        r = setting_cmd(CFG_LINE_IN, "on", "off", LI_ON_DESC, LI_OFF_DESC, argc, argv, argi + 1);
     } else if (strcmp(cmd, "restart") == 0) {
         if (argi + 1 == argc) r = restart_cmd();
         else r = argi + 2 == argc && strcmp(argv[argi + 1], "--reload") == 0 ? reload_cmd() : 2;

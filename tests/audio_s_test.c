@@ -74,7 +74,7 @@ static unsigned r16(unsigned a) { return regs[a] | regs[a + 1] << 8; }
 
 int main(void) {
     rec[2] = 9;                                        /* random SRAM at power-up */
-    regs[0xF062] = 0x10; regs[0xFC01] = 0x40; regs[0xF0B0] = 0xF0; regs[0xF063] = 0x08;
+    regs[0xF062] = 0x10; regs[0xFC01] = 0x40; regs[0xF0B0] = 0xF4; regs[0xF063] = 0x08;
     audio_init();
     CHECK(lo == 0xE800 && hi == 0xECC7);              /* the start of both halves, all that is sent; not the EP0 overflow */
     CHECK(regs[0xF0B0] == 1 && regs[0xF0B1] == 0xF1 && !memcmp(&regs[0xF0B2], "\x0f\0\xff\x1f\xdf", 5) && regs[0xF0B8] == 0x1F);
@@ -147,6 +147,15 @@ int main(void) {
     audio_set_blank_mute(1); CHECK(regs[0xD2A3] == 0xFF && !audio_get_mute());
     audio_set_mute(1); audio_set_blank_mute(0); CHECK(regs[0xD2A3] == 0xFF);
     audio_set_mute(0); CHECK(regs[0xD2A3] == 0);
+    for (int m = 0; m < 6; m++) {   /* MS2131S: the mix with the mic and line-in is muted too, the format bits stay */
+        audio_set_mute(m & 1); audio_set_blank_mute((uint8_t)(m >> 1));
+#ifdef BOARD_MS2131S
+        CHECK(regs[0xF0B0] == (m ? 0x0D : 0x09));
+#else
+        CHECK(regs[0xF0B0] == 0x09);
+#endif
+    }
+    audio_set_mute(0); audio_set_blank_mute(0); CHECK(regs[0xF0B0] == 0x09 && regs[0xD2A3] == 0);
     /* Clock correction: over many intervals the exact sum, for every divider */
     for (aclk_cur = 0; aclk_cur < ACLK_CNT; aclk_cur++) {
         long long ticks = 0, ufs = 0, dev = 0;

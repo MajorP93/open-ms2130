@@ -999,7 +999,7 @@ static void audio_s_path_init(void) {
     XREG(0xF0B6) = 0xDFu;
     XREG(0xF0B8) = 0x1Fu;
     XREG(0xF0B1) &= (uint8_t)~0x02u;
-    XREG(0xF0B0) = (XREG(0xF0B0) & 0x0Fu) | 0x01u;     /* 16 bit, stereo */
+    XREG(0xF0B0) = (XREG(0xF0B0) & 0x0Bu) | 0x01u;     /* 16 bit, stereo, no mute from before a restart */
     XREG(0xD2A2) = 0x08u;                    /* use the level in 0xD2A3 (09 = full, as stock) */
     XREG(0xD2A4) = 0x09u;
     XREG(0xD2A6) = 0x09u;
@@ -1375,6 +1375,11 @@ static void audio_apply_gain(void) {
 #ifdef BOARD_MS2130S
     /* attenuation: out = in x (256 - v) / 256, 0xFF = silent */
     XREG(0xD2A3) = (audio_muted || audio_blank_mute) ? 0xFFu : (uint8_t)~audio_vol_gain[audio_vol_db];
+#ifdef BOARD_MS2131S
+    /* That is the HDMI audio, before the mic and line-in are mixed in: this silences the mix */
+    if (audio_muted || audio_blank_mute) XREG(0xF0B0) |= 0x04u;
+    else XREG(0xF0B0) &= (uint8_t)~0x04u;
+#endif
 #else
     XREG(REG_AUD_GAIN) = (audio_muted || audio_blank_mute == 2u) ? 0u : audio_vol_gain[audio_vol_db];
 #endif

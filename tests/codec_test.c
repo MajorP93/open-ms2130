@@ -12,7 +12,7 @@ static uint8_t regs[0x10000];
 #define XREG(addr) (regs[(addr)])
 
 /* --- the simulated bus and codec --- */
-static uint8_t SDA = 1, SCL = 1, slave_low, taken, MIC_JACK, fitted = 1;
+static uint8_t SDA = 1, SCL = 1, slave_low, taken, MIC_JACK, MIC_OPEN = 1, fitted = 1;
 static uint8_t sda_old = 1, scl_old = 1;
 static int bits = -1, writes, errors, deaf;   /* deaf: writes the codec still misses (no ack) */
 static uint8_t shift, got[3];
@@ -59,7 +59,7 @@ int16_t audio_get_volume(void) { return volume; }
 #include "../src/codec.c"
 
 #ifdef BOARD_MS2131S
-/* The same codec with the MS2131S's audio routing and without the mic */
+/* The same codec with the MS2131S's audio routing: mic and line-in are mixed into the USB audio */
 int main(void) {
     int n;
     memset(codec, 0xFF, sizeof codec);
@@ -68,9 +68,29 @@ int main(void) {
     CHECK(codec_dbg_present && errors == 0 && codec[2] == 0x17F && codec[21] == 0x100 && codec[26] == 0x1F8);
     CHECK(regs[0xF018] == 0x03 && regs[0xF01A] == 0x00 && regs[0xF015] == 0x05 && regs[0xD090] == 0x02);
     CHECK((regs[0xD28E] & 3) == 2);                                 /* the USB audio's source stays */
-    n = writes; MIC_JACK = 1; codec_tick(); CHECK(writes == n && regs[0xF0A2] == 0);
+#define ROUTE(line, usb) (regs[0xD284] == 0x09 && regs[0xD286] == 0x09 && (regs[0xD28D] & 0x18) == (line) && (regs[0xD28E] & 3) == (usb))
+    n = writes; for (int i = 0; i < 20; i++) codec_tick();
+    CHECK(writes == n && !codec_dbg_inputs && !codec_get_line_in() && (regs[0xD28E] & 3) == 2);
+    regs[0xD28D] |= 0x46;                                           /* other bits of the register stay */
+    codec_set_line_in(1); codec_tick(); CHECK(ROUTE(0x08, 1) && writes == n && codec_get_line_in() && codec_dbg_inputs == 1);
+    MIC_OPEN = 0; for (int i = 0; i < 4; i++) codec_tick();         /* a contact that bounces isn't a plug */
+    MIC_OPEN = 1; codec_tick(); MIC_OPEN = 0; for (int i = 0; i < 4; i++) codec_tick();
+    CHECK(writes == n && codec_dbg_inputs == 1);
+    codec_tick(); CHECK(ROUTE(0x08, 1) && codec[21] == 0x1C3 && codec[22] == 0x1C3 && codec_dbg_inputs == 3);
+    n = writes; muted = 1; codec_tick(); muted = 0; codec_tick(); CHECK(writes == n);       /* audio.c mutes the mix */
+    for (int db = 40; db >= 0; db--) { volume = (int16_t)(-db * 256); codec_tick(); CHECK(codec[21] == 0x1C3 - 2 * db && codec[22] == codec[21]); }
+    n = writes; codec_tick(); CHECK(writes == n);
+    codec_set_line_in(0); codec_tick(); CHECK(ROUTE(0x10, 1) && codec[21] == 0x1C3 && writes == n);
+    deaf = 1; MIC_OPEN = 1; codec_tick(); CHECK(codec_dbg_inputs == 2 && ROUTE(0x10, 1));   /* a missed write is sent again */
+    codec_tick(); CHECK(!deaf && codec[21] == 0x100 && codec[22] == 0x100 && ROUTE(0x10, 2) && !codec_dbg_inputs);
+    CHECK((regs[0xD28D] & 0x46) == 0x46 && (regs[0xD28E] & 0x3C) == 0x20 && errors == 0);
+    MIC_OPEN = 0; for (int i = 0; i < 5; i++) codec_tick(); CHECK(codec_dbg_inputs == 2);
+    codec_set_line_in(1); codec_init(); CHECK(codec[21] == 0x100 && !codec_dbg_inputs);     /* started with both there */
+    codec_tick(); CHECK(codec_dbg_inputs == 1); for (int i = 0; i < 4; i++) codec_tick(); CHECK(codec_dbg_inputs == 3 && codec[21] == 0x1C3);
+    codec_set_line_in(0); MIC_OPEN = 1; codec_tick();
     codec_set_out_level(0x50); codec_tick(); CHECK(codec[2] == 0x1D0 && codec[3] == 0x1D0 && errors == 0);
-    fitted = 0; n = writes; codec_init(); codec_set_out_level(0x40); codec_tick();
+    fitted = 0; n = writes; codec_init(); codec_set_out_level(0x40); codec_set_line_in(1); MIC_OPEN = 0; for (int i = 0; i < 9; i++) codec_tick();
+    CHECK(!codec_dbg_inputs && (regs[0xD28E] & 3) == 2);
     CHECK(!codec_dbg_present && writes == n);
     puts("codec, MS2131S: all tests passed"); return 0;
 }

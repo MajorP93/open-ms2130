@@ -7,7 +7,11 @@
 
 #ifndef CODEC_TEST /* tests/codec_test.c simulates the pins */
 /* Open-drain I2C: P3.x = 1 releases the line, P3.x = 0 drives the P2.x latch, which stays 0 */
+#ifdef BOARD_MS2131S
+__sbit __at(0x86) MIC_OPEN; /* P0.6: 0 = something is in the mic jack */
+#else
 __sbit __at(0xA1) MIC_JACK; /* P2.1 */
+#endif
 __sbit __at(0xA3) SDA_IN;   /* P2.3 */
 __sbit __at(0xB3) SDA;      /* P3.3 */
 __sbit __at(0xB4) SCL;      /* P3.4 */
@@ -118,9 +122,15 @@ static const __code regop_t audio_table[] = {
 #endif
 
 __xdata uint8_t codec_dbg_present;
-#ifndef BOARD_MS2131S
-static __xdata uint8_t mic_level;
+#ifdef BOARD_MS2131S
+#define IN_LINE     0x01u
+#define IN_MIC      0x02u
+#define MIC_TICKS   5u                  /* the plug is in for 0.5 s before the mic is mixed in */
+__xdata uint8_t codec_dbg_inputs;       /* mixed into the USB audio now: IN_* */
+static __xdata uint8_t line_in = 0u;
+static __xdata uint8_t mic_wait;
 #endif
+static __xdata uint8_t mic_level;     /* as the codec has it */
 static __xdata uint8_t out_level = CODEC_OUT_MAX;
 static __xdata uint8_t out_written;     /* as the codec has it */
 
@@ -184,9 +194,11 @@ uint8_t codec_get_out_level(void) {
 void codec_init(void) {
     uint8_t i;
 
-#ifndef BOARD_MS2131S
-    mic_level = 0u;
+#ifdef BOARD_MS2131S
+    codec_dbg_inputs = 0u;
+    mic_wait = MIC_TICKS;
 #endif
+    mic_level = 0u;
     out_written = CODEC_OUT_MAX;        /* from the table */
     codec_dbg_present = 1u;
     run_table(audio_table);
@@ -200,8 +212,47 @@ void codec_init(void) {
 }
 
 #ifdef BOARD_MS2131S
-void codec_tick(void) {     /* no mic jack here yet */
+void codec_set_line_in(uint8_t on) {
+    line_in = on ? 1u : 0u;
+}
+
+uint8_t codec_get_line_in(void) {
+    return line_in;
+}
+
+/*
+ * Two mixers in a row: line-in * (1 - a) + codec * a, then that * (1 - b) + HDMI * b. 0xD284 / 0xD286
+ * bit 0 set = both sides in full instead, whatever the gain (a = 0xD285, b = 0xD287) is. The host's
+ * mute silences the mix (audio.c), but its volume is only that of the HDMI audio: the mic gets the
+ * same in the codec, the line-in has no level of its own next to a mic and stays at full.
+ * 0xD28D bits 4:3: 01 = line-in into the first mixer, 10 = not. The mic has no such switch, it is
+ * muted in the codec. 0xD28E bits 1:0: 01 = USB gets the mix, 10 = the HDMI audio itself.
+ */
+void codec_tick(void) {
+    uint8_t in, level = 0u;
+
+    if (!codec_dbg_present) return;
     out_update();
+    if (MIC_OPEN) mic_wait = MIC_TICKS;
+    else if (mic_wait) mic_wait--;
+    in = line_in ? IN_LINE : 0u;
+    if (!mic_wait) {
+        in |= IN_MIC;
+        level = (uint8_t)(MIC_0DB + 2 * (int8_t)(audio_get_volume() >> 8));
+    }
+    if (level != mic_level) {
+        BUS_TAKE();
+        half_bit();
+        if (codec_write((21u << 1) | 1u, level) & codec_write((22u << 1) | 1u, level)) mic_level = level;
+        BUS_GIVE();
+        if (level != mic_level) return; /* the codec missed it: again at the next tick */
+    }
+    if (in == codec_dbg_inputs) return;
+    XREG(0xD284) = 0x09u;
+    XREG(0xD286) = 0x09u;
+    XREG(0xD28D) = (XREG(0xD28D) & (uint8_t)~0x18u) | ((in & IN_LINE) ? 0x08u : 0x10u);
+    XREG(0xD28E) = (XREG(0xD28E) & (uint8_t)~0x03u) | (in ? 0x01u : 0x02u);
+    codec_dbg_inputs = in;
 }
 #else
 /*

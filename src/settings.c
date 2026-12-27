@@ -92,6 +92,9 @@ void settings_apply(void) {
 #ifdef HAS_CODEC
     if (cur[SETTING_OUT_LEVEL] != SETTINGS_UNSET) codec_set_out_level(cur[SETTING_OUT_LEVEL]);
 #endif
+#ifdef BOARD_MS2131S
+    if (cur[SETTING_LINE_IN] != SETTINGS_UNSET) codec_set_line_in(cur[SETTING_LINE_IN]);
+#endif
 }
 
 void settings_init(void) {

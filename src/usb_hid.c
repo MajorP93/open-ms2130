@@ -273,6 +273,7 @@ static __xdata uint8_t setup_pkt[8];
                                         * bit 5 = USB capture (neither = both); bit 6 = their audio too. Read back:
                                         * what is blanked now, and bit 7 = this chip has an HDMI OUT */
 #define HID_CFG_FAST_USB        0x0Cu  /* 1 = 320 MHz USB bus clock for 2560x1440 YUY2 with low latency, 0 = 250; from the next stream start */
+#define HID_CFG_LINE_IN         0x0Du  /* MS2131S with a codec: 1 = line-in jack mixed into the USB audio */
 #define HID_CFG_SAVED           0x80u
 #define HID_CFG_RESET_SAVED     0xFEu  /* set: clear every saved default; value = settings store state */
 
@@ -468,6 +469,7 @@ static void build_serial_from_uid(void) {
 
 static uint8_t read_sfr_by_addr(uint8_t addr) {
     switch (addr) {
+        case 0x80: return P0;
         case 0xA0: return P2;
         case 0xB0: return P3;
         case 0xC7: return SPI_CTRL2;
@@ -588,6 +590,14 @@ static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
             hid_resp_buf[3] = codec_dbg_present;
             return;
         case HID_CFG_SAVED | HID_CFG_OUT_LEVEL: field = SETTING_OUT_LEVEL; break;
+#endif
+#ifdef BOARD_MS2131S
+        case HID_CFG_LINE_IN:
+            if (set) codec_set_line_in(val);
+            hid_resp_buf[2] = codec_get_line_in();
+            hid_resp_buf[3] = codec_dbg_present;
+            return;
+        case HID_CFG_SAVED | HID_CFG_LINE_IN: field = SETTING_LINE_IN; break;
 #endif
 #ifndef BOARD_MS2130S
         case HID_CFG_SAVED | HID_CFG_LOW_LATENCY: field = SETTING_LOW_LATENCY; break;
