@@ -720,6 +720,7 @@ static uint8_t hdmirx_read_dc(void) {
     return (m >= 5u && m <= 7u) ? (uint8_t)(m - 4u) : 0u; /* 0 / 4 = no GCP / 24 bpp */
 }
 
+#ifndef BOARD_MS2130S   /* it does this in hdmirx_s_acquire() */
 /* Program the PHY for the current deep-colour mode. Called right after every
  * hdmirx_phy_tmds_lock(): changing 0x03 alone on a live link decodes too, but the CDR/EQ
  * then keeps whatever it trained on at the old rate. */
@@ -729,6 +730,7 @@ static void hdmirx_dc_apply(void) {
     /* 0x03 reads 0x0100 after reset in every mode seen (bit 8 only) */
     dwc_phy_i2c_write(0x03u, (uint16_t)(0x0100u | ((uint16_t)hdmi_dc << 5)));
 }
+#endif
 
 /* TMDS clock count -> pixels for the current deep-colour mode */
 static uint16_t hdmirx_dc_to_px(uint16_t v) {
@@ -813,6 +815,7 @@ static uint8_t hdmirx_clk_moved(uint16_t clk_rate) {
 #define S_RX_TIMING 1u   /* link programmed, waiting for the mode detector */
 #define S_RX_READY  2u   /* locked */
 #define S_READY_POLLS   2u   /* same size this many polls in a row */
+#define S_DC_POLLS      2u   /* polls with another colour depth that still count as no packet yet */
 #define S_TIMING_POLLS 10u   /* ~1 s without timing or with link errors: next equalizer setting */
 #define S_RETRY_POLLS  25u   /* 2.5 to 5 s between rounds while there is a clock but no timing */
 #define S_MD_READY 0x00001107uL
@@ -838,6 +841,10 @@ static void hdmirx_s_acquire(uint16_t clk_rate) {
     /* PHY channel setup differs above 200 MHz TMDS */
     uint16_t v = (clk_rate > 34125u) ? 0x4445u : 0x4444u;
 
+    /* Before the reset, which forgets the last General Control Packet. Read after it, the mode was always
+     * 8 bit, the next packet said otherwise, and a 10 or 12-bit link was set up again without end. */
+    hdmi_dc = hdmirx_read_dc();
+    hdmi_dc_polls = 0u;
     hdmi_dbg_phy_err = 0u;
     dwc_hdmi_mod32(HDMI_MISC_CTRL, 0x00000002uL, 0uL);
     dwc_hdmi_write32(HDMI_CORE_SW_RST, 0x100uL);
@@ -846,7 +853,7 @@ static void hdmirx_s_acquire(uint16_t clk_rate) {
     dwc_phy_i2c_write(0x72u, v);
     hdmirx_s_set_channels(s_eq[hdmi_dbg_eq]);
     dwc_hdmi_write32(HDMI_PHY_FS_HCNT, 0uL);
-    hdmirx_dc_apply();
+    dwc_phy_i2c_write(0x03u, (uint16_t)(0x0100u | ((uint16_t)hdmi_dc << 5)));
     dwc_hdmi_mod32(HDMI_VIDEO_CTRL, HDMI_VIDEO_MUTE_MASK, HDMI_VIDEO_UNMUTE);
     hdmirx_s_decoder_reset();
 
@@ -930,7 +937,7 @@ static void hdmirx_s_poll(void) {
         return;
     }
     if (hdmirx_clk_moved(clk_rate)
-        || (hdmirx_read_dc() != hdmi_dc ? ++hdmi_dc_polls : (hdmi_dc_polls = 0u)) >= 2u) {
+        || (hdmirx_read_dc() != hdmi_dc ? ++hdmi_dc_polls : (hdmi_dc_polls = 0u)) > S_DC_POLLS) {
         hdmi_dbg_eq = 0u;
         hdmi_s_tries = 0u;
         hdmirx_s_acquire(clk_rate);
