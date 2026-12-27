@@ -400,8 +400,8 @@ static void jpeg_buffer_setup(uint8_t fps) {
     XREG(0xF86C) = 0x25u;
     set8(0xF861u, 0x20u);
     set8(0xF04Cu, 0x04u);
-    set8(0xF861u, 0x01u);
-    set8(0xF86Bu, 0x80u);
+    /* Not on yet (0xF861 bit 0 reads, 0xF86B bit 7 writes): pipeline_start() does it once the SDRAM
+     * runs. On from here, the first JPEG of an unscaled 1440p60 came out cut and 3 more were lost. */
     set8(0xF004u, 0x10u);
     set8(0xF00Cu, 0x04u);
 }

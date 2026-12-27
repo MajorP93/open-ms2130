@@ -347,7 +347,7 @@ Measured on the card in [MS2130S.md](MS2130S.md) unless marked *stock* (taken fr
 * `0xF065` bit 0 and `0xF660` bit 0 = scaler locked to the input's lines, for the JPEG buffer; `0xF664` (16-bit) = offset between input and output in lines.
 * `0xF636` bits 5:3 / `0xF637` bits 2:0 = buffer format: `0`/`0` NV12 (with `0xF636` bit 6), `1`/`4` RGB24, `2`/`1` YUY2. RGB24 output: `0xF06D` bit 5 clear, `0xF06E` = `2`, `0xF136` bits 3:2 = `2`.
 * `0xFE80..0xFEBF`: chroma buffer for NV12, same layout as `0xF580`. `0xF5BF` = `7` ties it to the luma buffer. Writing it while streaming upsets the order of the frames until the next start.
-* `0xF860..0xF89F`: buffer for finished JPEGs, same layout; `0xF861` bit 3 and `0xF86B` bit 5 set = repeats frames, clear = drops them. `0xF141` = output period, `0xF145` = `62500`, `0xF149` = the difference, all in 150 MHz ticks (32-bit). `0xF14F` = `0` / `3` with the two modes. `0xF04C` bit 2 selects this path.
+* `0xF860..0xF89F`: buffer for finished JPEGs, same layout; `0xF861` bit 3 and `0xF86B` bit 5 set = repeats frames, clear = drops them. `0xF141` = output period, `0xF145` = `62500`, `0xF149` = the difference, all in 150 MHz ticks (32-bit). `0xF14F` = `0` / `3` with the two modes. `0xF861` bit 0 = read side on, `0xF86B` bit 7 = write side on: only once the SDRAM runs, or the first JPEG comes out cut (read side alone: 4 MB of stale memory). `0xF04C` bit 2 selects this path.
 * `0xF008` bit 2 = encoder clock of 300 MHz or more (*stock*). `0xD240..0xD25E` = table for 4:2:0 input, with `0xF007` bit 4 and `0xF006` bit 2 (*stock*, not tested).
 * `0xF638..0xF64F`, `0xF65A..0xF65D`: output timing, see `timing_configure()`.
 * `0xF620`: bit 0 = timing latch, clears at an output VSYNC.
