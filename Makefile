@@ -17,11 +17,19 @@ B = build-ms2130s
 BOARD_FLAGS = -DBOARD_MS2130S
 VERIFY = --verify-ms2130s
 XRAM_SIZE = 0xFC0
+S_TEMPLATE = MS2130S_TEMPLATE
 # above: the watchdog's record (src/watchdog.h) and the restart note (src/restart.h)
+else ifeq ($(BOARD),ms2131s)
+# The MS2130S firmware with its own product ID. HDMI OUT and the 3.5 mm output are not driven yet
+B = build-ms2131s
+BOARD_FLAGS = -DBOARD_MS2130S -DBOARD_MS2131S
+VERIFY = --verify-ms2130s
+XRAM_SIZE = 0xFC0
+S_TEMPLATE = MS2131S_TEMPLATE
 else ifeq ($(BOARD),ms2130)
 B = build
 else
-$(error Unsupported BOARD=$(BOARD). Choose ms2130, ms2131 or ms2130s)
+$(error Unsupported BOARD=$(BOARD). Choose ms2130, ms2131, ms2130s or ms2131s)
 endif
 
 CFLAGS = -mmcs51 --model-large --opt-code-size --std-c99 -Isrc -I$(B) $(BOARD_FLAGS)
@@ -32,7 +40,7 @@ SRCS = src/spi_flash.c src/main.c src/hw.c src/dwc3.c src/uvc.c src/video.c src/
 ifeq ($(BOARD),ms2131)
 SRCS += src/hdmitx.c src/codec.c
 endif
-ifeq ($(BOARD),ms2130s)
+ifdef S_TEMPLATE
 # Its own video driver instead of these. It enters its ROM loader with a reset (src/restart.c), so no reload.c
 SRCS := $(filter-out src/video.c src/video_clock.c src/video_want.c src/video_timing.c src/genlock.c,$(SRCS)) src/video_s.c src/flash_update.c src/restart.c
 else
@@ -116,9 +124,9 @@ $(B)/open_ms2130.ihx: $(RELS)
 	$(SDCC) $(LDFLAGS) $(RELS) -o $@
 
 $(B)/open_ms2130.bin: $(B)/open_ms2130.ihx tools/pack_fw.py
-ifeq ($(BOARD),ms2130s)
-	@test -n "$(MS2130S_TEMPLATE)" || { echo "Set MS2130S_TEMPLATE to a verified stock backup"; exit 1; }
-	$(PYTHON) tools/pack_fw.py --ms2130s-template "$(MS2130S_TEMPLATE)" $< $@
+ifdef S_TEMPLATE
+	@test -n "$($(S_TEMPLATE))" || { echo "Set $(S_TEMPLATE) to a verified stock backup"; exit 1; }
+	$(PYTHON) tools/pack_fw.py --ms2130s-template "$($(S_TEMPLATE))" $< $@
 else
 	$(PYTHON) tools/pack_fw.py $< $@
 endif
@@ -127,11 +135,11 @@ endif
 verify: $(B)/open_ms2130.bin
 	$(PYTHON) tools/pack_fw.py $(VERIFY) $(PACK_CHECK) $<
 
-ifeq ($(BOARD),ms2130s)
+ifdef S_TEMPLATE
 # Exercise the linked image without a stock header or physical hardware.
 .PHONY: test-boot
 test-boot: $(B)/open_ms2130.ihx
-	$(PYTHON) tests/ms2130s_boot.py $(B)
+	$(PYTHON) tests/ms2130s_boot.py $(B) $(BOARD)
 
 # Never reuse a header from an earlier build with a different template.
 $(B)/open_ms2130.bin: FORCE
@@ -264,7 +272,7 @@ GENERATED = raw/* outline.stamp *.rel *.asm *.lst *.rst *.sym open_ms2130.ihx op
             open-ms2130-flash open-ms2130-flash.exe settings_test audio_clock_test_ms2130 usb_hid_test usb_hid_test_ms2130 usb_hid_s_test uvc_test uvc_s_test \
             flash_tool_hid_test flash_select_test flash_win_select_test ctl_test
 clean:
-	rm -f $(foreach dir,build build-ms2131 build-ms2130s,$(addprefix $(dir)/,$(GENERATED)))
+	rm -f $(foreach dir,build build-ms2131 build-ms2130s build-ms2131s,$(addprefix $(dir)/,$(GENERATED)))
 
 .PHONY: all verify flash flash-tool flash-tool-win flash-test flash-select-test flash-win-select-test ctl ctl-win ctl-test ctl-win-test test clean FORCE
 FORCE:

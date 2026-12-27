@@ -18,7 +18,7 @@
 #define SENT_MAX 0x40000                /* above the longest flashread; the stick leaves USB there */
 static int sim_n = 1, sim_lists, sim_list_errors, n_sent;   /* errors: the next lists that fail */
 static int sim_duplicate_serial;
-static int sim_ms2130s;                 /* stick 1 is an MS2130S */
+static int sim_ms2130s;                 /* stick 1 is 1: an MS2130S, 2: an MS2131S */
 static int sim_ms2131;                  /* one-based device number, 0 for none */
 static const char *sim_maker;            /* NULL simulates a failed manufacturer read */
 static unsigned sim_locked;             /* bit n: stick n cannot be opened */
@@ -112,7 +112,7 @@ static int sim_desc(libusb_device *d, struct libusb_device_descriptor *dd) {
     }
     dd->idVendor = 0x345F; dd->idProduct = 0x2130; dd->iSerialNumber = 3;
     if (sim_ms2130s && (intptr_t)d == 1) {
-        dd->idProduct = 0x2132;
+        dd->idProduct = (uint16_t)(0x2131 + sim_ms2130s);
         dd->iManufacturer = 1;
     }
     if ((intptr_t)d == sim_ms2131) {
@@ -502,7 +502,9 @@ static void test_board_settings(void) {
     sim_unknown = 1u << 7;
     CHECK(messages("hdr on", "no HDR setting", &code) == 1 && code == 1);
     sim_ms2130s = 1; sim_maker = "open-ms2130";
-    CHECK(prints("status", "SDRAM ") == 0 && prints("status", "USB bus") == 0 && prints("json", "usb_bus_mhz") == 0);
+    for (; sim_ms2130s <= 2; sim_ms2130s++)
+        CHECK(prints("status", "SDRAM ") == 0 && prints("status", "USB bus") == 0 && prints("json", "usb_bus_mhz") == 0);
+    sim_ms2130s = 2;
     sim_unknown = 1u << 1 | 1u << 9 | 1u << 12;
     CHECK(messages("latency extreme --save", "does not have this setting", &code) == 1 && code == 1);
     CHECK(messages("latency", "does not have this setting", &code) == 1 && code == 1);
@@ -603,6 +605,8 @@ static void test_reload(void) {
         sim_back = BACK_ROM;
         CHECK(messages("restart --reload", "345f:0001", &code) == 1 && code == 1);
         CHECK(messages("restart --reload", "-b ms2130s IMAGE", &code) == 1 && code == 1);
+        sim_ms2130s = 2;
+        CHECK(messages("restart --reload", "-b ms2131s IMAGE", &code) == 1 && code == 1);
         sim_reload_result = 5;
         CHECK(messages("restart --reload", "try again", &code) == 1 && code == 1 && !sim_away && count(0, 0xA4, 1) == 20);
         sim_reload_result = 0; sim_ms2130s = 0;

@@ -95,7 +95,9 @@
 
 /* --- USB Descriptors (stored in 8051 CODE flash) --- */
 
-#if defined(BOARD_MS2130S)
+#if defined(BOARD_MS2131S)     /* it also has BOARD_MS2130S */
+#define USB_PID_LO 0x33
+#elif defined(BOARD_MS2130S)
 #define USB_PID_LO 0x32
 #elif defined(BOARD_MS2131)
 #define USB_PID_LO 0x31
@@ -156,7 +158,9 @@ static const __code uint8_t sample_rate_48k[3] = { 0x80, 0xBB, 0x00 }; /* 48000 
 static const __code uint8_t desc_str0[4] = { 4, 0x03, 0x09, 0x04 };
 /* The other strings are ASCII, ep0_send_str() makes UTF-16 of them */
 static const __code char str_manufacturer[] = "open-ms2130";
-#ifdef BOARD_MS2130S
+#if defined(BOARD_MS2131S)
+static const __code char str_product[] = "MS2131S Capture";
+#elif defined(BOARD_MS2130S)
 static const __code char str_product[] = "MS2130S Capture";
 #elif defined(BOARD_MS2131)
 static const __code char str_product[] = "MS2131 Capture"; /* many programs show it after the manufacturer's */

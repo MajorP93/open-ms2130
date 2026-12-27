@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * open-ms2130-flash: write, verify and back up MS2130 / MS2131 / MS2130S firmware over USB.
+ * open-ms2130-flash: write, verify and back up MS2130 / MS2131 / MS2130S / MS2131S firmware over USB.
  *
  * open-ms2130 has vendor requests that move whole flash pages (see ep0_vendor_request() in
  * src/usb_hid.c). Older versions, stock firmware and the mask ROM loaders only have the HID
@@ -51,9 +51,12 @@
 #define PID_ROM     0x2130
 #define PID_ROM_S   0x0001      /* that of an MS2130S: 345f:0001 */
 
+/* MS2130S and MS2131S: the same chip type and image format */
+static int is_s_pid(uint16_t pid) { return pid == 0x2132 || pid == 0x2133; }
+
 /* Is this the ROM loader of a card with that product ID? */
 static int is_rom_of(uint16_t pid, uint16_t v, uint16_t p) {
-    return pid == 0x2132 ? v == VID && p == PID_ROM_S : v == VID_ROM && p == PID_ROM;
+    return is_s_pid(pid) ? v == VID && p == PID_ROM_S : v == VID_ROM && p == PID_ROM;
 }
 #define HEADER_LEN  0x30u
 #define PAGE        256u
@@ -80,6 +83,7 @@ static const struct board boards[] = {
     { 0x2130, 0, "MS2130" },
     { 0x2131, 0, "MS2131" },
     { 0x2132, 1, "MS2130S" },
+    { 0x2133, 1, "MS2131S" },
 };
 #define NBOARDS (sizeof boards / sizeof *boards)
 
@@ -725,7 +729,8 @@ static int sfr_mod(uint8_t sfr, uint8_t clear, uint8_t set) {
     return r;
 }
 
-/* Hand the flash pins to the SPI controller, in the order ms213x_flash uses */
+/* Hand the flash pins to the SPI controller, in the order ms213x_flash uses. The stock MS2131S firmware leaves
+ * them disconnected (0xF01F = 0): every read is 0xFF until this */
 static int hid_setup(void) {
     int r = hid_set((uint8_t[8]){ 0xB6, 0xF0, 0x1F, 0x00 }, TIMEOUT);
     if (!r) r = sfr_mod(0xB0, 0x1C, 0x20);
@@ -870,13 +875,13 @@ static const struct board *check_target(const struct card *c, const struct image
     }
     if (!b) {
         fprintf(stderr, "REFUSED: the ROM loader does not say which board this is. Read the marking on the chip\n"
-                        "or the card's label, then name it with -b (%s).\n", c->s ? "ms2130s" : "ms2130 or ms2131");
+                        "or the card's label, then name it with -b (%s).\n", c->s ? "ms2130s or ms2131s" : "ms2130 or ms2131");
         return NULL;
     }
     if (c->s != b->s || m->s != b->s || (ib && ib != b)) {
         fprintf(stderr, "REFUSED: the image is for the %s, the card is an %s. Nothing was written.\n",
-                ib ? ib->name : m->s ? "MS2130S" : "MS2130 or MS2131",
-                c->s != b->s ? c->s ? "MS2130S" : "MS2130 or MS2131" : b->name);
+                ib ? ib->name : m->s ? "MS2130S or MS2131S" : "MS2130 or MS2131",
+                c->s != b->s ? c->s ? "MS2130S or MS2131S" : "MS2130 or MS2131" : b->name);
         return NULL;
     }
     if (!ib && !forced) {
@@ -948,7 +953,7 @@ static int start_image(const struct image *m, uint16_t pid) {
     uint8_t v[8];
     int same_before, same, roms_before, roms, left = !LEFT_BY_LISTING, r = 0;
 
-    const int s = pid == 0x2132;
+    const int s = is_s_pid(pid);
 
     if (!card.board || card.board->pid != pid || (!s && !image_has_catch(m))
         || !(HID_ONLY ? card_open_fw : fast_state() >= 0)) return 1;
@@ -978,7 +983,7 @@ static int start_image(const struct image *m, uint16_t pid) {
             if (roms > roms_before) {
                 printf("The card came back as the ROM loader (%s): its loader did not accept the image.\n"
                        "Run this again with -b %s. No replug is needed for that.\n", s ? "345f:0001" : "534d:2130",
-                       s ? "ms2130s" : pid == 0x2131 ? "ms2131" : "ms2130");
+                       pid == 0x2133 ? "ms2131s" : s ? "ms2130s" : pid == 0x2131 ? "ms2131" : "ms2130");
                 return -1;
             }
         }
@@ -999,16 +1004,16 @@ static int start_image(const struct image *m, uint16_t pid) {
  * number than the loader, so the card is back when the loader has gone and one more MS2130S is listed.
  * Returns as start_image().
  */
-static int start_from_rom(void) {
+static int start_from_rom(uint16_t pid) {
     int roms_before, roms, before, left = 0;
 
-    if (scan_cards(0x2132, &roms_before) < 0 || roms_before < 1) return 1;
+    if (scan_cards(pid, &roms_before) < 0 || roms_before < 1) return 1;
     before = listed;
     if (hid_set((uint8_t[8]){ 0xC6, 0xFA, 0 }, TIMEOUT)) return 1;
     (void)hid_set((uint8_t[8]){ 0xC6, 0xFE, 1 }, STEP_TIMEOUT);     /* no answer: the reset comes first */
     release_card();
     for (int i = 0; i < BACK_STEPS; i++) {
-        if (scan_cards(0x2132, &roms) >= 0) {
+        if (scan_cards(pid, &roms) >= 0) {
             if (roms < roms_before) left = 1;
             if (left && listed > before) return 0;
         }
@@ -1025,8 +1030,8 @@ static void usage(void) {
          "open-ms2130-flash [options] -v IMAGE  only compare the flash with an image\n"
          "open-ms2130-flash [options] -r FILE   save the firmware region to a new file\n"
          "  -s SERIAL  choose a card\n"
-         "  -b BOARD   ms2130, ms2131 or ms2130s: what the card really is. Needed for a card in\n"
-         "             the ROM loader, or one that got the firmware of another board\n"
+         "  -b BOARD   ms2130, ms2131, ms2130s or ms2131s: what the card really is. Needed for a card\n"
+         "             in the ROM loader, or one that got the firmware of another board\n"
          "  -c         use the slow HID protocol even if the card has the fast one\n"
          "  -n         do not start the new firmware: it starts at the next replug. Without -n a\n"
          "             card that runs open-ms2130 with the reload command starts it right away;\n"
@@ -1082,6 +1087,12 @@ int main(int argc, char **argv) {
     if (!out && !verify_only) fprintf(stderr, "Write %.1f s, ", t1 - t0);
     fprintf(stderr, "read %.1f s\n", now() - t1);
     if (out) {
+        unsigned used = 0;
+        while (used < len && got[used] == 0xFF) used++;
+        if (used == len) {
+            fprintf(stderr, "The flash reads as empty (FF everywhere), so this would not be a backup. Nothing was saved.\n");
+            goto done;
+        }
         FILE *f = create_new(out);
         if (!f) { perror(out); goto done; }
         size_t n = fwrite(got, 1, len, f);
@@ -1095,7 +1106,7 @@ int main(int argc, char **argv) {
             puts("Verified: the flash matches the image");
             r = 0;
             if (!verify_only) {
-                int started = no_start ? 1 : !card.board && card.s ? start_from_rom() : start_image(&img, target->pid);
+                int started = no_start ? 1 : !card.board && card.s ? start_from_rom(target->pid) : start_image(&img, target->pid);
                 if (started == 0) puts("The card restarted and runs the new firmware");
                 else if (started > 0) puts("Unplug and replug the card to start it");
                 else r = 1;

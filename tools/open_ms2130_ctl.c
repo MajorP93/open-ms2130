@@ -42,6 +42,7 @@
 
 #define VID 0x345f
 #define PID 0x2130
+#define PID_MS2131S 0x2133 /* make BOARD=ms2131s; the same for its stock firmware */
 #define PID_MS2130S 0x2132 /* make BOARD=ms2130s; the stock MS2130S firmware uses this ID too */
 #define PID_MS2131 0x2131  /* make BOARD=ms2131; the stock MS2131 firmware uses this ID too */
 #define HID_IF 4
@@ -58,6 +59,8 @@
 #define VID_ROM 0x534d           /* the mask ROM's own USB device, which a card with an invalid image starts as */
 #define PID_ROM 0x2130
 #define PID_ROM_S 0x0001         /* that of an MS2130S: 345f:0001 */
+/* The MS2130S and MS2131S run the same firmware, apart from the product ID */
+#define is_s_pid(p) ((p) == PID_MS2130S || (p) == PID_MS2131S)
 #define CFG_LOW_LATENCY 0x01   /* 0 = tearfree, 1 = low, protocol >= 20: 2 = extreme */
 #define CFG_PILLARBOX 0x02
 #define CFG_FORCE_USB2 0x03 /* live = this boot's link mode (read-only); saved = next boot */
@@ -130,7 +133,7 @@ static char dev_serial[64]; /* iSerial of the opened stick: how `restart --reloa
 static uint16_t dev_pid;    /* its product ID: which board to name when it comes back as the ROM loader */
 
 static int is_rom_of_dev(uint16_t v, uint16_t p) {
-    return dev_pid == PID_MS2130S ? v == VID && p == PID_ROM_S : v == VID_ROM && p == PID_ROM;
+    return is_s_pid(dev_pid) ? v == VID && p == PID_ROM_S : v == VID_ROM && p == PID_ROM;
 }
 
 static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
@@ -426,7 +429,7 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         HIDD_ATTRIBUTES a;
         a.Size = sizeof(a);
         if (h == INVALID_HANDLE_VALUE || !HidD_GetAttributes(h, &a) || a.VendorID != VID
-            || (a.ProductID != PID && a.ProductID != PID_MS2131 && a.ProductID != PID_MS2130S)) {
+            || (a.ProductID != PID && a.ProductID != PID_MS2131 && !is_s_pid(a.ProductID))) {
             if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
             free(d);
             continue;
@@ -579,7 +582,7 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         libusb_device_handle *h;
         char sn[64] = "";
         if (libusb_get_device_descriptor(list[i], &dd) != 0 || dd.idVendor != VID
-            || (dd.idProduct != PID && dd.idProduct != PID_MS2131 && dd.idProduct != PID_MS2130S))
+            || (dd.idProduct != PID && dd.idProduct != PID_MS2131 && !is_s_pid(dd.idProduct)))
             continue;
         if (libusb_open(list[i], &h) != 0) {
             /* Counted as attached, so that it makes "several"; else its message comes below */
@@ -1066,7 +1069,7 @@ static int reload_cmd(void) {
     for (i = 0; i < RELOAD_READY_TRIES; i++) {
         if ((r = hid_xfer(cmd, resp, 1000)) < 0) return r;
         if (resp[0] != OP_RELOAD || resp[1] != 1) return 1;
-        if (dev_pid != PID_MS2130S || resp[2] != 5) break;
+        if (!is_s_pid(dev_pid) || resp[2] != 5) break;
         sleep_ms(500);
     }
     if (resp[2] != 0) {
@@ -1076,7 +1079,7 @@ static int reload_cmd(void) {
                 : resp[2] == 4 ? "Refused: the image in the flash cannot be started this way (it lacks the code at\n"
                                  "0xF6E3 that a reload needs, like releases before this feature).\n"
                                  "Unplug and replug the card to start it."
-                : resp[2] == 5 && dev_pid == PID_MS2130S ?
+                : resp[2] == 5 && is_s_pid(dev_pid) ?
                                  "Refused: the firmware has not finished writing its flash header back after its\n"
                                  "start. Nothing was restarted. Leave the card plugged in and try again."
                 : resp[2] == 5 ? "Refused: the chip is not in the state for a reload (0xFF10 is not 2).\n"
@@ -1084,7 +1087,7 @@ static int reload_cmd(void) {
                 : "Refused by the firmware. Unplug and replug the card to start a new image.");
         return 3;
     }
-    if (dev_pid == PID_MS2130S) sleep_ms(1000);     /* as in restart_cmd() */
+    if (is_s_pid(dev_pid)) sleep_ms(1000);     /* as in restart_cmd() */
     for (i = 0, r = 0; i < RELOAD_LEAVE_STEPS && !hid_gone(r); i++) {
         sleep_ms(RELOAD_STEP_MS);
         r = read_page(0, d);
@@ -1108,8 +1111,8 @@ static int reload_cmd(void) {
                             "in the flash (wrong checksum?). Write an image now with\n"
                             "  open-ms2130-flash -b %s IMAGE\n"
                             "No replug is needed for that.\n",
-                    dev_pid == PID_MS2130S ? VID : VID_ROM, dev_pid == PID_MS2130S ? PID_ROM_S : PID_ROM,
-                    dev_pid == PID_MS2130S ? "ms2130s" : dev_pid == PID_MS2131 ? "ms2131" : "ms2130");
+                    is_s_pid(dev_pid) ? VID : VID_ROM, is_s_pid(dev_pid) ? PID_ROM_S : PID_ROM,
+                    dev_pid == PID_MS2131S ? "ms2131s" : dev_pid == PID_MS2130S ? "ms2130s" : dev_pid == PID_MS2131 ? "ms2131" : "ms2130");
             return 3;
         }
         sleep_ms(RELOAD_STEP_MS);
@@ -1500,13 +1503,13 @@ static void print_status(const status_t *s) {
         printf("Bandwidth  : not measured for MJPEG on this board\n");
     }
     printf("FRC mode   : %s\n", latency_name(s));
-    if (s->proto >= 16 && dev_pid != PID_MS2130S) {           /* that one has no choice of clocks */
+    if (s->proto >= 16 && !is_s_pid(dev_pid)) {           /* that one has no choice of clocks */
         printf("SDRAM      : %s MHz, %s\n", sdram_mhz[s->sdram_clock & 7u],
                (s->sdram_clock & 0x80u) ? "282 MHz test at boot passed"
                : (s->sdram_clock & 0x40u) ? "282 MHz test at boot failed (stays at 210)"
                                           : "not tested for 282 MHz (fast-sdram off at boot)");
     }
-    if (s->proto >= 20 && dev_pid != PID_MS2130S)
+    if (s->proto >= 20 && !is_s_pid(dev_pid))
         printf("USB bus    : %s MHz\n", usb_mhz[s->usb_fast & 3u]);
     if (s->proto >= 6)
         printf("EDID       : %s%s%s\n", edid_src_name(s->edid_flags & 3),
@@ -1579,7 +1582,7 @@ static void print_json(const status_t *s) {
                sdram_mhz[s->sdram_clock & 7u][0] == '?' ? "null" : sdram_mhz[s->sdram_clock & 7u],
                (s->sdram_clock & 0x40u) ? "true" : "false",
                (s->sdram_clock & 0x80u) ? "true" : "false");
-    if (s->proto >= 20 && dev_pid != PID_MS2130S)
+    if (s->proto >= 20 && !is_s_pid(dev_pid))
         printf("\"usb_bus_mhz\":%s,", s->usb_fast < 3u ? usb_mhz[s->usb_fast] : "null");
     if (s->proto >= 6)
         printf("\"edid\":{\"live\":\"%s\",\"saved\":%s,\"hpd_pulse\":%s},",
