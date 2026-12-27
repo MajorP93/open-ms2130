@@ -36,17 +36,26 @@ uint8_t spi_flash_is_filled(const uint8_t *buf, uint8_t len, uint8_t v) {
     return 1u;
 }
 
-/* --- stand-ins for the setters settings_apply() calls (not tested here) --- */
-void video_set_latency(uint8_t v) { (void)v; }
-void video_set_fit(uint8_t v) { (void)v; }
-void video_set_first_copy(uint8_t v) { (void)v; }
-void video_set_fast_usb(uint8_t v) { (void)v; }
-void uvc_set_pillarbox(uint8_t v) { (void)v; }
-void hdmirx_set_hpd_policy(uint8_t v) { (void)v; }
-void hdmitx_set_hdr(uint8_t v) { (void)v; }
-void codec_set_out_level(uint8_t v) { (void)v; }
+/* --- stand-ins for the setters settings_apply() calls: the value each one got, NOT_SET = not called --- */
+#define NOT_SET 0xEEu
+static uint8_t set_latency, set_fit, set_first_copy, set_fast_usb, set_pillarbox, set_hpd, set_hdr, set_level;
+void video_set_latency(uint8_t v) { set_latency = v; }
+void video_set_fit(uint8_t v) { set_fit = v; }
+void video_set_first_copy(uint8_t v) { set_first_copy = v; }
+void video_set_fast_usb(uint8_t v) { set_fast_usb = v; }
+void uvc_set_pillarbox(uint8_t v) { set_pillarbox = v; }
+void hdmirx_set_hpd_policy(uint8_t v) { set_hpd = v; }
+void hdmitx_set_hdr(uint8_t v) { set_hdr = v; }
+void codec_set_out_level(uint8_t v) { set_level = v; }
 
 #include "../src/settings.c"
+
+/* The output level is the one field that isn't a boolean, and only where there is a codec */
+#ifdef BOARD_MS2131
+#define LEVEL_60 0x60
+#else
+#define LEVEL_60 1
+#endif
 
 /* A new, blank card */
 static void blank(void) {
@@ -73,7 +82,7 @@ static void test_save_and_load(void) {
     CHECK(settings_set(SETTING_OUT_LEVEL, 0x60) == SETTINGS_OK);
     settings_init();
     CHECK(settings_state() == SETTINGS_ST_LOADED && settings_slots_used() == 2);
-    CHECK(settings_get(SETTING_PILLARBOX) == 0 && settings_get(SETTING_OUT_LEVEL) == 0x60);
+    CHECK(settings_get(SETTING_PILLARBOX) == 0 && settings_get(SETTING_OUT_LEVEL) == LEVEL_60);
     CHECK(settings_get(SETTING_FIT) == SETTINGS_UNSET);
     CHECK(settings_reset() == SETTINGS_OK);
     settings_init();
@@ -121,13 +130,13 @@ static void test_failed_set_after_erase(void) {
     CHECK(settings_set(SETTING_OUT_LEVEL, 0x60) == SETTINGS_OK);
     no_program = 1;
     CHECK(settings_set(SETTING_PILLARBOX, 0) == SETTINGS_ERR_WRITE && erases == 1);
-    CHECK(settings_get(SETTING_FORCE_USB2) == 1 && settings_get(SETTING_OUT_LEVEL) == 0x60);
+    CHECK(settings_get(SETTING_FORCE_USB2) == 1 && settings_get(SETTING_OUT_LEVEL) == LEVEL_60);
     CHECK(settings_get(SETTING_PILLARBOX) == SETTINGS_UNSET);
     no_program = 0;
     CHECK(settings_set(SETTING_PILLARBOX, 0) == SETTINGS_OK);
     settings_init();
     CHECK(settings_get(SETTING_PILLARBOX) == 0);
-    CHECK(settings_get(SETTING_FORCE_USB2) == 1 && settings_get(SETTING_OUT_LEVEL) == 0x60);
+    CHECK(settings_get(SETTING_FORCE_USB2) == 1 && settings_get(SETTING_OUT_LEVEL) == LEVEL_60);
 }
 
 /* After such a failure a save of a value the card already has is no shortcut: it writes */
@@ -203,8 +212,43 @@ static void test_latency_values(void) {
     CHECK(settings_set(SETTING_LOW_LATENCY, 0) == SETTINGS_OK && settings_get(SETTING_LOW_LATENCY) == 0);
 }
 
+/* settings_apply() at boot: every saved field reaches its setter with the saved value, and one that isn't
+   saved leaves the firmware's default alone. fast-sdram has no setter: video_init() reads it for the boot test */
+static void apply(void) {
+    set_latency = set_fit = set_first_copy = set_fast_usb = set_pillarbox = set_hpd = set_hdr = set_level = NOT_SET;
+    settings_init();
+    settings_apply();
+}
+static void test_apply(void) {
+    blank();
+    apply();
+    CHECK(set_latency == NOT_SET && set_fit == NOT_SET && set_first_copy == NOT_SET && set_fast_usb == NOT_SET);
+    CHECK(set_pillarbox == NOT_SET && set_hdr == NOT_SET && set_level == NOT_SET);
+    CHECK(set_hpd == HDMI_HPD_ALWAYS);                      /* always set: unset means always high */
+
+    CHECK(settings_set(SETTING_FAST_USB, 1) == SETTINGS_OK);
+    apply();
+    CHECK(set_fast_usb == 1 && set_latency == NOT_SET && set_first_copy == NOT_SET && set_fit == NOT_SET);
+    CHECK(settings_set(SETTING_FAST_USB, 0) == SETTINGS_OK && settings_set(SETTING_LOW_LATENCY, 2) == SETTINGS_OK);
+    apply();
+    CHECK(set_fast_usb == 0 && set_latency == 2);           /* extreme arrives as 2, not as "on" */
+    CHECK(settings_set(SETTING_LOW_LATENCY, 0) == SETTINGS_OK && settings_set(SETTING_FIRST_COPY, 0) == SETTINGS_OK);
+    CHECK(settings_set(SETTING_FIT, 0) == SETTINGS_OK && settings_set(SETTING_PILLARBOX, 1) == SETTINGS_OK);
+    CHECK(settings_set(SETTING_HPD_ON_STREAM, 1) == SETTINGS_OK && settings_set(SETTING_FAST_SDRAM, 1) == SETTINGS_OK);
+    CHECK(settings_set(SETTING_HDR, 1) == SETTINGS_OK && settings_set(SETTING_OUT_LEVEL, 0x60) == SETTINGS_OK);
+    apply();
+    CHECK(set_latency == 0 && set_first_copy == 0 && set_fit == 0 && set_pillarbox == 1 && set_fast_usb == 0);
+    CHECK(set_hpd == HDMI_HPD_ON_STREAM);
+#ifdef BOARD_MS2131
+    CHECK(set_hdr == 1 && set_level == 0x60);
+#else   /* no HDMI OUT and no codec */
+    CHECK(set_hdr == NOT_SET && set_level == NOT_SET);
+#endif
+}
+
 int main(void) {
     test_latency_values();
+    test_apply();
     test_save_and_load();
     test_failed_set();
     test_failed_reset();

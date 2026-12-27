@@ -20,6 +20,7 @@ __xdata uint8_t dwc3_forced_hs;
  * pass: SDCC needs ~100 instructions to put the four bytes of a read together.
  * SDCC's calling convention: addr in DPTR, val in XDATA (PARM_2), a uint32_t is returned in A:B:DPH:DPL.
  */
+#ifndef DWC3_TEST /* tests/dwc3_test.c simulates the core */
 uint32_t dwc3_reg_read(uint16_t addr) __naked {
     (void)addr;
     __asm
@@ -99,6 +100,7 @@ void dwc3_mem_write32(uint16_t addr, uint32_t val) __naked {
         ret
     __endasm;
 }
+#endif
 
 /* DSTS.SOFFN: the USB time in 125 us microframes, 14 bits */
 uint16_t dwc3_uframe(void) {

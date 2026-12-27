@@ -266,6 +266,7 @@ static void par_place(void) {
 
 /* PAR_N bytes from USB SRAM, every par_pitch-th from par_src, to XDATA par_dst (~0.2 ms; C would take
  * several times that, and the line is only there for ~0.6 ms) */
+#ifndef GENLOCK_TEST /* tests/genlock_test.c reads its simulated SRAM in C */
 static void par_sample(void) __naked {
     __asm
         mov     dptr,#_par_src
@@ -310,6 +311,7 @@ static void par_sample(void) __naked {
         ret
     __endasm;
 }
+#endif
 
 /* A comparison is complete */
 static void par_eval(void) {
