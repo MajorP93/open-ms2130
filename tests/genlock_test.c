@@ -148,6 +148,8 @@ static const stream_t M_1080P25_OF_50 = { 1920, 1080, 2, 2870, 2230, 480000uL };
 static const stream_t M_720P60_OF_120 = { 1280, 720, 2, 1766, 1510, 200000uL };      /* 60.00 */
 static const stream_t M_720P50_OF_100 = { 1280, 720, 2, 2122, 1508, 240000uL };      /* 50.00 */
 static const stream_t M_1080P60 = { 1920, 1080, 2, 2396, 1113, 400000uL };           /* 60.00 */
+static const stream_t M_1080P10_OF_60 = { 1920, 1080, 15, 2662, 1127, 400000uL };    /* 10.00, read at 30 MHz */
+static const stream_t M_720P10_OF_60 = { 1280, 720, 35, 1766, 755, 400000uL };       /* 10.00, read at 13.3 MHz */
 static const stream_t M_1440P30_OF_60 = { 2560, 1440, 3, 2636, 1519, 400331uL };     /* 29.97, read at 120 MHz */
 static const stream_t M_1440P30 = { 2560, 1440, 3, 2636, 1519, 800662uL };           /* the same from a 30 Hz input */
 static const stream_t M_1440P60 = { 2560, 1440, 1, 2703, 1481, 400331uL };           /* 59.95, read at 240 MHz */
@@ -297,6 +299,18 @@ static void test_target(void) {
     gl_setup();
     CHECK(near(gl_dbg_tgt, expect_target(1440, 50.0 + 100.0), 4.0));
     CHECK(in_line() * 1440.0 - out_line() * 1440.0 > 400.0);
+    /* 10 fps: the read takes 80 ms longer than the write, more than the 64 ms a 16-bit difference holds. Taken for
+     * a write that takes longer, it put the target 46 ms behind the input and the output never locked (#83) */
+    defaults(&M_1080P10_OF_60); match_n = 6; frc_low_latency = 0; in = &IN_1080P60;
+    CHECK(out_line() * 1080.0 - in_line() * 1080.0 > 32768.0);
+    gl_setup();
+    CHECK(near(gl_dbg_tgt, expect_target(1080, 50.0), 3.0));
+    CHECK(gl_dbg_tgt > -520 && gl_dbg_tgt < -440);          /* ~0.9 ms before it: 20 slow output lines */
+    defaults(&M_720P10_OF_60); match_n = 6; frc_low_latency = 0; in = &IN_1080P60;
+    CHECK(out_line() * 720.0 - in_line() * 1080.0 > 32768.0);
+    gl_setup();
+    CHECK(near(gl_dbg_tgt, expect_target(720, 50.0), 3.0));
+    CHECK(gl_dbg_tgt > -960 && gl_dbg_tgt < -880);          /* ~1.8 ms: 20 lines of 132 us */
     /* nothing known of the input, or a blanking that can't be: a 16th of the period */
     defaults(&M_1080P60); match_n = 1;
     gl_setup();
