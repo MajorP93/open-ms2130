@@ -218,7 +218,7 @@ ctl-win-test: tests/ctl_win_test.c tools/open_ms2130_ctl.c tools/host_common.h |
 	$(WINE) $(B)/ctl_win_test.exe
 
 # Host-side test of the HDMI OUT hot-plug / EDID code with simulated registers
-TEST_CC = $(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= -D__data= '-D__interrupt(n)=' -D__naked= -DBOARD_MS2131 -Isrc
+TEST_CC = $(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= -D__data= '-D__interrupt(n)=' -D__naked= -D__bit=_Bool -DBOARD_MS2131 -Isrc
 test: $(wildcard tests/*_test.c) tests/nosig_check.py tests/pack_fw_test.py tools/pack_fw.py tests/test_ms2130s.py tools/nosig_jpeg.py $(wildcard src/*.c) $(wildcard src/*.h) | $(B)
 	$(PYTHON) -m unittest discover -s tests -p 'test_*.py'
 	$(TEST_CC) tests/hdmitx_test.c -o $(B)/hdmitx_test
