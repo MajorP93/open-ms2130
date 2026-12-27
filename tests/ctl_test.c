@@ -18,6 +18,7 @@
 #define SENT_MAX 0x40000                /* above the longest flashread; the stick leaves USB there */
 static int sim_n = 1, sim_lists, sim_list_errors, n_sent;   /* errors: the next lists that fail */
 static int sim_duplicate_serial;
+static unsigned sim_no_serial;          /* bit n: stick n's serial number cannot be read */
 static int sim_ms2130s;                 /* stick 1 is an MS2130S */
 static int sim_ms2131;                  /* one-based device number, 0 for none */
 static const char *sim_maker;            /* NULL simulates a failed manufacturer read */
@@ -128,6 +129,7 @@ static int sim_open(libusb_device *d, libusb_device_handle **h) {
 }
 static int sim_string(libusb_device_handle *h, uint8_t i, unsigned char *b, int n) {
     if (i == 1) return sim_maker ? snprintf((char *)b, (size_t)n, "%s", sim_maker) : LIBUSB_ERROR_IO;
+    if (sim_no_serial >> ((int)(intptr_t)h - 1) & 1) return LIBUSB_ERROR_IO;
     if (sim_duplicate_serial) return snprintf((char *)b, (size_t)n, "00000001");
     return snprintf((char *)b, (size_t)n, "SIM%d", (int)(intptr_t)h - 1);
 }
@@ -196,6 +198,8 @@ static long file_size(void) {
     return n;
 }
 
+static int messages(const char *line, const char *text, int *code);
+
 static void test_several_sticks(void) {
     sim_n = 2;
     /* No choice: nothing is sent, also not by the forms that only show */
@@ -228,7 +232,28 @@ static void test_several_sticks(void) {
     CHECK(run("-s 00000001 settings reset") == 1 && n_sent == 0);
     CHECK(run("-s 00000001 status") == 1 && n_sent == 0);
     CHECK(run("-i 1 settings reset") == 0 && count(1, 0xA2, 0xFE) == 1 && count(0, -1, -1) == 0);
+    /* The same serial with the other stick unreadable: it may be a second one, so -s still does not choose */
+    for (unsigned which = 1; which <= 2; which++) {
+        int code;
+        sim_locked = which;                             /* it cannot be opened */
+        CHECK(messages("-s 00000001 settings reset", "could not be read", &code) == 1 && code == 1 && n_sent == 0);
+        CHECK(run("-s 00000001 status") == 1 && n_sent == 0);
+        CHECK(run("-i 0 settings reset") == 0 && count(which == 1 ? 1 : 0, 0xA2, 0xFE) == 1);   /* the one that opens */
+        sim_locked = 0;
+        sim_no_serial = which;                          /* its serial number cannot be read */
+        CHECK(messages("-s 00000001 settings reset", "could not be read", &code) == 1 && code == 1 && n_sent == 0);
+        CHECK(run("-s 00000001 status") == 1 && n_sent == 0);
+        CHECK(run("-i 1 settings reset") == 0 && count(1, 0xA2, 0xFE) == 1 && count(0, -1, -1) == 0);
+        sim_no_serial = 0;
+    }
     sim_duplicate_serial = 0;
+    /* A serial of its own is no fallback serial: an unreadable other stick cannot be that one */
+    sim_locked = 1;
+    CHECK(run("-s SIM1 settings reset") == 0 && count(1, 0xA2, 0xFE) == 1 && count(0, -1, -1) == 0);
+    sim_locked = 0;
+    sim_no_serial = 1;
+    CHECK(run("-s SIM1 settings reset") == 0 && count(1, 0xA2, 0xFE) == 1 && count(0, -1, -1) == 0);
+    sim_no_serial = 0;
     /* A choice after the command is not dropped without a word, nor is anything else */
     CHECK(run("status -s SIM1") == 1 && n_sent == 0);
     CHECK(run("json -i 1") == 1 && n_sent == 0);
