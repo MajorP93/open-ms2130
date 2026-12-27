@@ -6,7 +6,7 @@
  * works while UVC video / UAC audio are streaming. Build: `make ctl`.
  *
  *   open-ms2130-ctl [-s SERIAL | -i INDEX] [status|watch [ms]|json|list|flash|version|
- *                   latency [low|tearfree|extreme] [--save]|pillarbox [on|off] [--save]|settings [reset]|
+ *                   latency [low|tearfree|extreme] [--save]|pillarbox [on|off|native] [--save]|settings [reset]|
  *                   usb2 [on|off]|hpd [always|on-stream] [--save]|fit [on|off] [--save]|
  *                   first-copy [on|off] [--save]|fast-sdram [on|off] [--save]|
  *                   fast-usb [on|off] [--save]|
@@ -126,6 +126,9 @@ typedef struct {
      * stored SDRAM width, unfitted SDRAM load (Mpx/s), raw input size and htot */
     uint8_t in_state, fit_flags;
     uint16_t mem_w, sdram_load, raw_w, raw_h, in_htot;
+    /* protocol >= 22: the picture in the UVC frame (MS2130/MS2131): size, b0 at (0, 0) / b1 1:1, layout setting */
+    uint16_t disp_w, disp_h;
+    uint8_t layout_flags, layout;
 } status_t;
 
 static const char *edid_src_name(uint8_t src);
@@ -779,6 +782,12 @@ static const char *saved_name(uint8_t v, const char *on, const char *off) {
     return v == SAVED_UNSET ? "not saved (built-in default)" : v ? on : off;
 }
 
+#define PB_ON_DESC "on (pillarbox/letterbox)"
+#define PB_OFF_DESC "off (stretch)"
+#define PB_NATIVE_DESC "native (1:1 in the top-left corner; larger inputs fitted there)"
+static const char *layout_name(uint8_t v) {
+    return v == 2 ? "native" : v ? "pillarbox" : "stretch";
+}
 #define LAT_LOW_DESC "low (single-buffer, can tear)"
 #define LAT_TF_DESC "tearfree (double-buffer)"
 #define LAT_EX_DESC "extreme (low, with first-copy, fast-sdram and fast-usb on)"
@@ -1024,6 +1033,48 @@ static int latency_cmd(int argc, char **argv, int argi) {
     return 0;
 }
 
+/* pillarbox [on|off|native] [--save]: the picture's layout in the UVC frame (native: protocol >= 22) */
+static int pillarbox_cmd(int argc, char **argv, int argi) {
+    static const char *const words[3] = { "off", "on", "native" };
+    status_t s;
+    int save = 0, val = -1, r;
+    uint8_t v = 0, sv = SAVED_UNSET;
+    for (int i = argi; i < argc; i++) {
+        int k = 0;
+        if (strcmp(argv[i], "--save") == 0) { save = 1; continue; }
+        while (k < 3 && strcmp(argv[i], words[k]) != 0) k++;
+        if (k == 3 || val >= 0) return 2;
+        val = k;
+    }
+    if (val == 2) {
+        if (dev_pid == PID_MS2130S) {
+            fprintf(stderr, "The MS2130S does not support native layout\n");
+            return 3;
+        }
+        if ((r = read_status(&s)) != 0) return r;
+        if (s.proto < 22) {
+            fprintf(stderr, "Firmware status protocol %u has no native layout (needs >= 22)\n", s.proto);
+            return 3;
+        }
+    }
+    r = config_op(CFG_PILLARBOX, val >= 0, (uint8_t)(val > 0 ? val : 0), &v);
+    if (r != 0) return r == 1 ? no_setting(CFG_PILLARBOX) : r;
+    if (val == 2 && v != 2) {
+        fprintf(stderr, "This board has no native layout (MS2130/MS2131 only); now: %s\n", layout_name(v));
+        return 3;
+    }
+    if (save) {
+        if ((r = config_op(CFG_PILLARBOX | CFG_SAVED, 1, v, &sv)) != 0) return r;
+    } else if ((r = config_op(CFG_PILLARBOX | CFG_SAVED, 0, 0, &sv)) == 1) {
+        sv = SAVED_UNSET; /* firmware predates the settings store */
+    } else if (r != 0) {
+        return r;
+    }
+    printf("live : %s\n", v == 2 ? PB_NATIVE_DESC : v ? PB_ON_DESC : PB_OFF_DESC);
+    printf("saved: %s\n", sv == 2 ? PB_NATIVE_DESC : saved_name(sv, PB_ON_DESC, PB_OFF_DESC));
+    return 0;
+}
+
 /*
  * usb2: force the stick to connect at USB 2.0 High-Speed (for testing the High-Speed path on
  * a USB 3.0 port). Saved in flash, applied at the next replug; "settings reset" clears it.
@@ -1216,7 +1267,7 @@ static int settings_cmd(int argc, char **argv, int argi) {
     printf("Store      : %s, %u/256 records used, flash 2^%u bytes\n",
            d[0] < 3 ? st[d[0]] : "?", le16(d + 1), d[5]);
     printf("latency    : %s\n", latency_saved(d[3]));
-    printf("pillarbox  : %s\n", saved_name(d[4], "on (pillarbox/letterbox)", "off (stretch)"));
+    printf("pillarbox  : %s\n", d[4] == 2 ? PB_NATIVE_DESC : saved_name(d[4], PB_ON_DESC, PB_OFF_DESC));
     if ((r = config_op((uint8_t)(CFG_FORCE_USB2 | CFG_SAVED), 0, 0, &v)) == 0)
         printf("usb2       : %s\n", saved_name(v, "on (force USB 2.0 High-Speed)", "off (SuperSpeed capable)"));
     else if (r < 0) return r;
@@ -1376,8 +1427,14 @@ static int read_status(status_t *s) {
         if ((r = read_page(17, d)) != 0) return r;
         for (int i = 0; i < 3; i++) s->link_err[i] = le16(d + 2 * i);
     }
+    s->layout = (s->flags & 0x80) ? 1 : 0;
+    if (s->proto >= 22 && dev_pid != PID_MS2130S) {
+        if ((r = read_page(18, d)) != 0) return r;
+        s->disp_w = le16(d); s->disp_h = le16(d + 2); s->layout_flags = d[4]; s->layout = d[5];
+    }
     return 0;
 }
+
 
 static const char *cs_name(uint8_t cs) {
     static const char *n[] = { "RGB", "YCbCr 4:2:2", "YCbCr 4:4:4", "YCbCr 4:2:0" };
@@ -1531,7 +1588,11 @@ static void print_status(const status_t *s) {
            (s->flags & 0x08) ? ((s->flags & 0x10) ? ((s->fit_flags & 2) ? "streaming OUT OF RANGE screen"
                                                                          : "streaming NO SIGNAL screen")
                                                   : "streaming live") : "idle",
-           (s->flags & 0x80) ? ", pillarbox" : ", stretch");
+           s->layout == 2 ? ", native" : s->layout ? ", pillarbox" : ", stretch");
+    if (s->proto >= 22 && (s->flags & 0x01) && s->disp_w)
+        printf("Picture    : %ux%u %s, %s\n", s->disp_w, s->disp_h,
+               (s->layout_flags & 1) ? "at (0, 0)" : "centred",
+               (s->layout_flags & 2) ? "1:1 (pixel-exact)" : "scaled");
     if (s->proto >= 11 && (s->flags & 0x01) && !(s->fit_flags & 4)) {
         char load[48] = "";
         if (s->sdram_load) snprintf(load, sizeof load, ", SDRAM load %u Mpx/s", s->sdram_load);
@@ -1610,7 +1671,7 @@ static void print_json(const status_t *s) {
            "\"volume_db\":%.2f,\"gain\":%u,\"rate_unsupported\":%s,\"fifo_stuck\":%s,\"fifo_recoveries\":%u,"
            "\"fifo_sts\":%u},"
            "\"output\":{\"format\":\"%s\",\"width\":%u,\"height\":%u,\"fps\":%.3f,"
-           "\"streaming\":%s,\"nosignal_screen\":%s,\"pillarbox\":%s},"
+           "\"streaming\":%s,\"nosignal_screen\":%s,\"pillarbox\":%s,\"layout\":\"%s\"},"
            "\"usb_superspeed\":%s,",
            s->proto, (s->flags & 1) ? "true" : "false", (s->flags & 2) ? "true" : "false",
            (s->flags & 4) ? "true" : "false", s->in_w, s->in_h, in_fps(s), s->frame_ticks,
@@ -1625,7 +1686,10 @@ static void print_json(const status_t *s) {
            fmt_name(s), ow, oh,
            s->interval_100ns ? 1e7 / s->interval_100ns : 0.0,
            (s->flags & 0x08) ? "true" : "false", (s->flags & 0x10) ? "true" : "false",
-           (s->flags & 0x80) ? "true" : "false", (s->flags & 0x20) ? "true" : "false");
+           (s->flags & 0x80) ? "true" : "false", layout_name(s->layout), (s->flags & 0x20) ? "true" : "false");
+    if (s->proto >= 22 && s->disp_w)
+        printf("\"picture\":{\"width\":%u,\"height\":%u,\"top_left\":%s,\"one_to_one\":%s},",
+               s->disp_w, s->disp_h, (s->layout_flags & 1) ? "true" : "false", (s->layout_flags & 2) ? "true" : "false");
     bw_t b = bandwidth(s);
     if (b.valid)
         printf("\"bandwidth\":{\"video_mb_s\":%.3f,\"video_peak_mb_s\":%.3f,\"link_mb_s\":%.3f,"
@@ -2074,8 +2138,9 @@ static void usage(const char *p) {
         "                other latency option on (first-copy, fast-sdram, fast-usb), whatever their own\n"
         "                settings say. It overclocks the stick, see there. Use --save and restart the\n"
         "                stick once: fast-sdram needs its test at boot\n"
-        "  pillarbox [on|off] [--save]\n"
-        "                Show or set aspect-preserving pillarbox/letterbox (built-in default: on)\n"
+        "  pillarbox [on|off|native] [--save]\n"
+        "                Show or set aspect-preserving pillarbox/letterbox (built-in default: on);\n"
+        "                native puts the input 1:1 in the top-left corner (MS2130/MS2131)\n"
         "                --save also stores the (new or current) value in SPI flash as the boot default\n"
         "  usb2 [on|off]  Show or save forcing USB 2.0 High-Speed at boot (testing; needs a replug)\n"
         "  fit [on|off] [--save]\n"
@@ -2229,8 +2294,7 @@ int main(int argc, char **argv) {
     } else if (strcmp(cmd, "latency") == 0) {
         r = latency_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "pillarbox") == 0) {
-        r = setting_cmd(CFG_PILLARBOX, "on", "off", "on (pillarbox/letterbox)", "off (stretch)",
-                        argc, argv, argi + 1);
+        r = pillarbox_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "settings") == 0) {
         r = settings_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "hpd") == 0) {

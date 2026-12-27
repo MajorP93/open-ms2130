@@ -11,6 +11,8 @@
 #include "usb_hid.h"
 
 static __bit aspect_pillarbox = 1;
+static __bit aspect_native;          /* VID_ASPECT_NATIVE (aspect_pillarbox is set too) */
+static __bit g_top_left;             /* the last video_calc_geometry() puts the picture at (0, 0) */
 
 /*
  * Scaler delay compensation (video_configure_scaler). Measured with a Pi 5 drawing a 1-px
@@ -111,6 +113,8 @@ __xdata uint16_t vid_dbg_bw_fast = 360u;     /* Mpx/s with the SDRAM at 210 MHz 
 __xdata uint8_t  vid_dbg_in_state = VID_IN_NO_SIGNAL; /* last video_calc_geometry() result */
 __xdata uint16_t vid_dbg_mem_w;         /* stored (SDRAM) width of that result */
 __xdata uint16_t vid_dbg_load;          /* unfitted SDRAM load, Mpx/s (0 = unknown) */
+__xdata uint16_t vid_dbg_disp_w, vid_dbg_disp_h;  /* picture size in the UVC frame (video_configure_scaler) */
+__xdata uint8_t  vid_dbg_layout;        /* VID_LAYOUT_* of that picture */
 static __xdata uint32_t g_lr;
 static __xdata uint32_t g_tmp;
 __xdata uint16_t g_in_w, g_in_h, g_disp_w, g_disp_h, g_mem_w, g_mem_h;
@@ -157,7 +161,11 @@ uint8_t video_calc_geometry(uint16_t out_w, uint16_t out_h) {
         else if (hdmirx_input_unsupported())  st = VID_IN_OOR_SIZE;
         goto done;
     }
-    if (aspect_pillarbox) {
+    g_top_left = aspect_native;
+    if (aspect_native && g_in_w <= out_w && g_in_h <= out_h) {
+        g_disp_w = g_in_w;                   /* native: 1:1, no scaler; larger inputs are fitted below */
+        g_disp_h = g_in_h;
+    } else if (aspect_pillarbox) {
         /* The input is narrower or wider than the output if in_w / in_h is less or more than out_w / out_h */
         g_lr  = (uint32_t)g_in_w * out_h;
         g_tmp = (uint32_t)out_w * g_in_h;
@@ -291,11 +299,25 @@ void video_configure_scaler(void) {
 
     usb_hid_drain();
 
-    /* Windows 0 and 2: the centered image. Window 1: the full UVC output frame (black outside of it) */
-    win_x0 = hde_start + (((cur_out_w - g_disp_w) >> 1) & (uint16_t)~1u);
+    /* Windows 0 and 2: the image, centered (native: top-left). Window 1: the full UVC output frame (black outside of it) */
+    win_x0 = hde_start;
+    win_y0 = vid_top;
+    v = 0u;
+    if (g_top_left) {
+        v = VID_LAYOUT_TOP_LEFT;
+    } else {
+        win_x0 += ((cur_out_w - g_disp_w) >> 1) & (uint16_t)~1u;
+        win_y0 += (cur_out_h - g_disp_h) >> 1;
+    }
+    if (applied_state == VID_IN_LIVE && g_in_w == g_disp_w && g_in_h == g_disp_h && g_mem_w == g_in_w
+        && g_mem_h == g_in_h) {
+        v |= VID_LAYOUT_1TO1;
+    }
+    vid_dbg_layout = v;
+    vid_dbg_disp_w = g_disp_w;
+    vid_dbg_disp_h = g_disp_h;
     win_x1 = win_x0 + g_disp_w;
     win_x0 -= sc_h_pre;
-    win_y0 = vid_top + ((cur_out_h - g_disp_h) >> 1);
     win_y1 = win_y0 + g_disp_h - sc_v_post;
     win_y0 -= sc_v_pre + sc_v_post;
     write_window(REG_TG_WIN0);
@@ -335,8 +357,9 @@ void video_update_scaler(void) {
     uvc_on_input_changed();
 }
 
-void video_set_pillarbox(uint8_t enabled) {
-    aspect_pillarbox = enabled ? 1u : 0u;
+void video_set_pillarbox(uint8_t mode) {
+    aspect_pillarbox = (mode != VID_ASPECT_STRETCH);
+    aspect_native = (mode == VID_ASPECT_NATIVE);
     video_update_scaler();
 }
 

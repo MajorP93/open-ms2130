@@ -34,6 +34,7 @@ static _Alignas(2) uint8_t xreg[0x10000];
 /* --- what video.c, video_clock.c and video_timing.c own: the stream that runs --- */
 __bit video_streaming;
 uint8_t  cur_is_mjpeg, cur_is_120hz, cur_f006, frc_low_latency, lat_extreme;
+uint8_t vid_dbg_layout;
 uint16_t cur_out_w, cur_out_h, cur_htot, cur_vtot, g_disp_h;
 match_in_t match_in, match_last;
 uint8_t  match_f006, match_n, match_gl, match_cad, vid_top, vid_dbg_big_div, big_slow, vid_dbg_frc_big;
@@ -154,6 +155,7 @@ static const stream_t M_1440P60 = { 2560, 1440, 1, 2703, 1481, 400331uL };      
 
 /* Every second input frame of m as YUY2 over SuperSpeed with latency low, and first-copy as after a boot */
 static void defaults(const stream_t *m) {
+    vid_dbg_layout = 0;
     cur_out_w = m->w; cur_out_h = g_disp_h = m->h;
     cur_f006 = m->div; cur_htot = m->htot; cur_vtot = m->vtot;
     match_in.tin = m->tin; match_in.low = 0; match_n = 2; match_gl = 1; match_cad = 0; vid_dbg_frc_big = 0;
@@ -282,6 +284,11 @@ static void test_target(void) {
     gl_setup();
     CHECK(near(gl_dbg_tgt, expect_target(810, 50.0), 4.0));
     CHECK(gl_dbg_tgt > 1100 && gl_dbg_tgt < 1400);
+    /* Moving the same picture to the top removes 135 lines before it. */
+    int16_t centred = gl_dbg_tgt;
+    vid_dbg_layout = VID_LAYOUT_TOP_LEFT;
+    gl_setup();
+    CHECK(gl_dbg_tgt == centred + 135 * gl_line);
     /* the short blanking of 2560x1440 at 60 fps (6 lines), and its margins: 0.2 ms with low latency, 1 ms tearfree */
     defaults(&M_1440P60); match_n = 1; in = &IN_1440P60; vid_dbg_frc_big = 1; vid_top = 6;
     gl_setup();

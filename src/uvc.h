@@ -30,7 +30,7 @@
 
 /* UVC 1.10 Processing Unit (Unit ID 3) control selectors */
 #define UVC_PU_UNIT_ID        3u
-#define UVC_PU_BACKLIGHT_COMP 0x01u /* 0 = Stretch, 1 = Aspect-Ratio Pillarbox/Letterbox */
+#define UVC_PU_BACKLIGHT_COMP 0x01u /* 0 = Stretch, 1 = Aspect-Ratio Pillarbox/Letterbox, 2 = Native (VID_ASPECT_*) */
 #define UVC_PU_BRIGHTNESS     0x02u
 #define UVC_PU_CONTRAST       0x03u
 #define UVC_PU_HUE            0x06u
@@ -98,6 +98,6 @@ uint8_t uvc_is_streaming(void);
 uint8_t uvc_get_size_id(void);  /* frame size as a number that means the same in every format, see usb_hid.c page 3 */
 uint16_t uvc_max_payload(void);  /* bytes per UVC payload incl. header for the current link speed */
 uint8_t uvc_get_pillarbox(void);
-void    uvc_set_pillarbox(uint8_t enabled); /* same as the UVC Backlight Compensation control */
+void    uvc_set_pillarbox(uint8_t mode);    /* VID_ASPECT_*, same as the UVC Backlight Compensation control */
 
 #endif /* UVC_H */

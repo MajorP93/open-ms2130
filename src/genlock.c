@@ -841,8 +841,9 @@ static void gl_setup(void) {
     gl_iw = hdmirx_get_input_vtot();
     if (gl_iw > gl_ih && gl_iw - gl_ih <= 255u) {
         gl_dbg_tgt = (int16_t)gl_in_lines(gl_iw - gl_ih + 4u) + gl_dbg_margin;
-        /* Output lines before the picture */
-        gl_dbg_tgt -= (int16_t)((((cur_out_h - g_disp_h) >> 1) + vid_top) * gl_line);
+        /* Output lines before the picture (native: it starts at the top) */
+        match_tmp = (vid_dbg_layout & VID_LAYOUT_TOP_LEFT) ? 0u : ((cur_out_h - g_disp_h) >> 1);
+        gl_dbg_tgt -= (int16_t)((match_tmp + vid_top) * gl_line);
         if (gl_e > 0) gl_dbg_tgt += gl_e;
         if (vid_dbg_frc_big) gl_dbg_tgt += (match_n == 1u && !match_cad && !frc_low_latency) ? MS(1u) : gl_dbg_marg_big;
     }
