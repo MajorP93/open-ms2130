@@ -18,7 +18,7 @@
  *              (stock's 11, 640x480 .. 1920x1080, then 640x360 / 384x216 / 320x240 for
  *              low-resolution grabbers such as HyperHDR) + 2560x1440 (MJPEG, and YUY2 at
  *              SuperSpeed). SuperSpeed: 60/50/30/20/10 fps (720p YUY2 also 120, 1440p
- *              30/25/20/15). High-Speed: MJPEG the same, YUY2 at the rates 480 Mbps carries.
+ *              30/25/20/15, in YUY2 also 60/50). High-Speed: MJPEG the same, YUY2 at the rates 480 Mbps carries.
  *   IF 2..3: UAC 1.0 Audio Control + Streaming (48 kHz 16-bit stereo, Isoch EP 0x82)
  *   IF 4:    HID Vendor interface (ms213x_flash / register access)
  */
@@ -50,7 +50,7 @@
  * then the small sizes stock lacks (ambilight grabbers want a small picture at full rate,
  * and Pi 3 / Zero 2 W hosts are USB 2.0 only; all fit High-Speed YUY2 at 60 fps):
  *  12 640x360   13 384x216   14 320x240
- * and 15 2560x1440 (MJPEG at both speeds, YUY2 at SuperSpeed only: 221 MB/s at 30 fps).
+ * and 15 2560x1440 (MJPEG at both speeds, YUY2 at SuperSpeed only: 221 MB/s at 30 fps, 442 at 60).
  * Every size is a whole number of 16x8 MJPEG MCUs (480x270 isn't: 270 / 8 = 33.75).
  * The rate lists are the only per-speed difference. Any listed interval is honoured (see
  * video_compute_matched_timing), so the first (fastest) rate is the default.
@@ -76,6 +76,7 @@ static const __code uint8_t frame_size[15][2] = {
  *   1440: 2560x1440 @ 30/25/20/15. A 1:1 store needs one 4M-px FRC buffer read at 120 MHz
  *     while it is written, so at most half of a 1440p60 input's rate
  *     (video_compute_matched_timing)
+ *   1440Y: the same in YUY2, and 60/50 with faster SDRAM and USB bus clocks (video_is_60)
  *   120: SuperSpeed YUY2 1280x720 also at 120
  *   HS*: High-Speed YUY2, stock's list: every rate within ~42 MB/s of 480 Mbps bulk; the
  *     small sizes at up to 60 fps (640x360@60 = 27.6 MB/s)
@@ -89,6 +90,7 @@ static const __code uint8_t frame_size[15][2] = {
 #define RL_HS30 27u
 #define RL_HS50 31u
 #define RL_HS60 36u
+#define RL_1440Y 41u
 static const __code uint8_t rate_lists[] = {
     5, 60, 50, 30, 20, 10,          /* RL_5R */
     4, 30, 25, 20, 15,              /* RL_1440 */
@@ -98,7 +100,8 @@ static const __code uint8_t rate_lists[] = {
     2, 20, 10,                      /* RL_HS20 */
     3, 30, 20, 10,                  /* RL_HS30 */
     4, 50, 25, 20, 10,              /* RL_HS50 */
-    4, 60, 30, 20, 10               /* RL_HS60 */
+    4, 60, 30, 20, 10,              /* RL_HS60 */
+    6, 60, 50, 30, 25, 20, 15       /* RL_1440Y */
 };
 /* High-Speed YUY2, bFrameIndex 1..14 (no 2560x1440: 221 MB/s at 30 fps) */
 static const __code uint8_t hs_yuy2_rates[UVC_FRAMES_NUM] = {
@@ -120,7 +123,7 @@ static const __code uint8_t hs_yuy2_rates[UVC_FRAMES_NUM] = {
 
 /* VS class-specific totals (wTotalLength of VS_INPUT_HEADER): header, YUY2 format + frames
  * + colour, MJPEG format + frames + colour */
-#define UVC_VS_SS_TOTAL (15u + 27u + 690u + 6u + 11u + 686u + 6u)  /* 1441 */
+#define UVC_VS_SS_TOTAL (15u + 27u + 698u + 6u + 11u + 686u + 6u)  /* 1449 */
 #define UVC_VS_HS_TOTAL (15u + 27u + 540u + 6u + 11u + 686u + 6u)  /* 1291 */
 
 #define UAC_COMMON_AC_AND_AS_HEAD \
@@ -210,7 +213,7 @@ static uint8_t uvc_frame(uint8_t fmt, uint8_t fidx) {
         if (i == UVC_FRAMES_NUM) return 0u;
         fr_rl = hs_yuy2_rates[i];
     } else if (i == UVC_FRAMES_NUM) {
-        fr_rl = RL_1440;
+        fr_rl = (fmt == 1u) ? RL_1440Y : RL_1440;
     } else {
         fr_rl = (fmt == 1u && fidx == 6u) ? RL_120 : RL_5R;
     }
@@ -516,6 +519,7 @@ void uvc_stream_start(void) {
     uvc_resolve(&uvc_state.format_index, &uvc_state.frame_index, &uvc_state.frame_interval);
     stream_active = 1u;
     switch_to_nosig = 0u;
+    big_60_off = 0u;
     /* Live HDMI uses the hardware pipeline; when unlocked or out of range, both YUY2 and MJPEG
      * stream the CPU-composed animated screen from DWC3 SRAM (see nosig.c). */
     uvc_start_path();

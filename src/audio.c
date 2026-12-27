@@ -682,6 +682,7 @@ static void edge_poll(void) {
     at = (edge_i & 0x40u) ? DWC3_DMA_AUDIO_BUF1 : DWC3_DMA_AUDIO_BUF;
     at += (uint16_t)(edge_i & 0x3Fu) << 2;
     for (k = EDGE_WORDS; k; k--) {
+        if (k == EDGE_WORDS / 2u) video_genlock_poll();   /* all six in one go take longer than the 250 us it can wait */
         edge_w = dwc3_mem_read32(at);
         at += 4u;
         if ((edge_i & 0x3Fu) >= 2u) {
