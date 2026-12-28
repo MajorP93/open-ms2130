@@ -2,6 +2,7 @@
 #include "usb_hid.h"
 #include "dwc3.h"
 #include "ms2130_regs.h"
+#include "board.h"
 #include "hid_cmd.h"
 #include "uvc.h"
 #include "audio.h"
@@ -983,7 +984,10 @@ void usb_hid_poll(void) {
     }
     /* HID_OP_RELOAD: the host has read the answer and that transfer's status stage is through */
     if (hid_reload_now && ep0_state == EP0_SETUP) {
-        dwc3_bus_clock(0u);                  /* the loader expects the normal clock */
+        dwc3_bus_clock(0u);                  /* the loader expects the normal clocks */
+#if CPU_X > 1u
+        XREG(REG_CPU_CLK) = 0u;
+#endif
         reload_go();
     }
     in_usb_poll = 0u;

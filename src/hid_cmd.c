@@ -8,6 +8,7 @@
 #include "usb_hid.h"
 #include "dwc3.h"
 #include "ms2130_regs.h"
+#include "board.h"
 #include "spi_flash.h"
 #include "flash_update.h"
 #include "uvc.h"
@@ -699,6 +700,9 @@ static void hid_handle_set_report(void) {
                 restart_request(hid_cmd[3]);
                 break;
             }
+#elif CPU_X > 1u
+            /* "restart". Reset while it ran from PLL0, an MS2130 hung until a replug */
+            if (addr16 == REG_CPU_RESET) XREG(REG_CPU_CLK) = 0u;
 #endif
             XREG(addr16) = hid_cmd[3];
             break;

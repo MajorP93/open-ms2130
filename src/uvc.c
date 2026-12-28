@@ -672,6 +672,9 @@ void uvc_stream_start(void) {
     if (stream_active) return;
     /* Committed without a probe, or the link speed changed the lists: resolve against them */
     uvc_resolve(&uvc_state);
+#if CPU_X > 1u
+    if (cpu_clock_fast()) audio_cpu_clock_changed();
+#endif
     stream_active = 1u;
     switch_to_nosig = 0u;
 #ifndef BOARD_MS2130S

@@ -637,7 +637,7 @@ static void clocks_recheck(void) {
 
 /* Up to the next output VSYNC, at most ~100 ms. The frame that follows starts ~0.4 ms later */
 static void video_wait_vsync(void) {
-    uint16_t t = 1500u;
+    uint16_t t = 1500u + 300u * (CPU_X - 1u);    /* the USB poll in it gets shorter */
     XREG(REG_TG_LATCH_ADDR) = 0x01;
     while ((XREG(REG_TG_LATCH_ADDR) & 0x01u) && --t) {
         delay_10us(5u);
