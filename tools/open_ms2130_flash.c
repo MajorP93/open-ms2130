@@ -148,7 +148,7 @@ static void progress(const char *what, unsigned done, unsigned total) {
 #ifndef FLASH_SIM_HIDCLASS
 /* Not exactly one card */
 static void tell_count(int count) {
-    fprintf(stderr, count ? "Several cards match. Choose one with -s SERIAL.\n" : "No matching card or ROM loader found\n");
+    fprintf(stderr, count ? "Several cards match. Choose one with -s SERIAL, or unplug the others (cards can share a serial number).\n" : "No matching card or ROM loader found\n");
 }
 #endif
 
@@ -1039,6 +1039,8 @@ int main(int argc, char **argv) {
         } else if (target->pid == PID_MS2131 && i >= SERIAL_ADDR && i < SERIAL_ADDR + 8)
             puts("DIFFERENT: MS2131 serial number");
         else printf("DIFFERENT at 0x%05x: flash %02x, image %02x\n", i, got[i], img.d[i]);
+        if (i != len && !verify_only)
+            fprintf(stderr, "The write did not hold, so the card may not start after a replug. Leave it plugged in and run this again.\n");
     }
 done:
     if (outf) { fclose(outf); remove(out); }    /* nothing was saved: leave no empty file in the way of the next try */
