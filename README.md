@@ -266,7 +266,7 @@ The commands are the same as on Linux. `list` shows each stick's serial number, 
 On Windows, CLI processes take turns using the same stick. `watch` releases it between updates and skips a refresh if the device is busy. If another HID tool keeps interrupting commands, pause its polling and try again. If a change could not be confirmed, check the current setting or `edid info` before repeating it. Close other HID clients, including `watch`, before running `flashread`, which needs exclusive access.
 
 ### `open-ms2130-flash` on Windows
-> **Tried so far**: Windows 11 with MS2131 cards (backup, verify and write with open-ms2130 or the stock firmware on the card, and a write through the ROM loader) and an MS2130 stick with open-ms2130; on another PC an MS2131S with open-ms2130 (backup, write, verify and automatic start). Not tried: an MS2130 with stock firmware or in its ROM loader, an MS2131S with stock firmware or in its ROM loader, and the MS2130S. Please report how it goes.
+> **Tried so far**: Windows 11 with MS2131 cards (backup, verify and write with open-ms2130 or the stock firmware on the card, and a write through the ROM loader) and an MS2130 stick with open-ms2130; on another PC an MS2131S and an MS2130S, both with open-ms2130 (write, verify and automatic start). Not tried: an MS2130 with stock firmware or in its ROM loader, and an MS2130S or MS2131S with stock firmware or in its ROM loader. Please report how it goes.
 
 The flasher also builds as one static `open-ms2130-flash.exe` that uses the Windows HID driver, like the control CLI: no libusb, no Zadig, no driver change.
 ```bash
@@ -275,7 +275,7 @@ make flash-tool                                       # in an MSYS2 UCRT64 shell
 ```
 The options and all checks are the same as on Linux: the board check, the image checks, `-r` backups that never go over an existing file, the MS2131 serial number, the header page last, the verify pass, and the start of the new firmware without a replug (`-n` skips it). For that last step the tool closes the card, so other programs can open it from then on.
 
-The Windows HID driver only passes 8-byte feature reports on to the card, so this build uses the slow HID protocol for every card, including ones that run open-ms2130 (`-c` changes nothing there). For a 62 KiB image on an MS2131 that took about 10 s to write and 15 s to read back with open-ms2130 on the card, 16 s and 22 s through the ROM loader, and 37 s and 55 s with the stock firmware on the card (which answers that slowly on Linux too). The fast protocol is only in the libusb build.
+The Windows HID driver only passes 8-byte feature reports on to the card, so this build uses the slow HID protocol for every card, including ones that run open-ms2130 (`-c` changes nothing there). For a 62 KiB image on an MS2131 that took about 10 s to write and 15 s to read back with open-ms2130 on the card, 16 s and 22 s through the ROM loader, and 37 s and 55 s with the stock firmware on the card (which answers that slowly on Linux too). The 96 KiB image of the MS2130S and MS2131S took 19 s and 24 s with open-ms2130 on the card. The fast protocol is only in the libusb build.
 
 The tool opens the card for itself alone. Close llmon's settings window, `open-ms2130-ctl watch` and other HID tools first; if another program has the HID interface open, the tool says so and writes nothing. open-ms2130 builds from before the report ID fix (`7083cd8`) can't be reached through the Windows HID driver: the tool refuses them and writes nothing, update those once from Linux or macOS.
 
