@@ -29,18 +29,18 @@
 #endif
 #include "fw_version.h" /* generated into build/ by tools/gen_version.py */
 
-#define HID_OP_STATUS           0xA1u  /* open-ms2130 telemetry: A1 page -> resp = A1 page d0..d5 (see docs) */
-#define HID_OP_CONFIG           0xA2u  /* open-ms2130 settings: A2 key set val -> resp = A2 key val known (see docs) */
-#define HID_OP_EDID             0xA3u  /* open-ms2130 live/saved EDID: A3 sub ... (see hid_handle_edid) */
-#define HID_OP_RELOAD           0xA4u  /* open-ms2130 restart through the ROM's flash loader: A4 go 'L' 'D' (see hid_handle_reload) */
+#define HID_OP_STATUS           0xA1u  /* open-ms213x telemetry: A1 page -> resp = A1 page d0..d5 (see docs) */
+#define HID_OP_CONFIG           0xA2u  /* open-ms213x settings: A2 key set val -> resp = A2 key val known (see docs) */
+#define HID_OP_EDID             0xA3u  /* open-ms213x live/saved EDID: A3 sub ... (see hid_handle_edid) */
+#define HID_OP_RELOAD           0xA4u  /* open-ms213x restart through the ROM's flash loader: A4 go 'L' 'D' (see hid_handle_reload) */
 #define HID_OP_READ_XDATA       0xB5u
 #define HID_OP_WRITE_XDATA      0xB6u
 #define HID_OP_READ_SFR         0xC5u
 #define HID_OP_WRITE_SFR        0xC6u
-#define HID_OP_DBG_DWC3_REG     0xD5u  /* open-ms2130 debug: D5 hi lo -> resp[3..6] = DWC3 reg (LE) */
-#define HID_OP_DBG_DWC3_MEM     0xD9u  /* open-ms2130 debug: D9 hi lo -> resp[3..6] = DWC3 SRAM word (LE) */
-#define HID_OP_DBG_SPI          0xDAu  /* open-ms2130 debug: DA nout o0..o3 skip -> resp[1..7] = 7 bytes read (read-only opcodes) */
-#define HID_OP_DBG_CODE         0xDCu  /* open-ms2130 debug: DC hi lo -> resp[3..7] = 5 CODE bytes (MOVC) */
+#define HID_OP_DBG_DWC3_REG     0xD5u  /* open-ms213x debug: D5 hi lo -> resp[3..6] = DWC3 reg (LE) */
+#define HID_OP_DBG_DWC3_MEM     0xD9u  /* open-ms213x debug: D9 hi lo -> resp[3..6] = DWC3 SRAM word (LE) */
+#define HID_OP_DBG_SPI          0xDAu  /* open-ms213x debug: DA nout o0..o3 skip -> resp[1..7] = 7 bytes read (read-only opcodes) */
+#define HID_OP_DBG_CODE         0xDCu  /* open-ms213x debug: DC hi lo -> resp[3..7] = 5 CODE bytes (MOVC) */
 #define HID_OP_FLASH_READ       0xF7u
 #define HID_OP_FLASH_WRITE      0xF8u
 #define HID_OP_FLASH_ERASE      0xFEu

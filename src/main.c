@@ -22,7 +22,7 @@
 #endif
 
 /*
- * open-ms2130: open-source firmware for the MS2130, MS2131 and MS2130S HDMI capture chips.
+ * open-ms213x: open-source firmware for the MS2130, MS2131, MS2130S and MS2131S HDMI capture chips.
  *
  * Safe-boot architecture:
  *   1. Initialize hardware SPI & Synopsys DWC3 USB HID flasher FIRST so

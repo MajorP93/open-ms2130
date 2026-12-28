@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * open-ms2130-ctl - live signal telemetry for open-ms2130 capture sticks.
+ * open-ms2130-ctl - live signal telemetry for open-ms213x capture sticks.
  *
- * Talks to the HID vendor interface (IF 4) with the open-ms2130 0xA1 status op, so it
+ * Talks to the HID vendor interface (IF 4) with the open-ms213x 0xA1 status op, so it
  * works while UVC video / UAC audio are streaming. Build: `make ctl`.
  *
  *   open-ms2130-ctl [-s SERIAL | -i INDEX] [status|watch [ms]|json|list|flash|version|
@@ -166,7 +166,7 @@ static int is_board(uint16_t v, uint16_t p) {
 }
 
 static void tell_none_found(int seen) {
-    fprintf(stderr, "No matching open-ms2130 device (%04x:%04x, %04x, %04x or %04x), found %d\n", VID, PID_MS2130,
+    fprintf(stderr, "No matching open-ms213x device (%04x:%04x, %04x, %04x or %04x), found %d\n", VID, PID_MS2130,
             PID_MS2131, PID_MS2130S, PID_MS2131S, seen);
 }
 
@@ -383,7 +383,7 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         wchar_t w[128];
         char sn[64] = "";
         if (a.ProductID != PID_MS2130) {   /* skip MS2131 and MS2130S cards still on the stock firmware */
-            /* An unreadable card could be a second open-ms2130 stick. */
+            /* An unreadable card could be a second open-ms213x stick. */
             if (!HidD_GetManufacturerString(h, w, sizeof(w)) || !w[0]) {
                 CloseHandle(h);
                 free(d);
@@ -2227,7 +2227,7 @@ int main(int argc, char **argv) {
 
     int r = set ? setting_cmd(set, argc, argv, argi + 1) : c->run(argc, argv, argi + 1);
     if (r == 1) {
-        fprintf(stderr, "Device does not answer this open-ms2130 HID op (stock or older firmware?)\n");
+        fprintf(stderr, "Device does not answer this open-ms213x HID op (stock or older firmware?)\n");
         ret = 1;
     } else if (r == 2) {
         usage(argv[0]);

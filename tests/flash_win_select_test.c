@@ -63,7 +63,7 @@ struct sim_dev {
 static struct sim_dev devs[8];
 static unsigned ndevs;
 static int enum_fails_at = -1;  /* the listing breaks at this index */
-static int mutex_taken;         /* another open-ms2130 program holds the lock */
+static int mutex_taken;         /* another open-ms213x program holds the lock */
 
 enum { H_DEV, H_MUTEX, H_EVENT };
 struct sim_handle { int kind; struct sim_dev *dev; };
@@ -323,7 +323,7 @@ NTSTATUS HidP_GetButtonCaps(HIDP_REPORT_TYPE type, HIDP_BUTTON_CAPS *b, USHORT *
 static char tmp[] = "/tmp/flash_win_select_testXXXXXX";
 static char said[1024];
 
-/* An interface as open-ms2130 has it: report ID 1 in front of 8 bytes, one value cap */
+/* An interface as open-ms213x has it: report ID 1 in front of 8 bytes, one value cap */
 static struct sim_dev *add(const wchar_t *path, uint16_t vid, uint16_t pid, const wchar_t *serial) {
     struct sim_dev *d = &devs[ndevs++];
     memset(d, 0, sizeof *d);
@@ -369,7 +369,7 @@ static uint16_t rc_pid = 0x2131;
 #define RC_PATH   (rc_pid == 0x2131 ? P_2131 : P_2130)
 #define RC_PATH_B (rc_pid == 0x2131 ? P_2131B : P_2130B)   /* a second card of that board */
 
-/* A card of that board that runs open-ms2130 with the reload command, and leaves as a real one
+/* A card of that board that runs open-ms213x with the reload command, and leaves as a real one
  * does: errors on the handle, out of two listings, back in the third. The strings are the
  * firmware's (src/usb_hid.c): an MS2130 gives its manufacturer string as the product too. */
 static struct sim_dev *add_reload_card(const wchar_t *serial) {
@@ -441,7 +441,7 @@ int main(void) {
     if (fd < 0 || !report) return 1;
     close(fd);
 
-    /* one card with open-ms2130: report ID 1, 9 bytes */
+    /* one card with open-ms213x: report ID 1, 9 bytes */
     a = add(P_2131, VID, 0x2131, L"20250001");
     CHECK(try_open(NULL) == 0 && opened() == a && rw_opens == 1);
     CHECK(feat_id == 1 && feat_len == 9 && card.board && card.board->pid == 0x2131 && !card.s);
@@ -629,7 +629,7 @@ int main(void) {
     done();
     add(P_2131, VID, 0x2131, NULL);
     mutex_taken = 1;
-    CHECK(try_open(NULL) == -1 && SAID("another open-ms2130 program is using the card"));
+    CHECK(try_open(NULL) == -1 && SAID("another open-ms213x program is using the card"));
     done();
 
     /* --- starting the new image without a replug --- */
@@ -784,7 +784,7 @@ static void restart_tests(void) {
         done();
     }
 
-    /* not tried: no capability, an older protocol, not open-ms2130, an image without the
+    /* not tried: no capability, an older protocol, not open-ms213x, an image without the
        catch, no listing to compare with later. The card stays open. */
     for (int why = 0; why < 5; why++) {
         add_reload_card(L"20250001");

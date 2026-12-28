@@ -1,6 +1,6 @@
 # Colour Pipeline, HDR & Ambilight (HyperHDR) Notes
 
-This page describes exactly what open-ms2130 does to the colours of an HDMI input. Tools that calibrate against the stick, such as HyperHDR LUTs or OBS colour filters, can rely on it. The pipeline is part of the firmware's contract: a change to it will be called out in the release notes and on this page.
+This page describes exactly what open-ms213x does to the colours of an HDMI input. Tools that calibrate against the stick, such as HyperHDR LUTs or OBS colour filters, can rely on it. The pipeline is part of the firmware's contract: a change to it will be called out in the release notes and on this page.
 
 Measured 2026-12-09 with a Raspberry Pi 5 KMS source (`tools/pi_kms_pattern.py`, `pat steps` / `pat patches`) at 1080p60, captured 1:1 as YUY2. Every patch was noise-free (standard deviation 0.00) and identical between captures.
 

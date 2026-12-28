@@ -2,7 +2,7 @@
 /*
  * open-ms2130-flash: write, verify and back up MS2130 / MS2131 / MS2130S / MS2131S firmware over USB.
  *
- * open-ms2130 has vendor requests that move whole flash pages (see hid_flash_request() in
+ * open-ms213x has vendor requests that move whole flash pages (see hid_flash_request() in
  * src/hid_cmd.c). Older versions, stock firmware and the mask ROM loaders only have the HID
  * protocol of ms213x_flash, 6 bytes per write and 8 per read. The tool uses whichever the card
  * answers. HID protocol facts: https://github.com/steve-m/ms213x_flash
@@ -15,7 +15,7 @@
  * serves the card, so no libusb, no Zadig and no driver change. That driver only passes feature
  * reports on, no vendor requests, so the Windows build uses the HID protocol for every card.
  *
- * A card that runs open-ms2130 with the reload command (HID 0xA4, src/reload.h, src/restart.h)
+ * A card that runs open-ms213x with the reload command (HID 0xA4, src/reload.h, src/restart.h)
  * starts the new image without a replug: see start_image().
  */
 #if defined(_WIN32) && !defined(_WIN32_WINNT)
@@ -100,7 +100,7 @@ struct image {
 static struct card card;
 static int listed;              /* scan_cards(): cards with that product ID, whatever their serial number */
 static char card_sn[64];        /* its USB serial number: how start_image() knows it again */
-static int card_open_fw;        /* HID_ONLY: its manufacturer string is open-ms2130's */
+static int card_open_fw;        /* HID_ONLY: its manufacturer string matches FW_MANUFACTURER */
 
 static const struct board *board_by_pid(uint16_t pid) {
     for (unsigned i = 0; i < NBOARDS; i++) if (boards[i].pid == pid) return &boards[i];
@@ -182,7 +182,7 @@ static int find_card(uint16_t vid, uint16_t pid, struct card *c) {
  * A HID class driver between the tool and the card (Windows: hidclass.sys). It only passes on
  * reports that fit the card's report descriptor: the buffer is always the report ID and the
  * data, with ID 0 for a descriptor without IDs, which the driver then leaves off the wire. So
- * open-ms2130 (ID 1) gets 9 bytes, the stock firmware of the MS2130 and MS2131 (no ID) gets 8,
+ * open-ms213x (ID 1) gets 9 bytes, the stock firmware of the MS2130 and MS2131 (no ID) gets 8,
  * as from the libusb build. Vendor requests don't get through at all.
  */
 #define HID_ONLY        1
@@ -216,7 +216,7 @@ static int usb_init(void) { return 0; }
 
 static const char *usb_strerror(int r) {
     if (r == ERR_IO) return "the reply has the wrong length";
-    if (r == ERR_BUSY) return "another open-ms2130 program is using the card. Wait until it is done, or close it";
+    if (r == ERR_BUSY) return "another open-ms213x program is using the card. Wait until it is done, or close it";
     if (r == ERR_UNSUPPORTED) return "the Windows HID driver has no vendor requests";
     if (-r == ERROR_SHARING_VIOLATION)
         return "another program has the card's HID interface open (llmon's settings window, open-ms2130-ctl watch,"
@@ -446,7 +446,7 @@ static int hid_get(uint8_t resp[8]) {
 }
 
 /* The interface with the 0x84 interrupt endpoint is HID on both the firmware and the ROM loader;
- * find it by class so that stock, open-ms2130 and the ROM all work. */
+ * find it by class so that stock, open-ms213x and the ROM all work. */
 static int find_hid(libusb_device *dev) {
     struct libusb_config_descriptor *c;
     int n = -1;
@@ -655,14 +655,14 @@ static int hid_check(void) {
     if (!r) r = hid_get(v);
     if (r) return fail("Reading", r);
     if (memcmp(v, none, 8)) return 0;
-    fprintf(stderr, "REFUSED: the card answers with zeros only. Nothing was written. open-ms2130 from before the\n"
+    fprintf(stderr, "REFUSED: the card answers with zeros only. Nothing was written. open-ms213x from before the\n"
                     "report ID fix (7083cd8) can't be read or written through the Windows HID driver: update it\n"
                     "once with this tool on Linux or macOS.\n");
     return -1;
 }
 
 /* Stock firmware may acknowledge the erase before the flash is ready. Check
- * both ends of the firmware region, even for a short input image. (open-ms2130 on the MS2130S
+ * both ends of the firmware region, even for a short input image. (open-ms213x on the MS2130S
  * erases the later sectors only when their first page comes.) */
 static int hid_wait_erased(void) {
     uint8_t page[PAGE];
@@ -791,7 +791,7 @@ static int read_page(unsigned page, uint8_t *p, int fast) {
 }
 
 /* An MS2130S or MS2131S that runs from its flash: does the image have the header its ROM takes? The two cards seen so
- * far differ only in the stock build date at 0x0C, which the checksum leaves out. The magic isn't compared: open-ms2130
+ * far differ only in the stock build date at 0x0C, which the checksum leaves out. The magic isn't compared: open-ms213x
  * takes it out for the first seconds after a start. Blank = after a broken update, nothing to compare with. */
 static int same_header(const struct image *m, int fast) {
     uint8_t p[PAGE];
@@ -857,7 +857,7 @@ static int not_back(void) {
 /*
  * After a verified write: ask the running firmware to restart through the ROM's flash loader,
  * which loads the new image as a replug does. It is the OLD firmware that does this, so it must
- * be open-ms2130 (it has the fast protocol; where that can't be asked, HID_ONLY, its manufacturer
+ * be open-ms213x (it has the fast protocol; where that can't be asked, HID_ONLY, its manufacturer
  * string says so) and have the command (status protocol >= 19 and page 4 d4 bit 2), and the NEW
  * image must have the catch (not on an MS2130S). Only when the card says it is the board the image is for: not with a -b that corrects
  * the card. Returns 0 = the new firmware runs, 1 = not possible here, nothing was done (the
@@ -951,10 +951,10 @@ static void usage(void) {
          "             in the ROM loader, or one that got the firmware of another board\n"
          "  -c         use the slow HID protocol even if the card has the fast one\n"
          "  -n         do not start the new firmware: it starts at the next replug. Without -n a\n"
-         "             card that runs open-ms2130 with the reload command starts it right away;\n"
+         "             card that runs open-ms213x with the reload command starts it right away;\n"
          "             every other card needs the replug as before\n"
          "The image must be for the same board as the card, otherwise nothing is written.\n"
-         "Works with open-ms2130, the stock firmware and the ROM loaders (345f:0001, 534d:2130).");
+         "Works with open-ms213x, the stock firmware and the ROM loaders (345f:0001, 534d:2130).");
     if (HID_ONLY)
         puts("This build talks through the Windows HID driver, which only has the slow HID protocol:\n"
              "about 15 s to write and 22 s to read 62 KiB. Close other programs that use the card first.");

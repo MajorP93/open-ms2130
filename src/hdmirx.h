@@ -7,7 +7,7 @@
 
 /*
  * Synopsys DWC HDMI RX (XDATA 0xE000..0xEFFF) + DDC/EDID RAM (0xF900..0xF9FF)
- * + TMDS PHY wrapper (0xFC00..0xFC3F) for open-ms2130.
+ * + TMDS PHY wrapper (0xFC00..0xFC3F) for open-ms213x.
  */
 
 /* Little-endian DWC HDMI RX register access shared with the audio path. */
