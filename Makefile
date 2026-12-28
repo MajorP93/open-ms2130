@@ -28,7 +28,7 @@ CFLAGS = -mmcs51 --model-large --opt-code-size --std-c99 -Isrc -I$(B) $(BOARD_FL
 LDFLAGS = -mmcs51 --model-large --code-loc 0x0000 --code-size 0xFC00 --xram-loc 0x1000 --xram-size $(XRAM_SIZE)
 
 # The first file decides the order of the segments: one with its code in CSEG, or the constants end up behind RLDGAP
-SRCS = src/spi_flash.c src/main.c src/hw.c src/dwc3.c src/uvc.c src/video_common.c src/video.c src/video_clock.c src/video_want.c src/video_timing.c src/genlock.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c
+SRCS = src/spi_flash.c src/main.c src/hw.c src/dwc3.c src/uvc.c src/video_common.c src/video.c src/video_clock.c src/video_want.c src/video_timing.c src/genlock.c src/audio.c src/nosig.c src/hdmirx.c src/settings.c src/edid.c src/usb_hid.c src/hid_cmd.c
 ifeq ($(BOARD),ms2131)
 SRCS += src/hdmitx.c src/codec.c
 endif
@@ -64,6 +64,7 @@ NOOPT_flash_update = --noinvariant
 NOOPT_hdmitx       = --noinvariant
 NOOPT_nosig        = --noinvariant
 NOOPT_spi_flash    = --noinvariant
+NOOPT_usb_hid      = --noinvariant --noinduction
 NOOPT_uvc          = --noinvariant
 NOOPT_video        = --noinvariant
 NOOPT_video_clock  = --noinvariant
@@ -100,7 +101,7 @@ $(B) $(B)/raw:
 $(B)/fw_version.h: FORCE | $(B)
 	$(PYTHON) tools/gen_version.py $@
 
-$(B)/raw/usb_hid.rel: $(B)/fw_version.h
+$(B)/raw/hid_cmd.rel: $(B)/fw_version.h
 
 .DELETE_ON_ERROR:
 # C -> $(B)/raw/*.asm, then tools/outline.py makes all of them smaller together -> $(B)/*.asm
@@ -219,6 +220,8 @@ ctl-win-test: tests/ctl_win_test.c tools/open_ms2130_ctl.c tools/host_common.h |
 
 # Host-side test of the HDMI OUT hot-plug / EDID code with simulated registers
 TEST_CC = $(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= -D__data= '-D__interrupt(n)=' -D__naked= -D__bit=_Bool -DBOARD_MS2131 -Isrc
+# For tests that only have stand-ins for what they reach: anything else that is called crashes the test
+LINK_REACHED = -no-pie -Wl,--unresolved-symbols=ignore-all
 test: $(wildcard tests/*_test.c) tests/nosig_check.py tests/pack_fw_test.py tools/pack_fw.py tests/test_ms2130s.py tools/nosig_jpeg.py $(wildcard src/*.c) $(wildcard src/*.h) | $(B)
 	$(PYTHON) -m unittest discover -s tests -p 'test_*.py'
 	$(TEST_CC) tests/hdmitx_test.c -o $(B)/hdmitx_test
@@ -256,11 +259,11 @@ test: $(wildcard tests/*_test.c) tests/nosig_check.py tests/pack_fw_test.py tool
 	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -Wno-unknown-pragmas -fno-sanitize=alignment tests/nosig_test.c -o $(B)/nosig_s_test
 	$(B)/nosig_s_test $(B)/nosig_frames
 	$(PYTHON) tests/nosig_check.py $(B)/nosig_frames ms2130s
-	$(TEST_CC) -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast tests/usb_hid_test.c -o $(B)/usb_hid_test
+	$(TEST_CC) -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast $(LINK_REACHED) tests/usb_hid_test.c -o $(B)/usb_hid_test
 	$(B)/usb_hid_test
-	$(TEST_CC) -UBOARD_MS2131 -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast tests/usb_hid_test.c -o $(B)/usb_hid_test_ms2130
+	$(TEST_CC) -UBOARD_MS2131 -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast $(LINK_REACHED) tests/usb_hid_test.c -o $(B)/usb_hid_test_ms2130
 	$(B)/usb_hid_test_ms2130
-	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast -fno-sanitize=alignment -no-pie -Wl,--unresolved-symbols=ignore-all tests/usb_hid_s_test.c -o $(B)/usb_hid_s_test
+	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast -fno-sanitize=alignment $(LINK_REACHED) tests/usb_hid_s_test.c -o $(B)/usb_hid_s_test
 	$(B)/usb_hid_s_test
 	$(TEST_CC) tests/dwc3_test.c -o $(B)/dwc3_test
 	$(B)/dwc3_test
@@ -271,7 +274,7 @@ test: $(wildcard tests/*_test.c) tests/nosig_check.py tests/pack_fw_test.py tool
 	$(TEST_CC) -Wno-sign-compare -Wno-pointer-to-int-cast tests/genlock_test.c -o $(B)/genlock_test
 	$(B)/genlock_test
 	$(PYTHON) tests/pack_fw_test.py
-test: tests/usb_hid_test.c src/usb_hid.c tests/uvc_test.c src/uvc.c $(B)/fw_version.h
+test: $(B)/fw_version.h
 
 # Leave local research, backups and release artifacts alone.
 GENERATED = raw/* outline.stamp *.rel *.asm *.lst *.rst *.sym open_ms2130.ihx open_ms2130.lk open_ms2130.map \

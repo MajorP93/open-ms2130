@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Host test for the MS2130S parts of src/usb_hid.c: the fast flash requests, what a bus reset ends, the HID
+/* Host test for the MS2130S parts of src/usb_hid.c and src/hid_cmd.c: the fast flash requests, what a bus reset ends, the HID
  * flash commands, "restart", and the drains with their event queue.
  * The Makefile links it with unresolved symbols allowed: only what these tests reach has a stand-in, and
  * anything else that is called crashes the test. */
@@ -19,6 +19,7 @@ static void handle_dwc3_event(uint32_t ev);
 static uint8_t xreg[0x10000];
 #define XREG(addr) (xreg[(uint16_t)(addr)])
 #include "../src/usb_hid.c"
+#include "../src/hid_cmd.c"
 
 /* --- the simulated event buffer, as in usb_hid_test.c --- */
 #define RING (DWC3_DMA_EVT_SIZE / 4u)
@@ -49,6 +50,7 @@ void dwc3_core_init(void) {}
 void dwc3_ep_bulk_in_reset_state(void) {}
 void dwc3_ep_isoch_in_reset_state(void) {}
 void dwc3_set_address(uint8_t addr) { CHECK(addr == 0); }
+void dwc3_mem_write32(uint16_t addr, uint32_t val) { (void)addr; (void)val; }
 uint8_t spi_flash_read_uid(__xdata uint8_t *uid) { (void)uid; return 0; }
 volatile __xdata uint8_t wd_ticks[2];
 __xdata uint8_t restart_due, spi_flash_error, trial_dbg_state = TRIAL_DONE;
@@ -105,8 +107,8 @@ static void start(void) {
 static uint8_t vendor(uint8_t type, uint8_t req, unsigned value, unsigned index, unsigned len) {
     const uint8_t s[8] = { type, req, (uint8_t)value, (uint8_t)(value >> 8), (uint8_t)index, (uint8_t)(index >> 8),
                            (uint8_t)len, (uint8_t)(len >> 8) };
-    memcpy(setup_pkt, s, 8);
-    return ep0_vendor_request();
+    memcpy(ep0_setup, s, 8);
+    return hid_flash_request();
 }
 #define V_OUT 0x41u     /* vendor, interface */
 #define V_IN  0xC1u
@@ -167,7 +169,7 @@ static void test_bus_reset(void) {
 /* The same over HID, for ms213x_flash, and reports that aren't ours */
 static void hid(uint8_t len, const uint8_t *c) {
     memcpy(ep0_out, c, len);
-    hid_set_len = len;
+    LE16(&ep0_setup[6]) = len;
     ep0_pending_out = OUT_HID_SET;
     ep0_handle_data_out();
 }
@@ -185,6 +187,20 @@ static void test_hid(void) {
     CHECK(restart_val == 1 && xreg[0xFFFF] == 0x55);
     hid(8, (const uint8_t[8]){ HID_OP_WRITE_XDATA, 0x12, 0x34, 7 });
     CHECK(xreg[0x1234] == 7);
+}
+
+/* An agreed reload is handed on once, when the host has read the answer: a second time would start its wait anew */
+static void test_reload(void) {
+    start();
+    reloads = 0;
+    reload_armed = 1;
+    usb_hid_poll();
+    CHECK(!reloads);
+    LE16(&ep0_setup[6]) = 9;
+    hid_send_report();
+    CHECK(trb_ep == 1 && trb_len == 9);
+    for (int i = 0; i < 3; i++) usb_hid_poll();
+    CHECK(reloads == 1);
 }
 
 /* A restart that is due waits for the end of the request */
@@ -236,6 +252,7 @@ int main(void) {
     test_write();
     test_bus_reset();
     test_hid();
+    test_reload();
     test_restart();
     test_drain();
     printf("usb_hid MS2130S requests, bus reset, drains: ok\n");
