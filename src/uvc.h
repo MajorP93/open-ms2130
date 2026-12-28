@@ -16,6 +16,7 @@
 
 /* UVC 1.1 Probe/Commit control block size & class request codes */
 #define UVC_PROBE_LEN         34u
+#define UVC_PROBE_LEN_MIN     26u   /* the UVC 1.0 length: hosts that know no more send that */
 #define UVC_SET_CUR           0x01u
 #define UVC_GET_CUR           0x81u
 #define UVC_GET_MIN           0x82u
