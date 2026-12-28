@@ -3,11 +3,12 @@
 """Stream every (format, size, rate) a UVC device lists and check it.
 
 usage: uvc_mode_matrix.py /dev/videoN [substring filter, e.g. "YUYV 1280x720@120"]
-Per mode: frame count, measured fps (within 3 % of the request), error flags, exact YUY2
-sizes, and that every MJPEG frame decodes at the right size (needs Pillow).
+Per mode: frame count, measured fps (within 3 % of the request), error flags, the exact size of uncompressed
+frames, and that every MJPEG frame decodes at the right size (needs Pillow). Exit status 1 if a mode is bad.
 """
 import subprocess, sys, re, io, os
 from PIL import Image
+BYTES = {'YUYV': 2, 'NV12': 1.5, 'RGB3': 3, 'BGR3': 3}      # per pixel; the last three: MS2130S
 dev = sys.argv[1]; S = os.environ.get("TMPDIR", "/tmp")
 out = subprocess.run(['v4l2-ctl', '-d', dev, '--list-formats-ext'], capture_output=True, text=True).stdout
 modes = []; fmt = None; size = None
@@ -34,8 +35,8 @@ for fmt, (w, h), fps in modes:
     got = len(sizes)
     meas = (len(ts) - 6) / (ts[-1] - ts[5]) if len(ts) > 10 else 0
     note = ''
-    if fmt == 'YUYV':
-        wrong = sum(1 for s in sizes if s != w * h * 2)
+    if fmt in BYTES:
+        wrong = sum(1 for s in sizes if s != w * h * BYTES[fmt])
         if wrong: note += f' {wrong} wrong-size'
     else:
         data = open(fn, 'rb').read(); off = 0; dec = 0
@@ -51,3 +52,4 @@ for fmt, (w, h), fps in modes:
     bad += not ok
     print(f"{'OK ' if ok else 'BAD'} {fmt} {w}x{h} @{fps:g}: {got}/{n} frames, {meas:.2f} fps, {errs} err{note}", flush=True)
 print('BAD total', bad)
+sys.exit(1 if bad else 0)
