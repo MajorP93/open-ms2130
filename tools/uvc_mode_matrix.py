@@ -5,12 +5,14 @@
 usage: uvc_mode_matrix.py /dev/videoN [substring filter, e.g. "YUYV 1280x720@120"]
 Per mode: frame count, measured fps (within 3 % of the request), error flags, the exact size of uncompressed
 frames, and that every MJPEG frame decodes at the right size (needs Pillow). Exit status 1 if a mode is bad,
-if the modes can't be listed, or if none matches the filter.
+if the modes can't be listed, or if none matches the filter. A mode that gives no result in 60 s (or in
+UVC_MODE_TIMEOUT seconds) is bad, and the next one is tried.
 """
 import subprocess, sys, re, io, os
-from PIL import Image
 BYTES = {'YUYV': 2, 'NV12': 1.5, 'RGB3': 3, 'BGR3': 3}      # per pixel; the last three: MS2130S
+if len(sys.argv) < 2: sys.exit(__doc__.strip())
 dev = sys.argv[1]; S = os.environ.get("TMPDIR", "/tmp")
+LIMIT = float(os.environ.get("UVC_MODE_TIMEOUT", "60"))
 r = subprocess.run(['v4l2-ctl', '-d', dev, '--list-formats-ext'], capture_output=True, text=True)
 if r.returncode: sys.exit(f"can't list the modes of {dev}: {(r.stderr or r.stdout).strip()}")
 modes = []; fmt = None; size = None
@@ -29,9 +31,14 @@ bad = 0
 for fmt, (w, h), fps in modes:
     n = max(20, int(fps * 3))
     fn = f'{S}/uvc_mode_matrix.bin'
-    r = subprocess.run(['v4l2-ctl', '-d', dev, f'--set-fmt-video=width={w},height={h},pixelformat={fmt}',
-                        f'--set-parm={fps:g}', '--stream-mmap=4', f'--stream-count={n}', '--verbose',
-                        f'--stream-to={fn}'], capture_output=True, text=True, timeout=60)
+    try:
+        r = subprocess.run(['v4l2-ctl', '-d', dev, f'--set-fmt-video=width={w},height={h},pixelformat={fmt}',
+                            f'--set-parm={fps:g}', '--stream-mmap=4', f'--stream-count={n}', '--verbose',
+                            f'--stream-to={fn}'], capture_output=True, text=True, timeout=LIMIT)
+    except subprocess.TimeoutExpired:       # the stream hung: say so and go on, the later modes still count
+        bad += 1
+        print(f"BAD {fmt} {w}x{h} @{fps:g}: no result in {LIMIT:g} s", flush=True)
+        continue
     log = r.stdout + r.stderr
     sizes = [int(x) for x in re.findall(r'bytesused: (\d+)', log)]
     ts = [float(x) for x in re.findall(r' ts: ([\d.]+)', log)]
@@ -43,6 +50,7 @@ for fmt, (w, h), fps in modes:
         wrong = sum(1 for s in sizes if s != w * h * BYTES[fmt])
         if wrong: note += f' {wrong} wrong-size'
     else:
+        from PIL import Image               # only MJPEG modes need Pillow
         data = open(fn, 'rb').read(); off = 0; dec = 0
         for s in sizes:
             try:
