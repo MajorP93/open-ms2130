@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Host test for the video endpoint's event enables and the USB bus clock in src/dwc3.c: a simulated core
+/* Host test for the video endpoint's event enables, the start of the audio transfer and the USB bus clock in src/dwc3.c: a simulated core
  * that notes every endpoint command with its parameters, in order */
 #define TEST_REG_ARRAY
 #include "test_common.h"
@@ -9,8 +9,9 @@
 
 /* --- the simulated core: a command is the write of DEPCMD with CmdAct, after its three parameters --- */
 static uint32_t core[0x1000];                  /* registers 0xC000..0xFFFF, one word each */
-static struct { uint8_t ep, op; uint32_t cmd, p0, p1; } cmds[32];
+static struct { uint8_t ep, op; uint32_t cmd, p0, p1; } cmds[80];
 static unsigned n_cmds;
+static uint16_t uf_now;                        /* microframe the core is at */
 #define DEPCMD_OF(a) (((a) & 0xFF0Fu) == 0xC80Cu)
 #define DEPCMD_CMDACT_BIT (1uL << 10)
 
@@ -19,15 +20,17 @@ void dwc3_reg_write(uint16_t addr, uint32_t val) {
     CHECK(addr >= 0xC000u && !(addr & 3u));
     core[(addr - 0xC000u) >> 2] = val;
     if (!DEPCMD_OF(addr) || !(val & DEPCMD_CMDACT_BIT)) return;
-    CHECK(n_cmds < 32u);
+    CHECK(n_cmds < 80u);
     cmds[n_cmds].ep = (uint8_t)((addr - 0xC80Cu) >> 4);
     cmds[n_cmds].op = (uint8_t)(val & 0x0Fu);
     cmds[n_cmds].cmd = val;
     cmds[n_cmds].p0 = core[(addr - 4u - 0xC000u) >> 2];
     cmds[n_cmds].p1 = core[(addr - 8u - 0xC000u) >> 2];
     n_cmds++;
-    /* done at once, and a started transfer gets resource index 5 (bits 22:16) */
-    core[(addr - 0xC000u) >> 2] = (val & 0x0FuL) == 6u ? 5uL << 16 : 0uL;
+    /* done at once, and a started transfer gets resource index 5 (bits 22:16). The start of an isochronous one
+     * fails with status 2 (bits 15:12, bus expiry) if its microframe (bits 31:16) is not after the time now */
+    core[(addr - 0xC000u) >> 2] = (val & 0x0FuL) != 6u ? 0uL
+        : cmds[n_cmds - 1u].ep == 5u && (int16_t)((uint16_t)(val >> 16) - uf_now) <= 0 ? 2uL << 12 : 5uL << 16;
 }
 uint32_t dwc3_mem_read32(uint16_t addr) { (void)addr; return 0; }
 void dwc3_mem_write32(uint16_t addr, uint32_t val) { (void)addr; (void)val; }
@@ -141,9 +144,37 @@ static void test_bus_clock(void) {
     CHECK(16u * (N_250 + 1u) / 3u == 250u && 16u * (N_320 + 1u) / 3u == 320u && 16u * (N_309 + 1u) / 3u == 309u);
 }
 
+/* The audio transfer starts at a 1 ms boundary after the event's microframe. The event may have waited: then the
+ * core refuses microframes that are over, and the next ones are tried, up to 64 ms */
+#define FIRST_UF() ((uint16_t)(cmds[n_cmds - 1u].cmd >> 16))
+static void test_audio_start(void) {
+    static const uint16_t late[] = { 0u, 7u, 16u, 80u, 400u };
+    unsigned i;
+    for (i = 0; i < sizeof late / sizeof late[0]; i++) {
+        uint16_t ev = (uint16_t)(0xFF00u + i * 100u);       /* wraps on the way */
+        uf_now = (uint16_t)(ev + late[i]);
+        forget();
+        dwc3_ep_isoch_in_kick_hw_ring(ev);
+        CHECK(dwc3_ep_isoch_in_is_active() && n_cmds && cmds[n_cmds - 1u].op == OP_START);
+        CHECK(!(FIRST_UF() & 7u) && (uint16_t)(FIRST_UF() - uf_now - 1u) < 16u);
+        /* the host's polls until then are no starved stream, later ones are */
+        CHECK(dwc3_ep_isoch_in_before_start(uf_now) && dwc3_ep_isoch_in_before_start((uint16_t)(FIRST_UF() - 1u)));
+        CHECK(!dwc3_ep_isoch_in_before_start(FIRST_UF()) && !dwc3_ep_isoch_in_before_start((uint16_t)(FIRST_UF() + 800u)));
+        dwc3_ep_isoch_in_stop();
+        CHECK(!dwc3_ep_isoch_in_before_start(uf_now));
+        dwc3_ep_isoch_in_on_cmd_complete();
+    }
+    /* too old: no transfer, and the caller waits for the next event */
+    uf_now = 2000u;
+    forget();
+    dwc3_ep_isoch_in_kick_hw_ring(1000u);
+    CHECK(!dwc3_ep_isoch_in_is_active() && n_cmds == 64u);
+}
+
 int main(void) {
     test_video_endpoint_events();
     test_bus_clock();
-    printf("dwc3 video endpoint events, bus clock: ok\n");
+    test_audio_start();
+    printf("dwc3 video endpoint events, bus clock, audio start: ok\n");
     return 0;
 }

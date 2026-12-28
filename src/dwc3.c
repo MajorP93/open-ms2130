@@ -457,7 +457,6 @@ void dwc3_ep_isoch_in_prepare_hw_ring(void) {
     trb_ring(DWC3_DMA_AUDIO_BUF, DWC3_DMA_AUDIO_BUF1, AUDIO_PKT_LEN);
 }
 
-#ifdef BOARD_MS2130S
 static __xdata uint16_t isoch_first;     /* microframe the running transfer starts at */
 
 /* 1 = microframe uf is shortly before the running transfer's first one. The start is 16 microframes after the
@@ -465,7 +464,6 @@ static __xdata uint16_t isoch_first;     /* microframe the running transfer star
 uint8_t dwc3_ep_isoch_in_before_start(uint16_t uf) {
     return (isoch.active && (uint16_t)(isoch_first - 1u - uf) < 16u + 64u * 8u) ? 1u : 0u;
 }
-#endif
 
 void dwc3_ep_isoch_in_kick_hw_ring(uint16_t cur_uframe) {
     uint16_t target_uf = (uint16_t)((cur_uframe + 16u) & 0xFFF8u);
@@ -473,13 +471,13 @@ void dwc3_ep_isoch_in_kick_hw_ring(uint16_t cur_uframe) {
 
     if (isoch.ending || isoch.active) return;
 
-    /* Retry on CMDSTS == 3 (Bus Expiry) by advancing target microframe */
+    /* An event that waited in the queue names a microframe that is over by now: try the ones after it */
     do {
         sts = ep_start(&isoch, DWC3_EP_ISOCH_IN_PHYS, target_uf, DWC3_DMA_AUDIO_TRB);
 #ifdef BOARD_MS2130S
         if (sts == CMDSTS_STUCK) return;        /* the watchdog poll tries again */
-        isoch_first = target_uf;
 #endif
+        isoch_first = target_uf;
         target_uf += 8u;
     } while (sts == DWC3_CMDSTS_BUS_EXPIRY && --tries);
 
