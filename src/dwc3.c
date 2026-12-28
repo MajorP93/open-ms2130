@@ -541,30 +541,35 @@ void dwc3_set_address(uint8_t addr) {
 #ifdef BOARD_MS2130S
 /* The S clock generator has a 0x40-byte stride. See docs/MS2130S.md
  * for the stock channel 1 trace and the assumed 24 MHz reference. */
+static const __code regop_t usb_clock_stop_table[] = {
+    REG_SET(0xF003, 0xFC),
+    REG_SET(0xF004, 0x6F),
+    REG_SET(0xF00B, 0xFC),
+    REG_SET(0xF00C, 0x7B),
+    REG_CLR(0xF050, 0x01),
+
+    REG_CLR(0xD141, 0x40),
+    REG_SET(0xD140, 0x07),
+    REG_CLR(0xF00E, 0x02),
+    REG_CLR(0xD141, 0x02),
+
+    REG_WR (0xD148, 100),
+    REG_WR (0xD149, 0x00),
+    REG_WR (0xD14A, 0x00),
+    REG_WR (0xD14B, 0x00),
+    REG_CLR(0xD147, 0x01),
+    REG_MOD(0xD140, 0xF0, 0x20),
+    REG_WR (0xD143, 0x20),
+    REG_WR (0xD145, 0x03),
+    REG_CLR(0xD147, 0x20),
+    REG_WR (0xD14F, 0x00),
+
+    REG_CLR(0xD140, 0x07),
+    REG_END
+};
+
 static void ms2130s_usb_clock_init(void) {
-    XREG(0xF003) |= 0xFCu;
-    XREG(0xF004) |= 0x6Fu;
-    REG_CLK_USB1 |= 0xFCu;
-    XREG(0xF00C) |= 0x7Bu;
-    XREG(0xF050) &= 0xFEu;
-
-    XREG(0xD141) &= 0xBFu;
-    XREG(0xD140) |= 7u;
-    REG_PLL_GATE &= 0xFDu;
-    XREG(0xD141) &= 0xFDu;
-
-    XREG(0xD148) = 100u;
-    XREG(0xD149) = 0u;
-    XREG(0xD14A) = 0u;
-    XREG(0xD14B) = 0u;
-    XREG(0xD147) &= 0xFEu;
-    XREG(0xD140) = (XREG(0xD140) & 0x0Fu) | 0x20u;
-    XREG(0xD143) = 0x20u;
-    XREG(0xD145) = 3u;
-    XREG(0xD147) &= 0xDFu;
-    XREG(0xD14F) = 0u;
-
-    XREG(0xD140) &= 0xF8u;
+    run_table(usb_clock_stop_table);
     delay_10us(50u);
     REG_PLL_GATE |= 2u;
     XREG(0xD141) |= 2u;
@@ -602,23 +607,10 @@ void dwc3_bus_clock(uint8_t level) {
     }
 }
 
-static void ms2130_dwc3_sram_init(void) {
-    /* Pre-stamp video UVC ping-pong headers & zero audio ping-pong buffers */
-    dwc3_mem_write32(DWC3_DMA_VID_BUF0, 0x00008C0CuL);
-    dwc3_mem_write32(DWC3_DMA_VID_BUF1, 0x00008C0CuL);
-    for (uint8_t i = 0; i < 0x30u; i++) {
-        dwc3_mem_write32((uint16_t)(DWC3_DMA_AUDIO_BUF + ((uint16_t)i << 2)), 0uL);
-        dwc3_mem_write32((uint16_t)(DWC3_DMA_AUDIO_BUF1 + ((uint16_t)i << 2)), 0uL);
-    }
-}
-
 #endif
 
 #ifdef BOARD_MS2130S
 __xdata uint32_t usb_dbg_pipectl;   /* GUSB3PIPECTL after the core reset, before our change */
-#endif
-
-#ifdef BOARD_MS2130S
 __xdata uint8_t usb_dbg_halted;
 
 void dwc3_stop(void) {
@@ -658,8 +650,6 @@ retry_reset:
     REG_CLK_SYS0 &= (uint8_t)~0x04;
     REG_CLK_USB0 |= 0x40;
     REG_CLK_USB1 |= 0x03;
-
-    ms2130_dwc3_sram_init();
 #endif
 
     REG_USBPHY_09 = 0x02;

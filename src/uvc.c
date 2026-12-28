@@ -707,9 +707,10 @@ void uvc_stream_on_xfer_complete(void) {
 
 /* Re-check the input (size, rate, fit setting) against the committed mode and switch between
  * live video, OUT OF RANGE and NO SIGNAL at a clean boundary when the answer changed. */
-static __xdata uint8_t input_recheck;
 #ifdef BOARD_MS2130S
 static __xdata uint8_t aspect_recheck;
+#else
+static __xdata uint8_t input_recheck;
 #endif
 
 static void uvc_input_recheck(void) {
@@ -725,12 +726,14 @@ static void uvc_input_recheck(void) {
     }
 }
 
+#ifndef BOARD_MS2130S
 /* Deferred to the main loop (uvc_poll): callers include HID/UVC control requests, and
  * switching paths there would render the CPU screen, which polls USB, from inside the HID
  * handler (non-reentrant; the request's GET_REPORT then timed out). */
 void uvc_on_input_changed(void) {
     input_recheck = 1u;
 }
+#endif
 
 #ifdef BOARD_MS2130S
 /*
@@ -815,10 +818,11 @@ void uvc_poll(void) {
         aspect_recheck = 0u;
         if (video_aspect_changed()) uvc_switch_path(0u);     /* starts the picture again; the sound goes on */
     }
-#endif
+#else
     if (!input_recheck) return;
     input_recheck = 0u;
     uvc_input_recheck();
+#endif
 }
 
 void uvc_on_hdmi_locked(void) {
