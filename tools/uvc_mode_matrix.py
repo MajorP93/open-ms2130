@@ -4,25 +4,29 @@
 
 usage: uvc_mode_matrix.py /dev/videoN [substring filter, e.g. "YUYV 1280x720@120"]
 Per mode: frame count, measured fps (within 3 % of the request), error flags, the exact size of uncompressed
-frames, and that every MJPEG frame decodes at the right size (needs Pillow). Exit status 1 if a mode is bad.
+frames, and that every MJPEG frame decodes at the right size (needs Pillow). Exit status 1 if a mode is bad,
+if the modes can't be listed, or if none matches the filter.
 """
 import subprocess, sys, re, io, os
 from PIL import Image
 BYTES = {'YUYV': 2, 'NV12': 1.5, 'RGB3': 3, 'BGR3': 3}      # per pixel; the last three: MS2130S
 dev = sys.argv[1]; S = os.environ.get("TMPDIR", "/tmp")
-out = subprocess.run(['v4l2-ctl', '-d', dev, '--list-formats-ext'], capture_output=True, text=True).stdout
+r = subprocess.run(['v4l2-ctl', '-d', dev, '--list-formats-ext'], capture_output=True, text=True)
+if r.returncode: sys.exit(f"can't list the modes of {dev}: {(r.stderr or r.stdout).strip()}")
 modes = []; fmt = None; size = None
-for l in out.splitlines():
+for l in r.stdout.splitlines():
     m = re.search(r"'(\w+)'", l)
     if m and '[' in l: fmt = m.group(1)
     m = re.search(r'Size: Discrete (\d+)x(\d+)', l)
     if m: size = (int(m.group(1)), int(m.group(2)))
     m = re.search(r'\(([\d.]+) fps\)', l)
     if m: modes.append((fmt, size, float(m.group(1))))
-only = sys.argv[2] if len(sys.argv) > 2 else None
+if not modes: sys.exit(f'{dev} lists no modes')     # a metadata node: v4l2-ctl exits with 0 there
+only = sys.argv[2] if len(sys.argv) > 2 else ''
+modes = [(f, s, r) for f, s, r in modes if only in f'{f} {s[0]}x{s[1]}@{r:g}']
+if not modes: sys.exit(f'no mode of {dev} matches "{only}"')
 bad = 0
 for fmt, (w, h), fps in modes:
-    if only and only not in f'{fmt} {w}x{h}@{fps:g}': continue
     n = max(20, int(fps * 3))
     fn = f'{S}/uvc_mode_matrix.bin'
     r = subprocess.run(['v4l2-ctl', '-d', dev, f'--set-fmt-video=width={w},height={h},pixelformat={fmt}',
