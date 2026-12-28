@@ -35,7 +35,7 @@ void video_update_scaler(void);
 /* Recompute output htot/vtot/divider to match live HDMI input frame period */
 void video_update_framerate(void);
 
-/* Main loop, every pass: keeps the one-buffer (> 1080p) modes phase-locked to the input */
+/* Main loop, every pass: keeps the output phase-locked to the input */
 #ifdef BOARD_MS2130S
 #define video_genlock_poll() ((void)0)   /* its video driver has no genlock */
 #else
@@ -61,10 +61,10 @@ void video_set_bcsh(int8_t brightness, uint8_t contrast, uint8_t saturation, int
 void video_set_pillarbox(uint8_t mode);   /* VID_ASPECT_*, at most VID_ASPECT_MAX */
 #ifdef BOARD_MS2130S
 uint8_t video_aspect_changed(void);     /* 1 = needs a new stream start */
+void    video_blank(uint8_t on);        /* 1 = output black until the next start or video_blank(0) */
 #endif
 
-/* FRC buffer mode: 1 = single-buffer low-latency (can tear), 0 = double-buffer tear-free (default) */
-void    video_set_low_latency(uint8_t enabled);
+/* 1 = single-buffer low-latency (can tear), 0 = double-buffer tear-free (default) */
 uint8_t video_get_low_latency(void);
 /* The latency setting: VID_LAT_*. Extreme = low, and the first-copy search, the 282 MHz SDRAM clock and the 320 MHz
  * USB bus clock are on whatever their own settings say. The clocks change at the next stream start */
@@ -96,8 +96,6 @@ void     video_stats_poll(void);
 uint32_t video_get_jpeg_last(void);  /* last sampled encoded frame size (bytes), 0 if not live MJPEG */
 uint32_t video_get_jpeg_avg(void);   /* mean of the last ~1 s of samples */
 uint32_t video_get_jpeg_peak(void);  /* largest sample in the last ~1 s window */
-/* MS2130S: 1 = output black until the next start or video_blank(0) */
-void     video_blank(uint8_t on);
 uint8_t  video_is_live(void);        /* 1 while the hardware 0xF120 path is streaming */
 
 /* Input state for an output mode (see video_calc_geometry in video_timing.c) */

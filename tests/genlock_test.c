@@ -34,10 +34,10 @@ static _Alignas(2) uint8_t xreg[0x10000];
 
 /* --- what video.c, video_clock.c and video_timing.c own: the stream that runs --- */
 __bit video_streaming;
-uint8_t  cur_is_mjpeg, cur_is_120hz, cur_f006, frc_low_latency, lat_extreme;
+uint8_t  cur_is_mjpeg, cur_f006, frc_low_latency, lat_extreme;
 uint8_t vid_dbg_layout;
 uint16_t cur_out_w, cur_out_h, cur_htot, cur_vtot, g_disp_h;
-match_in_t match_in, match_last;
+match_in_t match_in;
 uint8_t  match_f006, match_n, match_gl, match_cad, vid_top, vid_dbg_big_div, big_slow, vid_dbg_frc_big;
 uint16_t match_htot, match_vtot, vid_dbg_big_htot;
 uint32_t match_tmp, match_num;
@@ -48,6 +48,7 @@ uint32_t div_round(uint32_t a, uint32_t b) { return (a + (b >> 1)) / b; }
 uint8_t video_big_fast_base(void) { return 0; }
 void video_frc_apply_buffers(void) { frc_applied++; }
 void video_apply_frc_drop(void) {}
+void video_timing_forget(void) {}
 void delay_10us(uint8_t n) { (void)n; }
 void usb_hid_drain(void) {}
 static uint8_t superspeed;

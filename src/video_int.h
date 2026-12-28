@@ -6,7 +6,7 @@
 
 /*
  * What the parts of the video pipeline share: video.c, video_clock.c, video_timing.c, genlock.c.
- * The rest of the firmware uses video.h.
+ * The rest of the firmware uses video.h, which also declares the variables behind its video_get_*() macros.
  */
 
 /* --- video.c: the running stream ------------------------------------------------------- */
@@ -14,8 +14,6 @@ extern __bit video_streaming;
 extern __xdata uint8_t  cur_is_mjpeg;
 extern __xdata uint8_t  cur_is_120hz;
 extern __xdata uint16_t cur_out_w, cur_out_h;
-extern __xdata uint8_t  cur_f006;           /* pixel clock = 480 MHz / (cur_f006 + 1) */
-extern __xdata uint16_t cur_htot, cur_vtot;
 extern __xdata uint8_t  wd_frame_ticks;     /* watchdog ticks per output frame (>= 1) */
 void video_bridge_restart(void);
 extern __xdata uint8_t  wd_dbg_force;       /* 2 = start the stream again at the next watchdog tick */
@@ -37,9 +35,8 @@ typedef struct {
 extern __xdata sdram_cal_t sdram_dbg_cal[5];
 extern __xdata uint8_t vid_dbg_pll2_fast;   /* clock now, SDRAM_* */
 extern __xdata uint8_t sd_level;            /* clock of the stream, SDRAM_* */
-extern __xdata uint8_t usb_level;           /* USB bus clock of this stream: 0 = 250, 1 = 320, 2 = 309 MHz */
 extern __xdata uint8_t frc_low_latency;     /* the latency setting */
-extern __xdata uint8_t vid_dbg_pwr_save, vid_dbg_pwr_gated;
+extern __xdata uint8_t vid_dbg_pwr_save;
 extern __xdata uint8_t vid_dbg_pll2_mode;
 #define SDRAM_WIN_MIN   7u               /* fewer passing taps at 273 or 282 MHz: not fit for it */
 void    video_clock_init(void);
@@ -69,7 +66,10 @@ typedef struct {
     uint8_t  low;            /* MATCH_* */
     uint32_t tin, treq;      /* input and requested frame period, 24 MHz ticks */
 } match_in_t;
-extern __xdata match_in_t match_in, match_last;
+extern __xdata match_in_t match_in;
+/* Most lines and pixels per line of an output frame */
+#define VTOT_MAX     4095u
+#define HTOT_MAX     4094u
 /* The result: divider (0xF006), totals, input periods per output frame (0 = not locked) */
 extern __xdata uint8_t  match_f006;
 extern __xdata uint16_t match_htot, match_vtot;
@@ -88,6 +88,7 @@ extern __xdata uint16_t g_disp_h;           /* height of the image in the output
 uint32_t div_round(uint32_t a, uint32_t b);
 void    video_set_mode(uint16_t width, uint16_t height, uint32_t frame_interval_100ns, uint8_t is_mjpeg);
 void    video_compute_matched_timing(void);
+void    video_timing_forget(void);          /* compute it the next time, even if nothing it depends on has changed */
 uint8_t video_big_fast_base(void);
 void    video_configure_scaler(void);
 void    video_latch(void);
@@ -96,9 +97,9 @@ void    video_apply_frc_drop(void);
 /* --- genlock.c ------------------------------------------------------------------------- */
 extern __xdata uint8_t  gl_dbg_state;       /* 0 off, 1 waiting for an input event, 2 locked */
 void video_genlock_retime(void);
+void video_genlock_reset(void);
 extern __bit gl_latched;
 extern __bit low_retime;
-extern __xdata uint8_t  rd_state;
 extern __xdata uint16_t rd_dbg_htot, rd_dbg_htot_usb, rd_htot;
 
 #endif /* VIDEO_INT_H */

@@ -53,7 +53,8 @@
  * min(dwMaxPayloadTransferSize / wMaxPacketSize, 32) packets: 30720 B at 512 B packets
  * gave 16 KB URBs, and a payload that spans two URBs swallows the next payload's header. */
 #define UVC_MAX_PAYLOAD_SIZE_HS 15360uL
-#define UVC_HDR_DEFAULT       0x00008C0CuL /* 12-byte UVC payload header */
+#define UVC_HDR_LEN           12u           /* of a payload */
+#define UVC_HDR_DEFAULT       0x00008C0CuL /* its first 4 bytes */
 
 /* USB 3.0 & USB 2.0 Config Descriptor total lengths (UVC IF 0..1 + UAC IF 2..3 + HID IF 4).
  * Both exceed the 1 KB EP0 buffer: usb_hid.c sends them with a chained second TRB. */

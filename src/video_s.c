@@ -263,7 +263,7 @@ static void pipeline_stop(void) {
     wait_ms(1u);
     set8(0xF5CFu, 0x20u);
     clr8(0xF5EDu, 0x01u);
-    XREG(0xF00B) &= 0x07u;
+    REG_CLK_USB1 &= 0x07u;
     XREG(0xF003) &= 0x07u;
     XREG(0xF00C) &= 0x80u;
     XREG(0xF004) &= 0x80u;

@@ -26,7 +26,6 @@ __xdata uint16_t cur_htot = 2370u;
 __xdata uint16_t cur_vtot = 1125u;
 __xdata uint8_t  wd_frame_ticks = 1u;  /* watchdog ticks per output frame (>= 1) */
 __bit video_streaming;
-static __bit video_aborted;
 static __xdata int8_t   bcsh_brightness;
 static __xdata uint8_t  bcsh_contrast = 0x80u;
 static __xdata uint8_t  bcsh_saturation = 0x80u;
@@ -210,7 +209,7 @@ static void video_mjpeg_configure(uint16_t width, uint16_t height) {
 /* Release the video-to-USB bridge from its reset and enable the YUY2 or MJPEG path */
 static void video_bridge_enable(uint8_t is_mjpeg) {
     XREG(0xF050) &= (uint8_t)~0x01;
-    XREG(0xF00B) |= 0x80;
+    REG_CLK_USB1 |= 0x80;
     XREG(0xF00C) |= 0x01;
     if (is_mjpeg) {
         XREG(0xF04C) |= 0x02;
@@ -432,7 +431,6 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
     uint8_t gated;
     video_set_mode(width, height, frame_interval_100ns, is_mjpeg);
     video_pkt_flush_end();
-    video_aborted = 0u;
     wd_reset();
     cur_is_mjpeg = is_mjpeg;
 
@@ -465,12 +463,10 @@ again:
     run_table(bridge_stop_table);
     delay_ms(1u);
 
-    rd_state = 0u;
-    REG_FRC_MODE &= (uint8_t)~0x08u;         /* a stop during the fast read leaves it frozen */
+    video_genlock_reset();
 
     /* 1. Apply frame-rate matched VPLL/pixel clock (0xF006) & Timing Gen */
     video_timing_configure();
-    if (video_aborted) return 1u;
 
     /* 2. Release bridge reset, select MJPEG vs YUY2 mode (0xF04C bit 1), init JPEG if
      *    needed, and enable bridge output right at VBLANK BEFORE arming 0xF120 + DWC3
@@ -512,7 +508,6 @@ again:
 void video_stream_stop(void) {
     uint8_t was_live = video_streaming;
     video_streaming = 0u;
-    video_aborted = 1u;
     wd_reset();
     run_table(bridge_stop_table);
     dwc3_ep_bulk_in_stop();
