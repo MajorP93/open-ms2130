@@ -77,19 +77,18 @@ jobs:
           make -j2 BOARD=ms2131 verify
           python3 tools/stack_depth.py build-ms2131 --summary MS2131
 
-      # No image: its header comes from the user's own stock backup. The linked program doesn't need it.
-      - name: Build MS2130S
+      - name: Build and verify MS2130S
         run: |
-          make -j2 BOARD=ms2130s build-ms2130s/open_ms2130.ihx
+          make -j2 BOARD=ms2130s verify
           python3 tools/stack_depth.py build-ms2130s --summary MS2130S
 
       - name: Boot MS2130S in the simulator
         if: matrix.role == 'release'
         run: make BOARD=ms2130s test-boot
 
-      - name: Build MS2131S
+      - name: Build and verify MS2131S
         run: |
-          make -j2 BOARD=ms2131s build-ms2131s/open_ms2130.ihx
+          make -j2 BOARD=ms2131s verify
           python3 tools/stack_depth.py build-ms2131s --summary MS2131S
 
       - name: Boot MS2131S in the simulator
@@ -103,7 +102,9 @@ jobs:
           mkdir dist
           cp build/open_ms2130.bin dist/open_ms2130.bin
           cp build-ms2131/open_ms2130.bin dist/open_ms2131.bin
-          cd dist && sha256sum open_ms2130.bin open_ms2131.bin | tee SHA256SUMS
+          cp build-ms2130s/open_ms2130.bin dist/open_ms2130s.bin
+          cp build-ms2131s/open_ms2130.bin dist/open_ms2131s.bin
+          cd dist && sha256sum *.bin | tee SHA256SUMS
 
       - name: Upload the firmware
         if: matrix.role == 'release'

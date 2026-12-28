@@ -7,7 +7,7 @@
  * protocol of ms213x_flash, 6 bytes per write and 8 per read. The tool uses whichever the card
  * answers. HID protocol facts: https://github.com/steve-m/ms213x_flash
  *
- * The chips have no known ID register, and all three boards accept each other's bytes. So the
+ * The chips have no known ID register, and all four boards accept each other's bytes. So the
  * tool compares the USB ID the card enumerates with against the one in the image's own device
  * descriptors (stock images have them too) and writes nothing unless they agree.
  *
@@ -774,16 +774,38 @@ static const struct board *check_target(const struct card *c, const struct image
     return b;
 }
 
+/* One page of the card's flash */
+static int read_page(unsigned page, uint8_t *p, int fast) {
+    if (!fast) return hid_read(p, page * PAGE, PAGE);
+    int r = vendor(DIR_IN, REQ_READ, (uint16_t)page, p, PAGE, TIMEOUT);
+    return r == (int)PAGE ? 0 : fail("Reading", r);
+}
+
+/* An MS2130S or MS2131S that runs from its flash: does the image have the header its ROM takes? The two cards seen so
+ * far differ only in the stock build date at 0x0C, which the checksum leaves out. The magic isn't compared: open-ms2130
+ * takes it out for the first seconds after a start. Blank = after a broken update, nothing to compare with. */
+static int same_header(const struct image *m, int fast) {
+    uint8_t p[PAGE];
+    if (read_page(0, p, fast)) return -1;
+    if (page_blank(p)) return 0;
+    for (unsigned i = 2; i < HEADER_LEN; i++) {
+        if ((i >= 0x0C && i <= 0x0F) || p[i] == m->d[i]) continue;
+        fprintf(stderr, "REFUSED: this card's flash header is of a kind not seen before (byte 0x%02x is %02x, the image\n"
+                        "has %02x), so the card might not start the image. Nothing was written. Please report it, and\n"
+                        "see \"Offline firmware build\" in docs/MS2130S.md for an image with the card's own header.\n",
+                i, p[i], m->d[i]);
+        return -1;
+    }
+    return 0;
+}
+
 /* Use the destination serial for both programming and verification. Stock firmware
  * erases it, while open firmware restores it before accepting any pages. */
 static int keep_serial(struct image *m, int fast) {
     uint8_t p[PAGE];
     unsigned off = SERIAL_ADDR % PAGE;
 
-    if (fast) {
-        int r = vendor(DIR_IN, REQ_READ, SERIAL_ADDR / PAGE, p, PAGE, TIMEOUT);
-        if (r != (int)PAGE) return fail("Reading the serial number", r);
-    } else if (hid_read(p, SERIAL_ADDR - off, PAGE)) return -1;
+    if (read_page(SERIAL_ADDR / PAGE, p, fast)) return -1;
     for (unsigned i = 0; i < 8; i++) if (p[off + i] > 9) return 0;
     if (image_len(m->d, m->len, m->s) > SERIAL_ADDR) {
         fprintf(stderr, "REFUSED: the firmware overlaps the card's serial number\n");
@@ -953,6 +975,7 @@ int main(int argc, char **argv) {
     if (!fast && hid_setup()) goto done;
     if (HID_ONLY && hid_check()) goto done;
     if (!out && !verify_only && target->pid == PID_MS2131 && keep_serial(&img, fast)) goto done;
+    if (!out && !verify_only && card.s && card.board && same_header(&img, fast)) goto done;
     len = !out ? img.len : card.s ? S_IMAGE_LEN : FLASH_LEN;
 
     t0 = now();

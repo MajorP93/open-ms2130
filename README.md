@@ -9,8 +9,8 @@ Also check out my related project [llmon!](https://github.com/columna1/llmon) It
 | :-- | :-- | :-- | :-- | :-- |
 | **MS2130** | `345f:2130` | `make` | the most tested board | [releases](https://github.com/columna1/open-ms2130/releases) |
 | **MS2131** (HDMI OUT, 3.5 mm jacks) | `345f:2131` | `make BOARD=ms2131` | several cards, two board versions, experimental | [releases](https://github.com/columna1/open-ms2130/releases) |
-| **MS2130S** | `345f:2132` | `make BOARD=ms2130s MS2130S_TEMPLATE=backup.bin` | one card, experimental | no, [build it](#ms2130s-and-ms2131s) with a backup of your card |
-| **MS2131S** (HDMI OUT, 3.5 mm jacks) | `345f:2133` | `make BOARD=ms2131s MS2131S_TEMPLATE=backup.bin` | one card, experimental | no, [build it](#ms2130s-and-ms2131s) with a backup of your card |
+| **MS2130S** | `345f:2132` | `make BOARD=ms2130s` | one card, experimental | [releases](https://github.com/columna1/open-ms2130/releases) after v0.3.0; [read this first](#ms2130s-and-ms2131s) |
+| **MS2131S** (HDMI OUT, 3.5 mm jacks) | `345f:2133` | `make BOARD=ms2131s` | one card, experimental | [releases](https://github.com/columna1/open-ms2130/releases) after v0.3.0; [read this first](#ms2130s-and-ms2131s) |
 
 The stock firmware uses the same USB IDs, so `lsusb` shows which chip a card has. Each chip needs its own image. The MS2130 and MS2131 share most of their firmware, and so do the MS2130S and MS2131S (the "S chips" below), which have a different video path:
 
@@ -240,14 +240,14 @@ Unplug and replug the stick to boot the new firmware.
 **No replug after a flash.** When the card already runs an open-ms2130 build with the reload command, the flasher starts the new firmware itself: after `Verified` it asks the running firmware to restart through the chip's ROM loader, which loads the flash again as a replug does, waits, and prints `The card restarted and runs the new firmware`. The card is off USB for about a second (measured on an MS2131). `-n` skips this. It is the old firmware that does the restart, so the first flash of a build with this feature still needs one replug; so does a card on stock firmware, an MS2130 or MS2131 in the ROM loader, and an MS2130 or MS2131 image without the feature (an older release). `open-ms2130-ctl restart --reload` does the same without flashing. If the ROM loader does not accept the image, the card comes back as the ROM loader (`534d:2130`) and both tools say so: flash again with `-b ms2130` or `-b ms2131` (the tools name the one), no replug needed. If the card does not come back at all, replug it. The Windows build of the flasher does the same, with the same messages; there this step has only run against simulated cards so far (`open-ms2130-ctl.exe restart --reload` has run on Windows 11 with a card). Measured on one MS2131 so far. On one MS2130 the same code worked in a shorter test: `restart --reload` had the card back after 2.4 s, and an image written without a replug was the one that ran afterwards. Details in [DEVELOPMENT.md](docs/DEVELOPMENT.md#restart-through-the-roms-flash-loader). An MS2130S or MS2131S does it in another way ([MS2130S.md](docs/MS2130S.md#start-a-new-image-without-a-replug)): there the image needs no extra code, but without a valid image in the flash the card needs a replug. The flasher also starts the image it has written through the ROM loader of these two.
 
 ### MS2130S and MS2131S
-Their image starts with a 48-byte header from the stock firmware, so there is no ready-made one: you build it with a backup of your own card. For an MS2130S:
+With a ready-made image, on Linux, macOS or Windows (there `open-ms2130-flash.exe`):
 ```bash
-make BOARD=ms2130s flash-tool
-build-ms2130s/open-ms2130-flash -r backup.bin          # the stock firmware
-python3 tools/pack_fw.py --verify-ms2130s backup.bin   # go on only if this passes
-make BOARD=ms2130s MS2130S_TEMPLATE=backup.bin flash
+open-ms2130-flash -r backup.bin      # the stock firmware; go on only if it says "valid image"
+open-ms2130-flash open_ms2130s.bin   # or open_ms2131s.bin
 ```
-For an MS2131S, use `BOARD=ms2131s`, `build-ms2131s/` and `MS2131S_TEMPLATE=backup.bin`. The check is the same. Keep the backup: it is also the way back to the stock firmware.
+Or build it: `make BOARD=ms2130s flash-tool`, a backup with `build-ms2130s/open-ms2130-flash`, then `make BOARD=ms2130s flash`. For an MS2131S, use `BOARD=ms2131s` and `build-ms2131s/`. Keep the backup: it is the way back to the stock firmware.
+
+Before it writes, the tool compares the 48-byte header in the card's flash with the one in the image. If your card has a header of another kind than the two cards seen so far, it stops without writing: please [open an issue](https://github.com/columna1/open-ms2130/issues/new). [MS2130S.md](docs/MS2130S.md#offline-firmware-build) has a way to build an image with the card's own header.
 
 - **Never flash an MS2130 or MS2131 image to these cards,** or the other way round. `open-ms2130-flash` refuses that, unless a wrong `-b` tells it otherwise.
 - **After each plug-in, leave the card connected to a running PC for about 5 seconds.** The firmware marks itself as bootable only once a PC has set it up. Unplugged earlier, the card starts as the ROM loader (`345f:0001`) the next time and has to be flashed again with `-b ms2130s` or `-b ms2131s`, which takes about 2.5 minutes. In return, a build that never gets USB running normally ends up in the ROM loader after a replug, where it can be replaced ([Trial boot](docs/MS2130S.md#trial-boot)).

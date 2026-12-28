@@ -299,6 +299,10 @@ static void make_card(uint16_t vid, uint16_t pid, int fast) {
     sim_back = BACK_FW;
     sim_pins = 0x10;
     memset(sim_flash, 0x55, sizeof sim_flash);
+    if (sim_s()) {                              /* a stock header with its build date */
+        memset(sim_flash, 0xFF, HEADER_LEN);
+        memcpy(sim_flash, "\x3C\xC3\x80\x00\xFF\xFF\xFF\xFF\x80\x00\x00\x00\x14\x19\x08\x0D", 16);
+    }
 }
 
 /* The board of the reload cases: each runs for an MS2130 and for an MS2131 */
@@ -407,6 +411,29 @@ int main(void) {
         make_card(VID, 0x0001, 0); sim_board = pids[im];
         sim_back = BACK_STAYS;
         CHECK(run(names[im], NULL) == 0 && WRITTEN() && sim_reloads == 1);
+    }
+
+    /* the S card's own header: another date or a magic taken out is fine, another kind is refused before the erase */
+    for (int im = 2; im < 4; im++) for (int fast = 0; fast < 2; fast++) {
+        make_image(pids[im], 1, 0x18000);
+        make_card(VID, pids[im], fast);
+        sim_flash[0] = sim_flash[1] = 0;
+        CHECK(run(NULL, NULL) == 0 && WRITTEN());
+        make_card(VID, pids[im], fast);
+        memset(sim_flash, 0xFF, PAGE);          /* a broken update, the firmware still runs */
+        CHECK(run(NULL, NULL) == 0 && WRITTEN());
+        for (unsigned i = 2; i < HEADER_LEN; i++) {
+            make_card(VID, pids[im], fast);
+            sim_flash[i] ^= 1;
+            int date = i >= 0x0C && i <= 0x0F;
+            CHECK(run(NULL, NULL) == !date && (date ? WRITTEN() : UNTOUCHED()));
+            if (i != 4) continue;
+            CHECK(run(names[im], NULL) == 1 && UNTOUCHED());                /* nor with -b */
+            CHECK(run(NULL, "-v") == 1 && backup() == 0 && UNTOUCHED());    /* reading is fine */
+        }
+        make_card(VID, 0x0001, 0); sim_board = pids[im];
+        sim_flash[4] ^= 1;                      /* the ROM loader runs because the flash isn't good: go on */
+        CHECK(run(names[im], NULL) == 0 && WRITTEN());
     }
 
     /* the stock MS2131S firmware leaves the flash off its pins: the tool connects it */
