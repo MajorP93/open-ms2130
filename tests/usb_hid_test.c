@@ -214,7 +214,9 @@ void spi_flash_read(uint32_t addr, __xdata uint8_t *buf, uint16_t len) {
     memcpy(buf, sim_flash + addr, len);
     flash_reads++;
 }
-void reload_go(void) { reload_calls++; }
+static uint8_t off_the_bus;
+void dwc3_leave(void) { CHECK(bus_fast == 0u && !streaming); off_the_bus++; }
+void reload_go(void) { CHECK(off_the_bus == reload_calls + 1u); reload_calls++; }
 
 /* One A4 request; returns the result byte of the answer */
 static uint8_t reload_request(uint8_t go, uint8_t k0, uint8_t k1) {

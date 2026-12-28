@@ -983,7 +983,12 @@ void usb_hid_poll(void) {
     }
     /* HID_OP_RELOAD: the host has read the answer and that transfer's status stage is through */
     if (hid_reload_now && ep0_state == EP0_SETUP) {
+        audio_stream_stop();
+        uvc_stream_stop();
         dwc3_bus_clock(0u);                  /* the loader expects the normal clock */
+        /* Off the bus first, as on the MS2130S (above). The loader leaves the USB core as it is, so the host saw a
+         * card that went silent, and once the new firmware got no address any more (error -71) until a replug */
+        dwc3_leave();
         reload_go();
     }
     in_usb_poll = 0u;

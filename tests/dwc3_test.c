@@ -47,6 +47,9 @@ uint8_t settings_get(uint8_t field) { (void)field; return 0xFF; }
 
 #include "../src/dwc3.c"
 
+static unsigned gone_ms;                       /* how long the card was off the bus */
+void delay_ms(uint8_t ms) { if (!(core[(DWC3_DCTL - 0xC000u) >> 2] & DWC3_DCTL_RUN_STOP)) gone_ms += ms; }
+
 /* DEPCFG as the DWC3 databook has it. Parameter 1: bit 8 XferCompleteEn, bit 10 XferNotReadyEn, bit 13
  * EPCmdCmpltEn, bits 29:25 the USB endpoint number and direction (0x83 = number 3, IN = 7).
  * Parameter 0: bits 31:30 the action, 2 = modify (keep the data sequence of the endpoint) */
@@ -116,6 +119,14 @@ static void test_video_endpoint_events(void) {
     CHECK(cmds[1].p1 == DWC3_DMA_BULK_TRB);                  /* every stream starts at the first half's TRB */
 }
 
+/* Before a restart through the ROM: off the bus, and long enough that the host has given the link up */
+static void test_leave(void) {
+    core[(DWC3_DCTL - 0xC000u) >> 2] = DWC3_DCTL_RUN_STOP;
+    gone_ms = 0;
+    dwc3_leave();
+    CHECK(!(core[(DWC3_DCTL - 0xC000u) >> 2] & DWC3_DCTL_RUN_STOP) && gone_ms >= 1000u);
+}
+
 /* PLL1: 24 MHz / 3 x N / 3 with N = 2 x 0xD113 + 2 (0xD112 = 1), so MHz = 16 x (0xD113 + 1) / 3:
  * 0x2E = 250.7 MHz, 0x3B = 320.0 MHz, 0x39 = 309.3 MHz (2560x1440 at 60 fps). Moved one step (5.3 MHz) at a
  * time, with a wait after each, between any two of the three levels */
@@ -143,6 +154,7 @@ static void test_bus_clock(void) {
 
 int main(void) {
     test_video_endpoint_events();
+    test_leave();
     test_bus_clock();
     printf("dwc3 video endpoint events, bus clock: ok\n");
     return 0;
