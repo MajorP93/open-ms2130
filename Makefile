@@ -20,7 +20,7 @@ XRAM_SIZE = 0xFC0
 S_TEMPLATE = MS2130S_TEMPLATE
 # above: the watchdog's record (src/watchdog.h) and the restart note (src/restart.h)
 else ifeq ($(BOARD),ms2131s)
-# The MS2130S firmware with its own product ID. HDMI OUT and the 3.5 mm output are not driven yet
+# The MS2130S firmware with its own product ID, plus HDMI OUT and the 3.5 mm jacks (src/board.h)
 B = build-ms2131s
 BOARD_FLAGS = -DBOARD_MS2130S -DBOARD_MS2131S
 VERIFY = --verify-ms2130s

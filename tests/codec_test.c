@@ -7,7 +7,12 @@
 #include "../src/ms2130_regs.h"
 
 /* --- the simulated bus and codec --- */
-static uint8_t SDA = 1, SCL = 1, slave_low, taken, MIC_JACK, MIC_OPEN = 1, fitted = 1;
+static uint8_t SDA = 1, SCL = 1, slave_low, taken, fitted = 1;
+#ifdef BOARD_MS2131S
+static uint8_t MIC_OPEN = 1;
+#else
+static uint8_t MIC_JACK;
+#endif
 static uint8_t sda_old = 1, scl_old = 1;
 static int bits = -1, writes, errors, deaf;   /* deaf: writes the codec still misses (no ack) */
 static uint8_t shift, got[3];

@@ -328,7 +328,9 @@ static void hid_resp_head(void) {
 
 static uint8_t read_sfr_by_addr(uint8_t addr) {
     switch (addr) {
-        case 0x80: return P0;
+#ifdef BOARD_MS2131S
+        case 0x80: return P0;     /* the mic jack */
+#endif
         case 0xA0: return P2;
         case 0xB0: return P3;
         case 0xC7: return SPI_CTRL2;

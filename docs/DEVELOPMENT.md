@@ -7,7 +7,7 @@ This guide documents the complete workflow, tools, live-register debugging techn
 ## 1. Prerequisites & Tools
 
 ### Required Toolchain
-- **SDCC 4.2.0 or newer** — 8051 C compiler (`--model-large`); the build also runs its `sdas8051` assembler directly (`SDAS=` to override). Code size of the MS2130 / MS2131 / MS2130S build: 55,845 / 59,792 / 50,502 B with 4.6.0 and 57,018 / 61,096 / 51,763 B with 4.2.0, of the 64,512-byte limit; releases are built with 4.6.0.
+- **SDCC 4.2.0 or newer** — 8051 C compiler (`--model-large`); the build also runs its `sdas8051` assembler directly (`SDAS=` to override). Code size of the MS2130 / MS2131 / MS2130S / MS2131S build: 55,843 / 59,790 / 50,676 / 54,835 B with 4.6.0 and 57,018 / 61,096 / 51,948 / 56,432 B with 4.2.0, of the 64,512-byte limit; releases are built with 4.6.0.
 - **Python 3** — used by `tools/pack_fw.py` and test scripts
 - **libusb-1.0** development files, for our flasher (`make flash-tool`) and `open-ms2130-ctl` (not for their Windows builds, `make flash-tool-win` and `make ctl-win`, which need mingw-w64)
 - **[`ms213x_flash`](https://github.com/steve-m/ms213x_flash)** — USB HID SPI NOR flasher (`ms213x_flash -r` / `-w`), an alternative without a board check
@@ -41,14 +41,17 @@ python3 tools/stack_depth.py build-ms2131 --summary MS2131
 make BOARD=ms2130s build-ms2130s/open_ms2130.ihx
 python3 tools/stack_depth.py build-ms2130s --summary MS2130S
 make BOARD=ms2130s test-boot
+make BOARD=ms2131s build-ms2131s/open_ms2130.ihx
+python3 tools/stack_depth.py build-ms2131s --summary MS2131S
+make BOARD=ms2131s test-boot
 make ctl-win flash-tool-win WIN_CC="x86_64-w64-mingw32-gcc -Werror"     # needs mingw-w64
 ```
 
-CI builds all three boards in two parallel jobs, one per compiler. Ubuntu 24.04 supplies SDCC 4.2.0 for minimum-version compatibility. The release job uses the checksum-verified upstream SDCC 4.6.0 archive. Run the firmware commands above with each version on `PATH` to reproduce both reports. The **Firmware and host tests** check requires both jobs to pass.
+CI builds all four boards in two parallel jobs, one per compiler. Ubuntu 24.04 supplies SDCC 4.2.0 for minimum-version compatibility. The release job uses the checksum-verified upstream SDCC 4.6.0 archive. Run the firmware commands above with each version on `PATH` to reproduce both reports. The **Firmware and host tests** check requires both jobs to pass.
 
 Each passing run keeps its builds for 30 days as downloads on the run's summary page, including runs for pull requests. `open-ms2130-firmware` holds the SDCC 4.6.0 firmware for the MS2130 and the MS2131, `open_ms2130.bin` and `open_ms2131.bin`, with `SHA256SUMS`. `open-ms2130-ctl.exe` and `open-ms2130-flash.exe` are the Windows control and flash tools from the compatibility job. GitHub asks you to sign in before downloading.
 
-All host simulations run once, in the compatibility job. Each board gets its own firmware build, checksum verification and stack check. The MS2130S is linked and checked with both compilers but not packed into an image, because its header comes from a stock backup; the release job also boots it in the simulator (`test-boot`). The stack check fails if the call graph is incomplete, the linker report is missing stack information or estimated use exceeds the available bytes. CI never flashes a device.
+All host simulations run once, in the compatibility job. Each board gets its own firmware build, checksum verification and stack check. The MS2130S and MS2131S are linked and checked with both compilers but not packed into an image, because their header comes from a stock backup; the release job also boots them in the simulator (`test-boot`). The stack check fails if the call graph is incomplete, the linker report is missing stack information or estimated use exceeds the available bytes. CI never flashes a device.
 
 The Actions run summary groups reports by SDCC version and shows the packed image size and each board's memory budget. Code flash excludes the image header and checksums. Internal RAM includes the allocated bytes in the linker map plus the estimated peak stack, so the stack row is already counted. Free internal RAM can be fragmented or outside the direct address range. Compare results from the same SDCC version because compiler versions produce different layouts.
 
@@ -125,11 +128,13 @@ make BOARD=ms2130 verify  && python3 tools/stack_depth.py build --check
 make BOARD=ms2131 verify  && python3 tools/stack_depth.py build-ms2131 --check
 make BOARD=ms2130s build-ms2130s/open_ms2130.ihx && python3 tools/stack_depth.py build-ms2130s --check
 make BOARD=ms2130s test-boot
+make BOARD=ms2131s build-ms2131s/open_ms2130.ihx && python3 tools/stack_depth.py build-ms2131s --check
+make BOARD=ms2131s test-boot
 make ctl-win flash-tool-win WIN_CC="x86_64-w64-mingw32-gcc -Werror"     # after changes to the host tools, needs mingw-w64
 ```
 CI runs the same commands, the Windows builds included, so without mingw-w64 at hand wait for its result. `make flash-test` runs the Windows flash tool's code against a simulated Windows. The control tool's Windows test, `make ctl-win-test`, needs Wine and is not part of CI: run it after changes to the Windows part of `open-ms2130-ctl` or `tools/host_common.h`, or say in the pull request that it did not run.
 
-1. All three boards build with **both** SDCC 4.6.0 and 4.2.0. 4.2.0 needs more flash and more internal RAM, so a change can link with one and not with the other. Without 4.2.0 at hand, let CI check it and wait for the result.
+1. All four boards build with **both** SDCC 4.6.0 and 4.2.0. 4.2.0 needs more flash and more internal RAM, so a change can link with one and not with the other. Without 4.2.0 at hand, let CI check it and wait for the result.
 2. New behaviour has a test in `tests/` (start it with `#include "test_common.h"`), and a fixed bug has one that failed before, where the simulations reach it.
 3. A refactoring changes no behaviour. A bug found on the way gets a commit of its own.
 4. The code size of each board before and after is in the pull request, from the same SDCC version.
