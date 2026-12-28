@@ -7,7 +7,7 @@ This guide documents the complete workflow, tools, live-register debugging techn
 ## 1. Prerequisites & Tools
 
 ### Required Toolchain
-- **SDCC 4.2.0 or newer** — 8051 C compiler (`--model-large`); the build also runs its `sdas8051` assembler directly (`SDAS=` to override). Code size of the MS2130 / MS2131 / MS2130S build: 55,830 / 59,777 / 50,502 B with 4.6.0 and 57,003 / 61,081 / 51,763 B with 4.2.0, of the 64,512-byte limit; releases are built with 4.6.0.
+- **SDCC 4.2.0 or newer** — 8051 C compiler (`--model-large`); the build also runs its `sdas8051` assembler directly (`SDAS=` to override). Code size of the MS2130 / MS2131 / MS2130S build: 55,845 / 59,792 / 50,502 B with 4.6.0 and 57,018 / 61,096 / 51,763 B with 4.2.0, of the 64,512-byte limit; releases are built with 4.6.0.
 - **Python 3** — used by `tools/pack_fw.py` and test scripts
 - **libusb-1.0** development files, for our flasher (`make flash-tool`) and `open-ms2130-ctl` (not for their Windows builds, `make flash-tool-win` and `make ctl-win`, which need mingw-w64)
 - **[`ms213x_flash`](https://github.com/steve-m/ms213x_flash)** — USB HID SPI NOR flasher (`ms213x_flash -r` / `-w`), an alternative without a board check
@@ -41,6 +41,7 @@ python3 tools/stack_depth.py build-ms2131 --summary MS2131
 make BOARD=ms2130s build-ms2130s/open_ms2130.ihx
 python3 tools/stack_depth.py build-ms2130s --summary MS2130S
 make BOARD=ms2130s test-boot
+make ctl-win flash-tool-win WIN_CC="x86_64-w64-mingw32-gcc -Werror"     # needs mingw-w64
 ```
 
 CI builds all three boards in two parallel jobs, one per compiler. Ubuntu 24.04 supplies SDCC 4.2.0 for minimum-version compatibility. The release job uses the checksum-verified upstream SDCC 4.6.0 archive. Run the firmware commands above with each version on `PATH` to reproduce both reports. The **Firmware and host tests** check requires both jobs to pass.
@@ -66,6 +67,7 @@ The order of priorities is: **it works on the stick, the main loop stays fast, t
 | A fixed register sequence | a `regop_t` table and `run_table()` | `hw.h` |
 | Wait for status bits, wait a time, start a PLL | `reg_wait()`, `delay_10us()`, `delay_ms()`, `pll_start()` | `hw.h` |
 | Wait and keep USB served | `delay_ms_approx()` | `hdmirx.h` |
+| Keep USB's event buffer from overflowing in a long calculation, or in flash work under a request handler | `usb_hid_drain()`, `usb_hid_drain_long()` | `usb_hid.h` |
 | Difference of two 32-bit values | `u32_abs_diff()` | `hw.h` |
 | Measure time | `dwc3_uframe()` | `dwc3.h` |
 | 32-bit registers of the HDMI receiver | `dwc_hdmi_read32()`, `dwc_hdmi_write32()`, `dwc_hdmi_mod32()` | `hdmirx.h` |
@@ -90,7 +92,8 @@ The order of priorities is: **it works on the stick, the main loop stays fast, t
 - C99, types from `stdint.h`, a `u` / `uL` suffix on unsigned constants, `(uint8_t)~x` when a complement goes into 8 bits. No new compiler warnings, from SDCC or from the host builds.
 - **Never** use recursion, function pointers, `malloc`, floating point, `printf` or struct assignment in the firmware. (SDCC calls `___memcpy()` for a struct assignment, and `tools/stack_depth.py` can't follow function pointers.)
 - Functions are not reentrant: parameters and locals are static. A function that runs inside `usb_hid_poll()` must not also be on the way of a caller that waits with `usb_hid_poll()`.
-- Never block the main loop for more than ~1 ms while something streams. Every loop that waits for hardware must have a limit, and every loop that subtracts or divides must end for *any* value, also 0. (A step of 0 in the genlock once stopped the main loop, and USB with it, until a replug.)
+- While something streams, never let more than ~1 ms pass without serving USB: the controller's event buffer overflows after 4 to 8 ms, and then USB can be dead until a replug. This doesn't forbid a fix that needs longer. Wait with `delay_ms_approx()`, call `usb_hid_drain()` between the parts of a long calculation, and `usb_hid_drain_long()` in flash work under a request handler: a settings save waits for a sector erase like that. All three keep the event buffer from overflowing, but the genlock stands still meanwhile, so work that comes back regularly has to be short (see "The 10 Hz poll has a time budget" below). The one exception is `gl_setup()`: 2 to 4 ms in one go, every 64 frames and after a change, at a moment when no read is being timed.
+- Every loop that waits for hardware must have a limit, and every loop that subtracts or divides must end for *any* value, also 0. (A step of 0 in the genlock once stopped the main loop, and USB with it, until a replug.)
 - A constant with a meaning gets a name. A register that a second file uses gets its name in `ms2130_regs.h`. A register or value found on hardware gets a comment that says what was measured, on which chip.
 - Names start with the module (`uvc_`, `gl_`, `hdmi_`). Variables that are read or written over HID have `_dbg_` in the name, are not `static`, and are described under [Watchdog Counters](#debug-tool-ms2130_reg-in-llmon--watchdog-counters).
 - Comments say *why*, in plain and short sentences. Don't describe what the next line does.
@@ -122,7 +125,10 @@ make BOARD=ms2130 verify  && python3 tools/stack_depth.py build --check
 make BOARD=ms2131 verify  && python3 tools/stack_depth.py build-ms2131 --check
 make BOARD=ms2130s build-ms2130s/open_ms2130.ihx && python3 tools/stack_depth.py build-ms2130s --check
 make BOARD=ms2130s test-boot
+make ctl-win flash-tool-win WIN_CC="x86_64-w64-mingw32-gcc -Werror"     # after changes to the host tools, needs mingw-w64
 ```
+CI runs the same commands, the Windows builds included, so without mingw-w64 at hand wait for its result. `make flash-test` runs the Windows flash tool's code against a simulated Windows. The control tool's Windows test, `make ctl-win-test`, needs Wine and is not part of CI: run it after changes to the Windows part of `open-ms2130-ctl` or `tools/host_common.h`, or say in the pull request that it did not run.
+
 1. All three boards build with **both** SDCC 4.6.0 and 4.2.0. 4.2.0 needs more flash and more internal RAM, so a change can link with one and not with the other. Without 4.2.0 at hand, let CI check it and wait for the result.
 2. New behaviour has a test in `tests/` (start it with `#include "test_common.h"`), and a fixed bug has one that failed before, where the simulations reach it.
 3. A refactoring changes no behaviour. A bug found on the way gets a commit of its own.
@@ -130,6 +136,7 @@ make BOARD=ms2130s test-boot
 5. Changes to video, audio, USB or timing ran on a stick, or the pull request says that they did not, and on which boards. Changes on the main loop's path were checked for late genlock events (see "The 10 Hz poll has a time budget" below).
 6. Documentation matches: `docs/registers.md` for registers and the HID protocol (raise `HID_STATUS_PROTO_VER` when hosts need to know), this file for debug variables, the README for features and files.
 7. Nothing is left over: no commented-out code, unused functions, unused macros or debug output.
+8. No serial numbers or flash UIDs in issues, pull requests, commits or files. Pasted tool output is how they get out: `open-ms2130-ctl` prints the flash UID in its status and as the USB serial in `list`, and `lsusb -v` and `/dev/v4l/by-id` show it too. Cut them out first. Don't attach a flash backup either: an MS2131's holds the card's serial number.
 
 ### Code Size
 - **Per-file optimization flags** (`NOOPT_<file>` in the Makefile): each file gets the combination of `--noinvariant --noinduction --nogcse` (`--nolospre` changes nothing) that makes it smallest, as far as the internal RAM allows (below). Re-check after big changes to a file.
