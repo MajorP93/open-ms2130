@@ -361,8 +361,8 @@ static uint8_t ep0_std_request(void) {
             if (value == 1u) {
                 dwc3_ep_start_cfg();
                 dwc3_ep_bulk_in_cfg(usb_is_ss ? 1024u : 512u, usb_is_ss ? 15u : 0u);
-                dwc3_ep_isoch_in_cfg(UAC_EP_LEN, 4u);
-                dwc3_ep_intr_in_cfg(64u, 16u);
+                dwc3_ep_isoch_in_cfg();
+                dwc3_ep_intr_in_cfg();
             }
             break;
         case USB_REQ_CLEAR_FEATURE:

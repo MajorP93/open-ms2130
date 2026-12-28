@@ -36,14 +36,7 @@
 #define UVC_PU_HUE            0x06u
 #define UVC_PU_SATURATION     0x07u
 
-/* UVC frame intervals (100 ns units) and buffer sizes */
-#define UVC_IVAL_120FPS       83333uL
-#define UVC_IVAL_60FPS        166666uL
-#define UVC_IVAL_30FPS        333333uL
-#define UVC_FRAME_1080P_SIZE  4147200uL /* 1920 * 1080 * 2 */
-#define UVC_FRAME_720P_SIZE   1843200uL /* 1280 * 720 * 2 */
-#define UVC_FRAME_1024_SIZE   1572864uL /* 1024 * 768 * 2 */
-#define UVC_FRAME_640_SIZE    614400uL  /* 640 * 480 * 2 */
+/* Payloads */
 #ifdef BOARD_MS2130S
 #define UVC_MAX_PAYLOAD_SIZE  29696uL   /* SuperSpeed: 29 KB (0x7400 ping-pong half) */
 #else

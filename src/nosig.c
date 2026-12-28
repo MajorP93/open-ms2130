@@ -98,21 +98,21 @@ static __xdata uint8_t  ns_anim_idx;
 static __xdata uint8_t  ns_is_mjpeg;
 static __xdata uint8_t  ns_rendered_mjpeg;
 static __xdata uint16_t ns_rendered_h;
-static __xdata uint8_t  ns_msg = NOSIG_MSG_NO_SIGNAL;     /* message to show */
-static __xdata uint8_t  ns_rendered_msg = 0xFFu;          /* message in DWC3 SRAM */
+static __xdata uint8_t  ns_msg;           /* message to show */
+static __xdata uint8_t  ns_rendered_msg;  /* message in DWC3 SRAM */
 
 /* Frame scanout state (row cursor 0..ns_height) */
 static __xdata uint16_t ns_cur_y;
-static __xdata uint16_t ns_text_y0 = 468u;
-static __xdata uint16_t ns_text_y1 = 552u;
-static __xdata uint16_t ns_ind_y0  = 576u;
-static __xdata uint16_t ns_ind_y1  = 588u;
-static __xdata uint8_t  ns_scale   = 12u;
+static __xdata uint16_t ns_text_y0;
+static __xdata uint16_t ns_text_y1;
+static __xdata uint16_t ns_ind_y0;
+static __xdata uint16_t ns_ind_y1;
+static __xdata uint8_t  ns_scale;
 /* Row buffers: x origin / width (px) of the text and indicator rows, their SRAM base and
  * stride, background rows per payload; ns_wide = three payloads per text/indicator row */
 static __bit ns_wide;
 static __xdata uint8_t  ns_piece;
-static __xdata uint8_t  ns_bg_rows = 4u;
+static __xdata uint8_t  ns_bg_rows;
 static __xdata uint16_t ns_trx0, ns_trw, ns_irx0, ns_irw;
 static __xdata uint16_t ns_row_base, ns_row_stride, ns_ind_base, ns_ind_stride;
 
@@ -164,7 +164,7 @@ static uint8_t nosig_scale(uint16_t width) {
 }
 
 /*
- * Pre-render all static rows into DWC3 SRAM once for the active width (up to 1920).
+ * Pre-render all static rows into DWC3 SRAM once for the active width.
  * Calls usb_hid_poll() between rows so USB EP0/HID/Audio stay completely responsive.
  */
 #pragma save
@@ -298,8 +298,6 @@ static void nosig_send_next_chunk(void) {
 #define end ns_height
 #endif
     uint8_t  eof = 0u;
-
-    if (!ns_active) return;
 
     if (ns_cur_y >= ns_text_y0 && ns_cur_y < ns_text_y1) {
         uint8_t fr = (uint8_t)((ns_cur_y - ns_text_y0) / ns_scale);
@@ -451,7 +449,7 @@ static __xdata uint16_t nsj_frame_uf;          /* target frame period in 125 us 
 static __xdata uint16_t nsj_start_uf;          /* uframe when the current frame started */
 /* Geometry */
 static __xdata uint16_t nsj_text_x0, nsj_ind_x0, nsj_seg_pitch;
-static __xdata uint8_t  nsj_gp_shift, nsj_seg_w, nsj_rows_per_font, nsj_ind_rows;
+static __xdata uint8_t  nsj_gp_shift, nsj_seg_w, nsj_ind_rows;
 static __xdata uint16_t nsj_text_r0, nsj_ind_r0, nsj_block_end;
 /* Current block colour, relative to 128 */
 static __xdata int8_t   nsj_y, nsj_cb, nsj_cr;
@@ -539,7 +537,7 @@ static void nsj_set(uint8_t y, uint8_t cb, uint8_t cr) {
     nsj_cr = (int8_t)(cr - 128u);
 }
 
-/* Colour of the 8-px block starting at x for row kind (same palette as YUY2). */
+/* Colour of the 8-px block starting at x for row kind (the background is a bit greyer than with YUY2). */
 static void nsj_color(uint8_t kind, uint16_t x) {
     nsj_set(22u, 128u, 128u);                                   /* background */
     if (kind >= NSJ_KIND_FONT0 && kind < NSJ_KIND_IND0) {
@@ -585,8 +583,8 @@ static void nsj_encode_row(uint8_t kind) {
 }
 
 static uint8_t nsj_kind(uint16_t r) {
-    if (r >= nsj_text_r0 && r < nsj_text_r0 + 7u * nsj_rows_per_font) {
-        return (uint8_t)(NSJ_KIND_FONT0 + (r - nsj_text_r0) / nsj_rows_per_font);
+    if (r >= nsj_text_r0 && r < nsj_text_r0 + 7u * nsj_ind_rows) {
+        return (uint8_t)(NSJ_KIND_FONT0 + (r - nsj_text_r0) / nsj_ind_rows);
     }
     if (r >= nsj_ind_r0 && r < nsj_ind_r0 + nsj_ind_rows) {
         return (uint8_t)(NSJ_KIND_IND0 + anim_seq[ns_anim_idx]);
@@ -616,14 +614,13 @@ static void nsj_render_sram(void) {
     nsj_gp_shift      = 3u;                 /* a glyph pixel is 8 px, */
     nsj_seg_w         = 32u;
     nsj_seg_pitch     = 32u + 16u;
-    nsj_ind_rows      = 1u;
+    nsj_ind_rows      = 1u;                 /* MCU rows of the indicator, and of one row of the font */
     if (ns_width >= 1600u) {                /* or 16 */
         nsj_gp_shift  = 4u;
         nsj_seg_w     = 48u;
         nsj_seg_pitch = 48u + 32u;
         nsj_ind_rows  = 2u;
     }
-    nsj_rows_per_font = nsj_ind_rows;
     ind_w             = (uint16_t)(uint8_t)(6u * msg_len[ns_msg] - 1u) << nsj_gp_shift;  /* text width */
     /* Too narrow for the text (MJPEG glyph pixels are whole 8x8 blocks: "NO SIGNAL" is 424 px,
      * wider than 384x216 / 320x240): show only the indicator, which is amber for OUT OF RANGE */
@@ -632,8 +629,8 @@ static void nsj_render_sram(void) {
     ind_w             = (uint16_t)(4u * nsj_seg_w + 3u * (nsj_seg_pitch - nsj_seg_w));
     nsj_ind_x0        = (uint16_t)(((ns_width - ind_w) >> 1) & 0xFFF0u);
     nsj_mcu_rows      = ns_height >> 3;
-    nsj_text_r0       = (uint16_t)((nsj_mcu_rows - (7u * nsj_rows_per_font + 2u + nsj_ind_rows)) >> 1);
-    nsj_ind_r0        = (uint16_t)(nsj_text_r0 + 7u * nsj_rows_per_font + 2u);
+    nsj_text_r0       = (uint16_t)((nsj_mcu_rows - (7u * nsj_ind_rows + 2u + nsj_ind_rows)) >> 1);
+    nsj_ind_r0        = (uint16_t)(nsj_text_r0 + 7u * nsj_ind_rows + 2u);
     nsj_block_end     = (uint16_t)(nsj_ind_r0 + nsj_ind_rows);
 
     /* 1. JPEG headers after a 12-byte UVC header slot */
@@ -674,8 +671,6 @@ static void nsj_render_sram(void) {
 static void nsj_send_next(void) {
     uint16_t buf_addr, pkt_len;
     uint8_t eof = 0u;
-
-    if (!ns_active) return;
 
     if (!nsj_hdr_sent) {
         nsj_hdr_sent = 1u;
@@ -751,12 +746,12 @@ void nosig_stream_start(uint16_t width, uint16_t height, uint8_t fmt, uint32_t f
     ns_handover_req = 0u;
     nsj_wait = 0u;
     nsj_reset = 0u;
+    XREG(REG_VID_PKT_CTRL) = VID_PKT_STOP;   /* the CPU owns DWC3 SRAM now */
 
     if (is_mjpeg) {
         /* Pace composed MJPEG frames at the committed frame interval (125 us uframes) */
         uint32_t uf = frame_interval_100ns / 1250uL;
         nsj_frame_uf = (uf < 8uL) ? 8u : (uf > 4000uL) ? 4000u : (uint16_t)uf;
-        XREG(REG_VID_PKT_CTRL) = VID_PKT_STOP;
         if (!ns_rendered_mjpeg || ns_rendered_w != width || ns_rendered_h != height
             || ns_rendered_msg != ns_msg) {
             nsj_render_sram();
@@ -787,9 +782,6 @@ void nosig_stream_start(uint16_t width, uint16_t height, uint8_t fmt, uint32_t f
     ns_text_y1 = (uint16_t)(ns_text_y0 + 7u * ns_scale);
     ns_ind_y0  = (uint16_t)(ns_text_y1 + 2u * ns_scale);
     ns_ind_y1  = (uint16_t)(ns_ind_y0 + ns_scale);
-
-    /* Ensure hardware video packetizer is off while CPU owns DWC3 SRAM */
-    XREG(REG_VID_PKT_CTRL) = VID_PKT_STOP;
 
     if (ns_rendered_mjpeg || ns_rendered_w != width || ns_rendered_msg != ns_msg) {
         nosig_render_sram(width);

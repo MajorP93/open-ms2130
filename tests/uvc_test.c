@@ -65,6 +65,12 @@ void ep0_put32(uint32_t v) { (void)v; }
 void ep0_put_bytes(const uint8_t *p, uint8_t n) { (void)p; (void)n; }
 
 #include "../src/uvc.c"
+/* frame intervals (100 ns units) and sizes (YUY2) */
+#define UVC_IVAL_120FPS       83333uL
+#define UVC_IVAL_60FPS        166666uL
+#define UVC_IVAL_30FPS        333333uL
+#define UVC_FRAME_1080P_SIZE  4147200uL
+#define UVC_FRAME_720P_SIZE   1843200uL
 
 enum { YUY2 = 1, MJPEG = 2, F1080 = 1, F720 = 6 };
 enum { PROBE, COMMIT };

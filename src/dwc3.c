@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "dwc3.h"
 #include "hw.h"
+#include "uvc.h"
+#include "audio.h"
 #include "ms2130_regs.h"
 #include "settings.h"
 #ifdef BOARD_MS2130S
@@ -238,6 +240,12 @@ static void trb_ring(uint16_t buf0, uint16_t buf1, uint16_t len) {
     trb_write(trb_at - 32u, 0u, DWC3_TRBCTL_LINK | DWC3_TRB_CTRL_HWO);
 }
 
+/* Parameter 1 of DEPCFG, bits 15:0: XferComplete (8), XferNotReady (10), EPCmdCmplt (13) */
+#define EP_EV_ALL     0x2500u
+#define EP_EV_NO_WAIT 0x2100u     /* without XferNotReady */
+/* ... and bits 23:16: bInterval - 1 */
+#define EP_INTERVAL(n) ((uint32_t)((n) - 1u) << 16)
+
 /* DEPCFG + DEPXFERCFG (1 resource) for an IN endpoint, then enable it in DALEPENA */
 static void ep_in_cfg(uint8_t phys_ep, uint16_t mps, uint32_t p0_bits, uint32_t p1_bits) {
     cfg_p0 = p0_bits | (uint16_t)(mps << 3);
@@ -337,10 +345,9 @@ void dwc3_ep_bulk_in_cfg(uint16_t mps, uint8_t max_burst) {
     /*
      * Bulk IN EP 0x83 -> phys EP 7 (IN endpoint n is physical 2n + 1).
      * DEPCFG: EPType=2 (Bulk, bits 2:1), MPS=[13:3], FIFONum=1 ([21:17]), BrstSiz=[25:22]
-     * p1: XferCompleteEn (bit 8) | XferNotReadyEn (bit 10) | EPCmdCmpltEn (bit 13) | USB EP num
      */
     bulk_p0 = (2uL << 1) | (1uL << 17) | ((uint32_t)(max_burst & 0x0Fu) << 22);
-    ep_in_cfg(DWC3_EP_BULK_IN_PHYS, mps, bulk_p0, (1uL << 8) | (1uL << 10) | (1uL << 13));
+    ep_in_cfg(DWC3_EP_BULK_IN_PHYS, mps, bulk_p0, EP_EV_ALL);
     bulk_p0 |= (2uL << 30) | (uint16_t)(mps << 3);   /* Modify, for bulk_events() */
     dwc3_ep_bulk_in_reset_state();
 }
@@ -352,41 +359,34 @@ void dwc3_ep_bulk_in_cfg(uint16_t mps, uint8_t max_burst) {
  * buffer full, and with EP 0 events lost USB can be dead until a replug. Only while no transfer runs: changed
  * during one, no more data came.
  */
-#define BULK_EV_IDLE  0x2500u     /* parameter 1, bits 15:0: XferComplete, XferNotReady, EPCmdCmplt */
-#define BULK_EV_LIVE  0x2100u     /* without XferNotReady */
 static void bulk_events(uint16_t ev) {
     cfg_p1 = ((uint32_t)DWC3_EP_BULK_IN_PHYS << 25) | ev;
     dwc3_ep_cmd(DWC3_EP_BULK_IN_PHYS, DWC3_DEPCMD_DEPCFG, bulk_p0, cfg_p1);
 }
 
-void dwc3_ep_isoch_in_cfg(uint16_t mps, uint8_t binterval) {
+void dwc3_ep_isoch_in_cfg(void) {
     /*
      * Physical EP for Isoch IN EP 0x82 -> phys EP 5.
      * DEPCFG: EPType=1 (Isoch, bits 2:1), MPS=[13:3], FIFONum=2 ([21:17]), BrstSiz=0
-     * p1: XferCompleteEn (8) | XferNotReadyEn (10) | EPCmdCmpltEn (13)
-     *   | bInterval_m1 ([23:16]) | USB EP num ([29:25])
      * Note: XferInProgressEn (bit 9) is intentionally NOT enabled because the
      * hardware audio packetizer manages the circular TRB ring autonomously;
      * enabling bit 9 generates 1000 events/sec and risks overflowing the 64-entry
      * DWC3 Event Buffer during HDMI hot-plug PHY lock delays.
      */
-    uint8_t binterval_m1 = (binterval > 0u) ? (uint8_t)(binterval - 1u) : 0u;
-    ep_in_cfg(DWC3_EP_ISOCH_IN_PHYS, mps, (1uL << 1) | (2uL << 17),
-              ((uint32_t)binterval_m1 << 16) | (1uL << 8) | (1uL << 10) | (1uL << 13));
+    ep_in_cfg(DWC3_EP_ISOCH_IN_PHYS, UAC_EP_LEN, (1uL << 1) | (2uL << 17), EP_INTERVAL(4u) | EP_EV_ALL);
     dwc3_ep_isoch_in_reset_state();
 }
 
-void dwc3_ep_intr_in_cfg(uint16_t mps, uint8_t binterval) {
+void dwc3_ep_intr_in_cfg(void) {
     /*
      * HID Interrupt IN EP 0x84 -> phys EP 9. It exists only so the HID interface
      * descriptor is valid for Linux usbhid; no transfer is ever started, so the
      * core answers every host poll with NAK / NRDY.
      * DEPCFG: EPType=3 (Interrupt, bits 2:1), MPS=[13:3], FIFONum=3 ([21:17]; TX FIFO 3
      * is sized by the boot ROM, GTXFIFOSIZ3 = 0x02C90184).
-     * p1: no event enables (no XferNotReady per poll), bInterval_m1 ([23:16]), USB EP num.
+     * No event enables (no XferNotReady per poll).
      */
-    uint8_t binterval_m1 = (binterval > 0u) ? (uint8_t)(binterval - 1u) : 0u;
-    ep_in_cfg(DWC3_EP_HID_IN_PHYS, mps, (3uL << 1) | (3uL << 17), (uint32_t)binterval_m1 << 16);
+    ep_in_cfg(DWC3_EP_HID_IN_PHYS, 64u, (3uL << 1) | (3uL << 17), EP_INTERVAL(16u));
 }
 
 void dwc3_ep_bulk_in_start(uint16_t buf_addr, uint16_t len) {
@@ -420,7 +420,7 @@ void dwc3_ep_bulk_in_on_cmd_complete(void) {
     if (!bulk.ending) return;
     bulk.ending = 0u;
     /* Before CLEARSTALL, which makes the core report again that the host waits: that starts the next stream */
-    bulk_events(BULK_EV_IDLE);
+    bulk_events(EP_EV_ALL);
     if (bulk_clearstall_pending) {
         bulk_clearstall_pending = 0u;
         dwc3_ep_cmd0(DWC3_EP_BULK_IN_PHYS, DWC3_DEPCMD_CLEARSTALL);
@@ -443,7 +443,7 @@ void dwc3_ep_bulk_in_prepare_hw_ring(void) {
 void dwc3_ep_bulk_in_kick_hw_ring(void) {
     if (bulk.ending || bulk.active) return;
 
-    bulk_events(BULK_EV_LIVE);
+    bulk_events(EP_EV_NO_WAIT);
     /* At BUF0, which the packetizer fills first too */
     ep_start(&bulk, DWC3_EP_BULK_IN_PHYS, 0u, DWC3_DMA_BULK_TRB);
     bulk.active = 1u;
@@ -451,10 +451,10 @@ void dwc3_ep_bulk_in_kick_hw_ring(void) {
 
 void dwc3_ep_isoch_in_prepare_hw_ring(void) {
     /* Populate circular 3-TRB Isoch IN ring while 0xF100 = 0x00:
-     * 192 bytes per TRB (1 ms @ 48 kHz 16b 2ch) */
+     * a packet per TRB */
     trb_at = DWC3_DMA_AUDIO_TRB;
     ring_ctrl = DWC3_TRBCTL_ISOCHRONOUS_FIRST | DWC3_TRB_CTRL_CSP | DWC3_TRB_CTRL_HWO;
-    trb_ring(DWC3_DMA_AUDIO_BUF, DWC3_DMA_AUDIO_BUF1, 0x00C0u);
+    trb_ring(DWC3_DMA_AUDIO_BUF, DWC3_DMA_AUDIO_BUF1, AUDIO_PKT_LEN);
 }
 
 void dwc3_ep_isoch_in_kick_hw_ring(uint16_t cur_uframe) {

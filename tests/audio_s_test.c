@@ -23,6 +23,7 @@ static uint8_t rec[64];
 #include "../src/watchdog.h"
 #undef wd_rec
 #define wd_rec rec
+#include "../src/hw.c"
 #include "../src/audio.c"
 
 unsigned char EA, TR0, ET0;

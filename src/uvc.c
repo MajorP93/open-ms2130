@@ -317,7 +317,7 @@ static uint8_t uvc_frame(uint8_t fmt, uint8_t fidx) {
     fr_w = frame_size[i][0];
     fr_h = frame_size[i][1];
 #else
-    if ((uint8_t)(fmt - 1u) >= 2u || i >= UVC_FRAMES_NUM + 1u) return 0u;
+    if ((uint8_t)(fmt - 1u) >= UVC_FORMATS || i >= UVC_FRAMES_MJPEG) return 0u;
     if (fmt == 1u && !usb_hid_is_superspeed()) {
         if (i == UVC_FRAMES_NUM) return 0u;
         fr_rl = hs_yuy2_rates[i];
@@ -447,13 +447,11 @@ static __xdata uint32_t iv_lo, iv_hi;
 static uint32_t uvc_snap_interval(uint32_t ival) {
     uint8_t n = rate_lists[fr_rl];
     uint32_t best = fr_default(), best_err = 0xFFFFFFFFuL, v, err;
-    iv_lo = 0xFFFFFFFFuL;
-    iv_hi = 0uL;
+    iv_lo = fr_ival(1u);                     /* the lists are sorted, fastest first */
+    iv_hi = fr_ival(n);
+    if (ival == 0uL) return best;
     for (uint8_t k = 1u; k <= n; k++) {
         v = fr_ival(k);
-        if (v < iv_lo) iv_lo = v;
-        if (v > iv_hi) iv_hi = v;
-        if (ival == 0uL) continue;
         err = u32_abs_diff(v, ival);
         if (err < best_err) { best_err = err; best = v; }
     }
@@ -677,7 +675,7 @@ void uvc_stream_start(void) {
     stream_active = 1u;
     switch_to_nosig = 0u;
 #ifndef BOARD_MS2130S
-    big_60_off = 0u;
+    video_allow_60();
 #endif
     /* Live HDMI uses the hardware pipeline; when unlocked or out of range, both YUY2 and MJPEG
      * stream the CPU-composed animated screen from DWC3 SRAM (see nosig.c). */
@@ -766,7 +764,7 @@ static void stall_watch(void) {
     static __xdata uint8_t i;
     uint8_t v;
     if (++i >= 3u) i = 0u;
-    v = XREG(0xF700u + reg[i]);
+    v = XREG(PKT_REG_BASE + reg[i]);
     if (v != stall_last[i]) {
         stall_last[i] = v;
         stall_moving = 1u;
@@ -777,7 +775,7 @@ static void stall_note(void) {
     uint8_t i;
     for (i = 1u; i < STALL_REGS; i++) usb_dbg_stall_regs[i] = dwc3_reg_read(stall_regs[i]);
     for (i = 0u; i < 2u * STALL_TRBS; i++) usb_dbg_stall_trbs[i] = dwc3_mem_read32(DWC3_DMA_BULK_TRB + ((uint16_t)i << 2));
-    for (i = 0u; i < sizeof(usb_dbg_stall_pkt); i++) usb_dbg_stall_pkt[i] = XREG(0xF720u + i);
+    for (i = 0u; i < sizeof(usb_dbg_stall_pkt); i++) usb_dbg_stall_pkt[i] = XREG(REG_VID_PKT_CTRL + i);
 }
 
 void uvc_stall_poll(void) {

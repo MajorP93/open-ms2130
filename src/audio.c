@@ -37,7 +37,6 @@ static const __code uint8_t audio_vol_gain[41] = {
 #ifdef BOARD_MS2130S
 /* The S has no resampler at 0xF841 (stock never sets one up), and its receiver audio clock
  * comes from the 0xFC00 PLL, which the MS2130 uses for the TMDS clock. */
-#define audio_asrc_configure(rate) ((void)(rate))
 #else
 static __xdata uint8_t asrc_bypassed;
 
@@ -79,12 +78,19 @@ static const __code struct { uint32_t below, rate; } audio_rates[] = {
 };
 #define AUDIO_RATES_LAST (sizeof(audio_rates) / sizeof(audio_rates[0]) - 1u) /* anything above */
 
+#ifndef BOARD_MS2130S
 static __xdata uint32_t acr_cts, acr_n;      /* as last read by audio_detect_hdmi_rate() */
 static __xdata uint32_t acr_khz;             /* TMDS clock */
+#endif
+
+/* HDMI_PDEC_ACR_CTS or _N: 20 bits */
+static uint32_t audio_read_acr(uint16_t reg) {
+    return dwc_hdmi_read32(reg) & 0x000FFFFFuL;
+}
 
 static uint32_t audio_detect_hdmi_rate(void) {
-    uint32_t cts = dwc_hdmi_read32(HDMI_PDEC_ACR_CTS) & 0x000FFFFFuL;
-    uint32_t n   = dwc_hdmi_read32(HDMI_PDEC_ACR_N) & 0x000FFFFFuL;
+    uint32_t cts = audio_read_acr(HDMI_PDEC_ACR_CTS);
+    uint32_t n   = audio_read_acr(HDMI_PDEC_ACR_N);
     uint32_t ckm = dwc_hdmi_read32(HDMI_CKM_RESULT);
     uint32_t clk_rate = ckm & 0xFFFFuL;
     uint32_t tmds_khz;
@@ -92,8 +98,10 @@ static uint32_t audio_detect_hdmi_rate(void) {
     uint32_t fs_hz;
     uint8_t  i = 0u;
 
+#ifndef BOARD_MS2130S
     acr_cts = 0uL;
-    if (cts < 1000uL || n < 100uL || clk_rate < 800uL) {
+#endif
+    if (cts < 1000uL || n < 100uL || clk_rate < HDMI_CLK_RAW_MIN) {
         return 48000uL;
     }
 
@@ -104,9 +112,11 @@ static uint32_t audio_detect_hdmi_rate(void) {
      *         = (((tmds_khz * 125) / (CTS >> 4)) * N) >> 8
      */
     tmds_khz  = (clk_rate * 375uL) >> 6;
+#ifndef BOARD_MS2130S
     acr_cts   = cts;
     acr_n     = n;
     acr_khz   = tmds_khz;
+#endif
     cts_div16 = cts >> 4;
     fs_hz     = (tmds_khz * 125uL) / cts_div16;
     video_genlock_poll();                    /* a 32-bit division takes ~0.3 ms */
@@ -120,6 +130,11 @@ static uint32_t audio_detect_hdmi_rate(void) {
 static void audio_fifo_hold(void) {
     dwc_hdmi_mod32(HDMI_AUD_FIFO_CTRL, 0x00000001uL, 0x00000001uL);
     XREG(0xFC3B) &= (uint8_t)~0x01;
+}
+
+static void audio_fifo_release(void) {
+    dwc_hdmi_mod32(HDMI_AUD_FIFO_CTRL, 0x00000001uL, 0x00000000uL);
+    XREG(0xFC3B) |= 0x01;
 }
 
 #ifndef BOARD_MS2130S    /* it has audio_s_clock_set() */
@@ -215,8 +230,7 @@ static uint32_t audio_update_rate(uint8_t held) {
     aud_cls_seen = cls;
     if (held) {
         delay_ms_approx(2u);
-        dwc_hdmi_mod32(HDMI_AUD_FIFO_CTRL, 0x00000001uL, 0x00000000uL);
-        XREG(0xFC3B) |= 0x01;
+        audio_fifo_release();
     }
     if (rate != audio_last_rate) {
         audio_last_rate = rate;
@@ -243,7 +257,7 @@ static uint32_t audio_update_rate(uint8_t held) {
  * packets of 47 or 49 samples take up the difference to the host (pkt_*). The servo above remains for
  * 32 / 44.1 kHz, and while the source's rate can't be measured.
  */
-__xdata uint32_t t0_ticks;  /* Timer0 interrupts; only the ISR writes it */
+static __xdata uint32_t t0_ticks;  /* Timer0 interrupts; only the ISR writes it */
 
 #ifdef BOARD_MS2130S
 volatile __xdata uint8_t wd_ticks[2];
@@ -345,7 +359,9 @@ void aclk_t0_isr(void) __interrupt(1) __naked {
 /* N, M and q = the exact offset from 64/625 (625 N / (64 M) - 1) x 2^24, ascending */
 static const __code uint8_t  aclk_n[] = { 86, 73, 60, 77, 94, 64, 81, 68, 89, 72 };
 static const __code uint16_t aclk_m[] = { 840, 713, 586, 752, 918, 625, 791, 664, 869, 703 };
-static const __code int16_t  aclk_q[] = { -3121, -2574, -1789, -1046, -571, 0, 331, 1579, 2715, 2983 };
+#define ACLK_Q_MIN (-3121)
+#define ACLK_Q_MAX 2983
+static const __code int16_t  aclk_q[] = { ACLK_Q_MIN, -2574, -1789, -1046, -571, 0, 331, 1579, 2715, ACLK_Q_MAX };
 /* What one change from pair i to i + 1 and back adds to aclk_adv: between the three register writes N and M
  * don't belong together (multiples are chosen so that the clock is at most 47 % off then). Calculated for
  * equal times between the writes, scaled to 0.0028 samples measured with 47/459 <-> 64/625. */
@@ -629,7 +645,7 @@ static void src_setup(uint32_t per) __reentrant {
     src_per = src_muldiv(src_pix * src_dbg_k4, acr_n * 250uL, src_cts);
     video_genlock_poll();
     v = src_per >> 8;
-    if (v < 100000uL || v > 1200000uL) return;
+    if (v < HDMI_FRAME_TICKS_MIN || v > HDMI_FRAME_TICKS_MAX) return;
     src_inv = (uint16_t)((1uL << 29) / v);
     src_lim = (uint16_t)(v / 6250uL);                 /* 160 ppm */
     v <<= 4;
@@ -711,8 +727,8 @@ static void src_steer(uint32_t ticks) {
     }
     /* back to the phase of the lock within ~0.5 s */
     want = src_dbg_q - (src_dbg_phase >> 10);
-    if (want > 2982) want = 2982;
-    else if (want < -3121) want = -3121;
+    if (want >= ACLK_Q_MAX) want = ACLK_Q_MAX - 1;
+    else if (want < ACLK_Q_MIN) want = ACLK_Q_MIN;
     for (i = 0u; i < ACLK_CNT - 2u; i++) {
         if ((int16_t)want < aclk_q[i + 1u]) break;
     }
@@ -729,8 +745,11 @@ static void src_steer(uint32_t ticks) {
  * write. The length of each one stays readable in its TRB until the next but one, so what was really
  * sent is counted there; after a long main loop pass, by USB time.
  */
-#define PKT_ERR (8L * 8000L)        /* samples of error before a packet changes */
-#define PKT_WILD (48L * 8000L)
+#define PKT_SAMPLE 8000L            /* one sample in the units of aclk_dbg_err */
+#define PKT_ERR (8L * PKT_SAMPLE)   /* samples of error before a packet changes */
+#define PKT_WILD (48L * PKT_SAMPLE)
+#define PKT_LONG  (AUDIO_PKT_LEN + AUDIO_SAMPLE_LEN)
+#define PKT_SHORT (AUDIO_PKT_LEN - AUDIO_SAMPLE_LEN)
 __xdata uint16_t pkt_dbg_long, pkt_dbg_short;   /* packets of 49 / 47 samples */
 __xdata uint8_t  pkt_dbg_miss;      /* lengths that never appeared */
 static __xdata uint8_t  pkt_state, pkt_len, pkt_seen;
@@ -752,8 +771,8 @@ static void pkt_start(void) {
         pkt_dbg_wild++;
         return;
     }
-    if (aclk_dbg_errf > PKT_ERR) pkt_len = 196u;
-    else if (aclk_dbg_errf < -PKT_ERR) pkt_len = 188u;
+    if (aclk_dbg_errf > PKT_ERR) pkt_len = PKT_LONG;
+    else if (aclk_dbg_errf < -PKT_ERR) pkt_len = PKT_SHORT;
     else return;
     pkt_seen = 0u;
     pkt_state = 1u;
@@ -770,11 +789,13 @@ static void pkt_poll(void) {
     m = pkt_slots();
     if (pkt_state == 1u) {
         if (!m && dt < 160u) return;
-        XREG(REG_AUD_PKT_LEN_L) = 192u;
+        XREG(REG_AUD_PKT_LEN_L) = AUDIO_PKT_LEN;
         pkt_seen = m;
         if (!m) { pkt_dbg_miss++; pkt_state = 0u; return; }
+        pkt_state = 2u;
         /* 3 ms or more until noticed: the TRBs only show the last two */
         if (dt >= 24u) {
+            pkt_state = 3u;
             /* A wrong USB time here became up to 250 packets that never were, and as many more to make up
              * for them. The timer (0.47 ms) has to agree. */
             pkt_tk = (uint16_t)((uint16_t)aclk_now() - pkt_tk);
@@ -782,7 +803,6 @@ static void pkt_poll(void) {
             pkt_seen = (uint8_t)((dt > 2000u ? 2004u : dt + 4u) >> 3);
             if (pkt_seen > (uint8_t)pkt_tk) pkt_seen = (uint8_t)pkt_tk;
         }
-        pkt_state = (dt >= 24u) ? 3u : 2u;
         pkt_uf = dwc3_uframe();
         return;
     }
@@ -790,8 +810,8 @@ static void pkt_poll(void) {
     if (dt < 24u) return;                             /* the last one has left the TRBs after 3 ms */
     if (pkt_state == 2u) pkt_seen = (pkt_seen == 3u) ? 2u : 1u;
     pkt_state = 0u;
-    e = (int32_t)pkt_seen * 8000L;
-    if (pkt_len == 196u) { e = -e; pkt_dbg_long += pkt_seen; }
+    e = (int32_t)pkt_seen * PKT_SAMPLE;
+    if (pkt_len == PKT_LONG) { e = -e; pkt_dbg_long += pkt_seen; }
     else                 pkt_dbg_short += pkt_seen;
     aclk_dbg_err += e;
     aclk_dbg_errf += e;
@@ -904,8 +924,8 @@ __xdata uint8_t  aud_dbg_clk_sts;   /* 0xFC16 after that, 7 = locked */
 static uint8_t audio_s_clock_mode(uint32_t rate) {
     static __xdata uint32_t cts, n;
     uint8_t mode;
-    cts = dwc_hdmi_read32(HDMI_PDEC_ACR_CTS) & 0x000FFFFFuL;
-    n   = dwc_hdmi_read32(HDMI_PDEC_ACR_N) & 0x000FFFFFuL;
+    cts = audio_read_acr(HDMI_PDEC_ACR_CTS);
+    n   = audio_read_acr(HDMI_PDEC_ACR_N);
     if (!cts || !n) return 0u;
     mode = (rate <= 48000uL) ? 0x80u : (rate <= 96000uL) ? 0x40u : 0x20u;
     if (2uL * (n + n / 100uL) < cts) mode |= 1u;
@@ -935,35 +955,36 @@ static void audio_s_clock_set(uint8_t mode) {
 }
 
 /* Stock 0xB8E8, then the 48 kHz 16-bit stereo setup of its USB audio interface */
-static void audio_s_path_init(void) {
-    XREG(0xF061) |= 0x50u;
-    XREG(0xF084) = 0x40u;
-    XREG(0xF085) = 0x71u;
-    XREG(0xF086) = 0x02u;
-    XREG(0xF061) &= (uint8_t)~0x30u;
-    XREG(0xF061) |= 0x20u;
-    XREG(0xF0B9) |= 0x10u;
-    XREG(0xF0BA) |= 0x32u;
-    XREG(0xF0BB) |= 0x54u;
-    XREG(0xF0B1) |= 0xF3u;
-    XREG(0xF0B2) = 0x0Fu;
-    XREG(0xF0B3) = 0x00u;
-    XREG(0xF0B4) = 0xFFu;
-    XREG(0xF0B5) = 0x1Fu;
-    XREG(0xF0B6) = 0xDFu;
-    XREG(0xF0B8) = 0x1Fu;
-    XREG(0xF0B1) &= (uint8_t)~0x02u;
-    XREG(0xF0B0) = (XREG(0xF0B0) & 0x0Fu) | 0x01u;     /* 16 bit, stereo */
-    XREG(0xD2A2) = 0x08u;                    /* use the level in 0xD2A3 (09 = full, as stock) */
-    XREG(0xD2A4) = 0x09u;
-    XREG(0xD2A6) = 0x09u;
-    XREG(0xD28E) = (XREG(0xD28E) & (uint8_t)~0x03u) | 0x02u;
-    XREG(0xF00D) &= (uint8_t)~0x04u;
-    XREG(0xF025) = 0x40u;
-    XREG(0xF026) = 0x71u;
-    XREG(0xF027) = 0x02u;
-    XREG(0xF00D) |= 0x04u;
-}
+static const __code regop_t audio_init_table[] = {
+    REG_SET(0xF061, 0x50),
+    REG_WR (0xF084, 0x40),
+    REG_WR (0xF085, 0x71),
+    REG_WR (0xF086, 0x02),
+    REG_CLR(0xF061, 0x30),
+    REG_SET(0xF061, 0x20),
+    REG_SET(0xF0B9, 0x10),
+    REG_SET(0xF0BA, 0x32),
+    REG_SET(0xF0BB, 0x54),
+    REG_SET(0xF0B1, 0xF3),
+    REG_WR (0xF0B2, 0x0F),
+    REG_WR (0xF0B3, 0x00),
+    REG_WR (0xF0B4, 0xFF),
+    REG_WR (0xF0B5, 0x1F),
+    REG_WR (0xF0B6, 0xDF),
+    REG_WR (0xF0B8, 0x1F),
+    REG_CLR(0xF0B1, 0x02),
+    REG_MOD(0xF0B0, 0xF0, 0x01),    /* 16 bit, stereo */
+    REG_WR (0xD2A2, 0x08),          /* use the level in 0xD2A3 (09 = full, as stock) */
+    REG_WR (0xD2A4, 0x09),
+    REG_WR (0xD2A6, 0x09),
+    REG_MOD(0xD28E, 0x03, 0x02),
+    REG_CLR(0xF00D, 0x04),
+    REG_WR (0xF025, 0x40),
+    REG_WR (0xF026, 0x71),
+    REG_WR (0xF027, 0x02),
+    REG_SET(0xF00D, 0x04),
+    REG_END
+};
 #endif
 
 #ifndef BOARD_MS2130S
@@ -1012,19 +1033,19 @@ void audio_init(void) {
     audio_muted = 0u;
     audio_streaming = 0u;
 
-#ifdef BOARD_MS2130S
-    audio_s_path_init();
-    XREG(0xD2A3) = (uint8_t)~audio_vol_gain[audio_vol_db];
-#else
     run_table(audio_init_table);
+#ifdef BOARD_MS2130S
+    XREG(0xD2A3) = (uint8_t)~audio_vol_gain[audio_vol_db];
 #endif
 
     /* 3. Stop hardware audio packetizer and zero ping-pong SRAM */
     XREG(REG_AUD_PKT_CTRL) = AUD_PKT_STOP;
     audio_clear();
 
+#ifndef BOARD_MS2130S
     /* 4. Configure default 48 kHz HDMI audio -> 48 kHz UAC ASRC */
     audio_asrc_configure(48000uL);
+#endif
 
     /* 5. Timer tick (0xF051..0xF054, raises the Timer0 interrupt) as the audio clock
      * servo's crystal time base; set up like stock (0xF051 off, reload, ack, on) */
@@ -1045,19 +1066,13 @@ void audio_init(void) {
 #ifdef BOARD_MS2130S
 /* With the RX audio FIFO in reset: set the clock for the source's rate, then release the FIFO */
 static void audio_s_rate_clock(void) {
-    static __xdata uint32_t rate;
     uint8_t mode = audio_s_clock_mode(audio_detect_hdmi_rate());
     audio_s_clock_set(mode ? mode : 0x81u);
     aud_dbg_clk = mode;
     delay_ms_approx(10u);
     aud_dbg_clk_sts = XREG(0xFC16) & 0x07u;
-    dwc_hdmi_mod32(HDMI_AUD_FIFO_CTRL, 0x00000001uL, 0x00000000uL);
-    XREG(0xFC3B) |= 0x01;
-    rate = audio_detect_hdmi_rate();
-    if (rate != audio_last_rate) {
-        audio_last_rate = rate;
-        audio_asrc_configure(rate);
-    }
+    audio_fifo_release();
+    audio_last_rate = audio_detect_hdmi_rate();
 }
 #endif
 
@@ -1103,16 +1118,16 @@ static __xdata uint32_t rate_cts, rate_n, rate_clk;
 static __xdata uint32_t rate_hz = 48000uL;
 static __xdata uint8_t  rate_mode;
 
-static uint8_t near(uint32_t a, uint32_t b) {
-    return ((a > b) ? a - b : b - a) <= (b >> 7);
+static uint8_t rate_near(uint32_t a, uint32_t b) {
+    return u32_abs_diff(a, b) <= (b >> 7);
 }
 
 static void audio_rate_update(void) {
     static __xdata uint32_t cts, n, clk;
-    cts = dwc_hdmi_read32(HDMI_PDEC_ACR_CTS) & 0x000FFFFFuL;
-    n   = dwc_hdmi_read32(HDMI_PDEC_ACR_N) & 0x000FFFFFuL;
+    cts = audio_read_acr(HDMI_PDEC_ACR_CTS);
+    n   = audio_read_acr(HDMI_PDEC_ACR_N);
     clk = dwc_hdmi_read32(HDMI_CKM_RESULT) & 0xFFFFuL;
-    if (n == rate_n && near(cts, rate_cts) && near(clk, rate_clk)) return;
+    if (n == rate_n && rate_near(cts, rate_cts) && rate_near(clk, rate_clk)) return;
     rate_cts = cts;
     rate_clk = clk;
     rate_n = n;
@@ -1257,7 +1272,7 @@ void audio_watchdog_poll(void) {
      * has UAC alt 1 active but Isoch EP 5 is idle (e.g. missed XFERNOTREADY or
      * transient Bus Expiry), reset EP 5 via CLEARSTALL so DWC3 fires a fresh
      * 16-bit uFrame XFERNOTREADY on the next 1 ms poll. */
-    if (usb_hid_audio_alt() == 1u && !dwc3_ep_isoch_in_is_active() && !dwc3_ep_isoch_in_is_ending()) {
+    if (usb_hid_audio_alt() == 1u && !dwc3_ep_isoch_in_is_active()) {
         dwc3_ep_cmd0(DWC3_EP_ISOCH_IN_PHYS, DWC3_DEPCMD_CLEARSTALL);
     }
 }
@@ -1278,7 +1293,7 @@ void audio_stream_start(uint16_t cur_uframe) {
 
     XREG16(REG_AUD_PKT_BASE_L) = DWC3_DMA_AUDIO_BUF;
     XREG16(REG_AUD_PKT_SIZE_L) = DWC3_DMA_AUDIO_SIZE; /* two halves */
-    XREG16(REG_AUD_PKT_LEN_L)  = 0x00C0u; /* Isoch packet size (192 B = 1 ms @ 48 kHz 16b 2ch) */
+    XREG16(REG_AUD_PKT_LEN_L)  = AUDIO_PKT_LEN;
     XREG16(REG_AUD_PKT_TRB_L)  = DWC3_DMA_AUDIO_TRB;
 
     /* 2. Pre-populate circular 3-TRB Isochronous ring in DWC3 SRAM while 0xF100=0 */
@@ -1360,7 +1375,7 @@ void audio_set_blank_mute(uint8_t mode) {
     audio_apply_gain();
 }
 
-#if defined(BOARD_MS2131) || defined(BOARD_MS2130S)      /* the MS2130 has no analogue output */
+#ifdef BOARD_MS2131      /* the only one with an analogue output */
 uint8_t audio_is_silent(void) {
     return (audio_muted || audio_blank_mute == 2u) ? 1u : 0u;
 }
@@ -1368,9 +1383,9 @@ uint8_t audio_is_silent(void) {
 
 void audio_set_volume(int16_t vol) {
     /* round to whole dB (vol is <= 0 in 1/256 dB) and clamp to 0..40 dB attenuation */
-    int16_t db = (vol >= 0) ? 0 : (int16_t)((-(int32_t)vol + 128) >> 8);
-    if (db > 40) db = 40;
-    audio_vol_db = (uint8_t)db;
+    if (vol >= 0) audio_vol_db = 0u;
+    else if (vol <= AUDIO_VOL_MIN) audio_vol_db = (uint8_t)(-AUDIO_VOL_MIN / 256);
+    else audio_vol_db = (uint8_t)((uint16_t)(128 - vol) >> 8);
     audio_apply_gain();
 }
 
