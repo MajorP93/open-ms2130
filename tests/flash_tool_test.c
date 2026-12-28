@@ -15,6 +15,14 @@
 static uint16_t sim_vid, sim_pid, sim_board;    /* sim_board = what a fast card's firmware is made for */
 static int sim_fast, sim_break, sim_erases, sim_writes, sim_last_page;
 static int sim_reads;    /* pages read from the flash */
+static const char *sim_watch;   /* a file that must not be there while the flash is read */
+static int sim_watched;
+
+static void sim_read(void) {
+    FILE *f;
+    sim_reads++;
+    if (sim_watch && (f = fopen(sim_watch, "rb"))) { sim_watched++; fclose(f); }
+}
 static uint8_t sim_flash[0x20000], page_buf[256];
 static unsigned page_no, page_pos;
 static int sim_keep, sim_busy, sim_early;
@@ -78,7 +86,7 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
                 sim_erase();
                 return 0;
             case 2: { int r = sim_program(value, d); return r ? r : len; }
-            case 3: sim_reads++; memcpy(d, sim_flash + value * 256, len); return len;
+            case 3: sim_read(); memcpy(d, sim_flash + value * 256, len); return len;
             case 4: memcpy(d, "OF\1\2\0\0\0\0", 8); return 8;
         }
         return LIBUSB_ERROR_PIPE;
@@ -132,7 +140,7 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
         page_pos = 0;
         if (d[0] == 0xF7) {
             if (page_no == 255 && sim_busy && !--sim_busy) sim_flash[0xFFFF] = 0xFF;
-            sim_reads++;
+            sim_read();
             memcpy(page_buf, sim_flash + page_no * 256, 256);
             if (!(sim_pins & 0x10)) memset(page_buf, 0xFF, 256);
         }
@@ -359,7 +367,9 @@ static int backup(void) {
 #endif
     optind = 1;
     sim_lists = 0;
+    sim_watch = name;
     int r = flash_main(3, argv);
+    sim_watch = NULL;
     backup_len = 0;
     backup_file = 0;
     if ((f = fopen(name, "rb"))) {
@@ -711,6 +721,8 @@ int main(void) {
 #else
     CHECK(sim_vendor_reqs);
 #endif
+    /* no file was there during any read of a backup: a run that is interrupted leaves none in the way */
+    CHECK(!sim_watched);
     remove(name);
     if (!failed) fputs(HID_ONLY ? "flash tool, HID only: all tests passed\n" : "flash tool: all tests passed\n", report);
     return failed;

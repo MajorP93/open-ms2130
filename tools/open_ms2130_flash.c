@@ -981,11 +981,16 @@ int main(int argc, char **argv) {
     }
     if (argc - optind != (out ? 0 : 1) || (out && verify_only)) { usage(); return 2; }
     if (!out && load_image(argv[optind], &img)) return 1;
-    /* Before the read, which takes up to a minute: a name that is taken or a folder that can't be written to */
-    if (out && !(outf = create_new(out))) { perror(out); return 1; }
+    /* Before the read, which takes up to a minute: a name that is taken or a folder that can't be written to.
+       The file goes away again at once, so that a run that is interrupted leaves no empty one behind */
+    if (out) {
+        if (!(outf = create_new(out))) { perror(out); return 1; }
+        fclose(outf);
+        outf = NULL;
+        remove(out);
+    }
     if (usb_init()) {
         fprintf(stderr, "libusb does not start\n");
-        if (outf) { fclose(outf); remove(out); }
         return 1;
     }
     if (open_card(serial)) goto done;
@@ -1018,9 +1023,9 @@ int main(int argc, char **argv) {
             fprintf(stderr, "The flash reads as empty (FF everywhere), so this would not be a backup. Nothing was saved.\n");
             goto done;
         }
+        if (!(outf = create_new(out))) { perror(out); goto done; }
         size_t n = fwrite(got, 1, len, outf);
         int bad = fclose(outf);
-        outf = NULL;
         if (bad || n != len) { perror(out); remove(out); goto done; }
         printf("Saved %u bytes to %s (%s)\n", len, out, image_len(got, len, card.s) ? "valid image" : "not a bootable image");
         r = 0;
@@ -1043,7 +1048,6 @@ int main(int argc, char **argv) {
             fprintf(stderr, "The write did not hold, so the card may not start after a replug. Leave it plugged in and run this again.\n");
     }
 done:
-    if (outf) { fclose(outf); remove(out); }    /* nothing was saved: leave no empty file in the way of the next try */
     close_card();
     return r ? 1 : 0;
 }
