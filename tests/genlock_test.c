@@ -1146,13 +1146,14 @@ static void test_poll_cadence_late(void) {
 }
 
 /* An input re-check (video_check_input) can choose the cadence of a running stream before video_genlock_retime() has
- * run for it. The slot length is still 0 then, as after a boot: dividing the phase into slots never ended, and the
- * firmware stood still. Until gl_setup() has run, the output follows the plain target */
+ * run for it. The slot length has to be 0 then, also after an earlier stream with a cadence (its length would be the
+ * wrong one), and with 0, dividing the phase into slots never ended: the firmware stood still. Until gl_setup() has
+ * run, the output follows the plain target */
 static void test_poll_new_cadence(void) {
     uint16_t t;
     defaults(&M_1080P60); match_n = 1; match_cad = 0; cur_vtot = 1336;
     in = &IN_1080P60; par_dbg_on = 0;
-    gl_slot = 0;
+    gl_slot = 2133;                                         /* left over from 4 slots: gl_setup() has to clear it */
     stream_starts();
     (void)poll_to(18, 1, OUT_VSYNC);
     t = 144;
