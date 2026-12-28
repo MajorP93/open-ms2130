@@ -76,7 +76,7 @@ static int shown(unsigned w, unsigned h, uint8_t ilace, unsigned out_w, unsigned
 }
 
 /* A field has half of the picture's lines, but its shape: 1080i fills a 1080p frame, 480i and 576i are 3:2 and 5:4 like
- * 480p and 576p */
+ * 480p and 576p. HDMI sends those two with every pixel twice, or four times */
 static void test_shape(void) {
     in_ticks = 400000;
     aspect_pillarbox = 1; aspect_native = 0;
@@ -85,12 +85,16 @@ static void test_shape(void) {
     CHECK(shown(1920, 540, 1, 1920, 1080, 1920, 1080));
     CHECK(shown(1920, 540, 1, 1280, 720, 1280, 720));
     CHECK(shown(1920, 540, 1, 640, 480, 640, 360));
-    CHECK(shown(720, 480, 0, 1920, 1080, 1620, 1080) && shown(720, 240, 1, 1920, 1080, 1620, 1080));
-    CHECK(shown(720, 576, 0, 1920, 1080, 1350, 1080) && shown(720, 288, 1, 1920, 1080, 1350, 1080));
+    CHECK(shown(720, 480, 0, 1920, 1080, 1620, 1080) && shown(1440, 240, 1, 1920, 1080, 1620, 1080));
+    CHECK(shown(720, 576, 0, 1920, 1080, 1350, 1080) && shown(1440, 288, 1, 1920, 1080, 1350, 1080));
+    CHECK(shown(720, 240, 1, 1920, 1080, 1620, 1080) && shown(2880, 288, 1, 1920, 1080, 1350, 1080));
+    CHECK(shown(1440, 240, 0, 1920, 1080, 1920, 320));          /* not interlaced: as it is */
+    CHECK(shown(1440, 240, 1, 640, 480, 640, 426));
     aspect_native = 1;
     CHECK(shown(1280, 720, 0, 1920, 1080, 1280, 720));
     CHECK(shown(1920, 540, 1, 1920, 1080, 1920, 1080));
     CHECK(shown(1920, 540, 1, 1280, 720, 1280, 720));
+    CHECK(shown(1440, 240, 1, 1920, 1080, 720, 480));
     aspect_pillarbox = 0; aspect_native = 0;
     CHECK(shown(1920, 540, 1, 640, 480, 640, 480));
 }
