@@ -6,9 +6,9 @@
  * requests. Every check has to come out the same, over the slow protocol alone.
  */
 #include <libusb.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
+#define TEST_TOOL
+#define TEST_GOES_ON
+#include "test_common.h"
 #include <unistd.h>
 #include <time.h>
 
@@ -181,7 +181,12 @@ static int sim_clock(clockid_t id, struct timespec *t) {
     seconds += 5;
     return 0;
 }
-static int sim_sleep(const struct timespec *t, struct timespec *left) { (void)t; (void)left; return 0; }
+/* The real one refuses a second or more in tv_nsec, and then doesn't wait at all */
+static int sim_sleep(const struct timespec *t, struct timespec *left) {
+    (void)left;
+    if (t->tv_nsec < 0 || t->tv_nsec > 999999999L) { fprintf(stderr, "FAILED: a sleep that would not wait\n"); exit(1); }
+    return 0;
+}
 #define nanosleep sim_sleep
 #define clock_gettime sim_clock
 #define libusb_control_transfer sim_transfer
@@ -255,9 +260,6 @@ static int os_feature(int get, uint8_t *b, unsigned len, unsigned timeout) {
 }
 #endif
 
-static int failed;
-static FILE *report;
-#define CHECK(x) do { if (!(x)) { fprintf(report, "FAILED line %d: %s\n", __LINE__, #x); failed = 1; } } while (0)
 static char name[] = "/tmp/flash_tool_testXXXXXX";
 static uint8_t file[S_IMAGE_LEN];
 static unsigned file_len;

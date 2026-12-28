@@ -115,10 +115,10 @@ void video_apply_pixel_clock(uint8_t f006_val) {
         vpll_idx = 3u;         /* <= 80 MHz -> VPLL 160 MHz */
     }
     if (vpll_idx != current_vpll_div) {
-        XREG(0xF006) = 0xF0u; /* hold output clock slow while VPLL relocks */
+        XREG(REG_PCLK_DIV) = 0xF0u; /* hold output clock slow while VPLL relocks */
         video_vpll_set(vpll_idx);
     }
-    XREG(0xF006) = f006_val;
+    XREG(REG_PCLK_DIV) = f006_val;
 }
 
 /*
@@ -159,7 +159,7 @@ void video_power_down_now(void) {
     vid_dbg_pwr_downs++;
     dwc3_bus_clock(0u);
 #ifndef BOARD_MS2131 /* HDMI OUT needs the VPLL: stock leaves it and 0xF006 on while idle there (~8 mA) */
-    XREG(0xF006) = 0x00u;                     /* output pixel clock off */
+    XREG(REG_PCLK_DIV) = 0x00u;                     /* output pixel clock off */
     run_table(vpll_off_table);
     current_vpll_div = 0xFFu;                 /* next video_apply_pixel_clock() relocks it */
 #endif
@@ -199,7 +199,7 @@ void video_power_up(uint8_t f006_val) {
     XREG(0xF003)  = pwr_saved_f003;           /* includes bit 6, SDRAM clock enable */
     XREG(0xF004) |= 0x01u;
     video_apply_pixel_clock(f006_val);        /* VPLL + output clock before the SDRAM */
-    XREG(0xF00B) |= 0x40u;                    /* SDRAM controller out of reset */
+    REG_CLK_USB1 |= 0x40u;                    /* SDRAM controller out of reset */
     XREG(0xF5ED) |= 0x01u;                    /* SDRAM power up */
     delay_ms(80u);
     run_table(power_up_table);
@@ -463,7 +463,7 @@ static const __code regop_t video_init_table[] = {
     /* Enable video pipeline clocks & release soft resets (keep F00B bit 6 for SDRAM init) */
     REG_WR (0xF003, 0xBF),
     REG_SET(0xF004, 0x01),
-    REG_WR (0xF006, 0x02), /* Output clock divider (480/3 = 160 MHz -> 1080p60 / 720p120) */
+    REG_WR (REG_PCLK_DIV, 0x02), /* Output clock divider (480/3 = 160 MHz -> 1080p60 / 720p120) */
     REG_MOD(0xF00B, 0x40, 0xBC),
     REG_SET(0xF00D, 0x04),
 

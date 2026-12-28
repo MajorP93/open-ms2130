@@ -23,6 +23,8 @@ __sbit __at(0xB4) SCL;      /* P3.4 */
 
 /* Registers are 9 bits wide; bit 8 goes into the first byte, next to the register number */
 #define CODEC_REG(r, v) (uint8_t)(((r) << 1) | ((v) >> 8)), (uint8_t)(v)
+/* The first byte for a volume register: bit 8 = apply it now */
+#define CODEC_UPDATE(r) (((r) << 1) | 1u)
 
 static const __code uint8_t codec_table[] = {
     CODEC_REG(7,  0x00A),   /* I2S slave, 24-bit */
@@ -81,10 +83,7 @@ static __xdata uint8_t out_level = CODEC_OUT_MAX;
 static __xdata uint8_t out_written;     /* as the codec has it */
 
 #ifndef CODEC_TEST
-static void half_bit(void) {
-    uint8_t n = 100u; /* a few us */
-    do { __asm__("nop"); } while (--n);
-}
+#define half_bit()  delay_10us(2u)
 #define SCL_LOW()   SCL = 0
 #endif
 
@@ -123,10 +122,11 @@ static void out_update(void) {
     if (!codec_dbg_present || level == out_written) return;
     BUS_TAKE();
     half_bit();
-    ok = codec_write((2u << 1) | 1u, (uint8_t)(level | OUT_ZERO_CROSS));
-    ok &= codec_write((3u << 1) | 1u, (uint8_t)(level | OUT_ZERO_CROSS));
+    level |= OUT_ZERO_CROSS;
+    ok = codec_write(CODEC_UPDATE(2u), level);
+    ok &= codec_write(CODEC_UPDATE(3u), level);
     BUS_GIVE();
-    out_written = ok ? level : 0xFFu; /* force retry after a partial write */
+    out_written = ok ? out_level : 0xFFu; /* force retry after a partial write */
 }
 
 void codec_set_out_level(uint8_t level) {
@@ -173,7 +173,7 @@ void codec_tick(void) {
     mic_level = level;
     BUS_TAKE();
     half_bit();
-    codec_write((21u << 1) | 1u, level);
-    codec_write((22u << 1) | 1u, level);
+    codec_write(CODEC_UPDATE(21u), level);
+    codec_write(CODEC_UPDATE(22u), level);
     BUS_GIVE();
 }

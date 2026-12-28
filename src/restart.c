@@ -10,9 +10,9 @@
 #endif
 
 __xdata uint8_t restart_dbg_why;
-__xdata uint8_t restart_due = 0u;
-static __xdata uint8_t restart_load = 0u;    /* restart through the ROM */
-static __xdata uint8_t restart_ticks = 0u;   /* 10 Hz polls until the restart, 0 = none asked for */
+__xdata uint8_t restart_due;
+static __xdata uint8_t restart_load;    /* restart through the ROM */
+static __xdata uint8_t restart_ticks;   /* 10 Hz polls until the restart, 0 = none asked for */
 
 uint8_t restart_init(void) {
     restart_dbg_why = RESTART_COLD;

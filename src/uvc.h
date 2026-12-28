@@ -4,7 +4,6 @@
 
 #include <stdint.h>
 
-/* UVC 1.1 Probe/Commit control block size & class request codes */
 /* USB audio endpoint */
 #ifdef BOARD_MS2130S
 /* Always 48 samples: the device clock follows the USB clock (aclk_* in audio.c) */
@@ -15,6 +14,7 @@
 #define UAC_EP_LEN    196
 #endif
 
+/* UVC 1.1 Probe/Commit control block size & class request codes */
 #define UVC_PROBE_LEN         34u
 #define UVC_SET_CUR           0x01u
 #define UVC_GET_CUR           0x81u
@@ -36,14 +36,7 @@
 #define UVC_PU_HUE            0x06u
 #define UVC_PU_SATURATION     0x07u
 
-/* UVC frame intervals (100 ns units) and buffer sizes */
-#define UVC_IVAL_120FPS       83333uL
-#define UVC_IVAL_60FPS        166666uL
-#define UVC_IVAL_30FPS        333333uL
-#define UVC_FRAME_1080P_SIZE  4147200uL /* 1920 * 1080 * 2 */
-#define UVC_FRAME_720P_SIZE   1843200uL /* 1280 * 720 * 2 */
-#define UVC_FRAME_1024_SIZE   1572864uL /* 1024 * 768 * 2 */
-#define UVC_FRAME_640_SIZE    614400uL  /* 640 * 480 * 2 */
+/* Payloads */
 #ifdef BOARD_MS2130S
 #define UVC_MAX_PAYLOAD_SIZE  29696uL   /* SuperSpeed: 29 KB (0x7400 ping-pong half) */
 #else
@@ -53,7 +46,8 @@
  * min(dwMaxPayloadTransferSize / wMaxPacketSize, 32) packets: 30720 B at 512 B packets
  * gave 16 KB URBs, and a payload that spans two URBs swallows the next payload's header. */
 #define UVC_MAX_PAYLOAD_SIZE_HS 15360uL
-#define UVC_HDR_DEFAULT       0x00008C0CuL /* 12-byte UVC payload header */
+#define UVC_HDR_LEN           12u           /* of a payload */
+#define UVC_HDR_DEFAULT       0x00008C0CuL /* its first 4 bytes */
 
 /* USB 3.0 & USB 2.0 Config Descriptor total lengths (UVC IF 0..1 + UAC IF 2..3 + HID IF 4).
  * Both exceed the 1 KB EP0 buffer: usb_hid.c sends them with a chained second TRB. */

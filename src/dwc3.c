@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "dwc3.h"
 #include "hw.h"
+#include "uvc.h"
+#include "audio.h"
 #include "ms2130_regs.h"
 #include "settings.h"
 #ifdef BOARD_MS2130S
@@ -165,8 +167,9 @@ __xdata uint8_t  dwc3_dbg_max_cmd;        /* DEPCMD bits 7:0 of the slowest comp
 __xdata uint16_t dwc3_dbg_max_polls;      /* polls needed by the slowest completed cmd */
 static __xdata uint16_t cmd_polls;
 
-void dwc3_ep_cmd(uint8_t ep, uint32_t cmd, uint32_t p0, uint32_t p1, uint32_t p2) {
-    dwc3_reg_write(DWC3_DEPCMDPAR2(ep), p2);
+/* Send a command to an endpoint. No command here uses its parameter 2 */
+void dwc3_ep_cmd(uint8_t ep, uint32_t cmd, uint32_t p0, uint32_t p1) {
+    dwc3_reg_write(DWC3_DEPCMDPAR2(ep), 0uL);
     dwc3_reg_write(DWC3_DEPCMDPAR1(ep), p1);
     dwc3_reg_write(DWC3_DEPCMDPAR0(ep), p0);
     dwc3_reg_write(DWC3_DEPCMD(ep), cmd | DWC3_DEPCMD_CMDACT);
@@ -205,12 +208,12 @@ static __xdata uint32_t cfg_p1;
 
 /* DEPCMD with all parameters 0 (stall, clear stall, start config) */
 void dwc3_ep_cmd0(uint8_t ep, uint8_t cmd) {
-    dwc3_ep_cmd(ep, (uint32_t)cmd, 0uL, 0uL, 0uL);
+    dwc3_ep_cmd(ep, (uint32_t)cmd, 0uL, 0uL);
 }
 
 /* DEPSTARTXFER: bits 31:16 of the command (isoch start microframe), TRB address in par1 */
 static void ep_start_xfer(uint8_t ep, uint16_t cmd_hi, uint16_t trb) {
-    dwc3_ep_cmd(ep, DWC3_DEPCMD_STARTTRANSFER | ((uint32_t)cmd_hi << 16), 0uL, (uint32_t)trb, 0uL);
+    dwc3_ep_cmd(ep, DWC3_DEPCMD_STARTTRANSFER | ((uint32_t)cmd_hi << 16), 0uL, (uint32_t)trb);
 }
 
 static __xdata uint16_t trb_at;
@@ -237,12 +240,18 @@ static void trb_ring(uint16_t buf0, uint16_t buf1, uint16_t len) {
     trb_write(trb_at - 32u, 0u, DWC3_TRBCTL_LINK | DWC3_TRB_CTRL_HWO);
 }
 
+/* Parameter 1 of DEPCFG, bits 15:0: XferComplete (8), XferNotReady (10), EPCmdCmplt (13) */
+#define EP_EV_ALL     0x2500u
+#define EP_EV_NO_WAIT 0x2100u     /* without XferNotReady */
+/* ... and bits 23:16: bInterval - 1 */
+#define EP_INTERVAL(n) ((uint32_t)((n) - 1u) << 16)
+
 /* DEPCFG + DEPXFERCFG (1 resource) for an IN endpoint, then enable it in DALEPENA */
 static void ep_in_cfg(uint8_t phys_ep, uint16_t mps, uint32_t p0_bits, uint32_t p1_bits) {
-    cfg_p0 = ((uint32_t)mps << 3) | p0_bits;
+    cfg_p0 = p0_bits | (uint16_t)(mps << 3);
     cfg_p1 = p1_bits | ((uint32_t)phys_ep << 25);
-    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_DEPCFG, cfg_p0, cfg_p1, 0uL);
-    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_DEPXFERCFG, 1uL, 0uL, 0uL);
+    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_DEPCFG, cfg_p0, cfg_p1);
+    dwc3_ep_cmd(phys_ep, DWC3_DEPCMD_DEPXFERCFG, 1uL, 0uL);
     cfg_p0 = dwc3_reg_read(DWC3_DALEPENA);
     dwc3_reg_write(DWC3_DALEPENA, cfg_p0 | (uint16_t)(1u << phys_ep));
 }
@@ -253,13 +262,13 @@ void dwc3_ep0_cfg(uint8_t ep, uint16_t mps, uint8_t modify) {
      *   p0: EPType=0 (Control), MPS in [13:3], Action=[31:30] (0=init, 2=modify)
      *   p1: XferCompleteEn (bit 8) | XferNotReadyEn (bit 10) | USB EP num (ep in [29:25])
      */
-    cfg_p0 = (uint32_t)mps << 3;
+    cfg_p0 = (uint16_t)(mps << 3);
     if (modify) cfg_p0 |= (2uL << 30);
     cfg_p1 = (uint32_t)ep << 25;
     cfg_p1 |= (1uL << 8) | (1uL << 10);
-    dwc3_ep_cmd(ep, DWC3_DEPCMD_DEPCFG, cfg_p0, cfg_p1, 0uL);
+    dwc3_ep_cmd(ep, DWC3_DEPCMD_DEPCFG, cfg_p0, cfg_p1);
     if (!modify) {
-        dwc3_ep_cmd(ep, DWC3_DEPCMD_DEPXFERCFG, 1uL, 0uL, 0uL);
+        dwc3_ep_cmd(ep, DWC3_DEPCMD_DEPXFERCFG, 1uL, 0uL);
     }
 }
 
@@ -303,7 +312,7 @@ static void ep_stop(__xdata ep_xfer_t *x, uint8_t ep) {
     x->ending = 1u;
     x->active = 0u;
     dwc3_ep_cmd(ep, DWC3_DEPCMD_ENDTRANSFER | DWC3_DEPCMD_CMDIOC | DWC3_DEPCMD_FORCERM
-                    | ((uint32_t)x->rsc << 16), 0uL, 0uL, 0uL);
+                    | ((uint32_t)x->rsc << 16), 0uL, 0uL);
 }
 
 void dwc3_ep_bulk_in_reset_state(void) {
@@ -329,18 +338,17 @@ uint8_t dwc3_ep_isoch_in_is_active(void) {
 
 void dwc3_ep_start_cfg(void) {
     /* Reset resource allocation for all non-EP0 endpoints ONCE in SET_CONFIGURATION (XferRscIdx = 2) */
-    dwc3_ep_cmd(0, DWC3_DEPCMD_DEPSTARTCFG | (2uL << 16), 0uL, 0uL, 0uL);
+    dwc3_ep_cmd(0, DWC3_DEPCMD_DEPSTARTCFG | (2uL << 16), 0uL, 0uL);
 }
 
 void dwc3_ep_bulk_in_cfg(uint16_t mps, uint8_t max_burst) {
     /*
      * Bulk IN EP 0x83 -> phys EP 7 (IN endpoint n is physical 2n + 1).
      * DEPCFG: EPType=2 (Bulk, bits 2:1), MPS=[13:3], FIFONum=1 ([21:17]), BrstSiz=[25:22]
-     * p1: XferCompleteEn (bit 8) | XferNotReadyEn (bit 10) | EPCmdCmpltEn (bit 13) | USB EP num
      */
     bulk_p0 = (2uL << 1) | (1uL << 17) | ((uint32_t)(max_burst & 0x0Fu) << 22);
-    ep_in_cfg(DWC3_EP_BULK_IN_PHYS, mps, bulk_p0, (1uL << 8) | (1uL << 10) | (1uL << 13));
-    bulk_p0 |= ((uint32_t)mps << 3) | (2uL << 30);   /* Modify, for bulk_events() */
+    ep_in_cfg(DWC3_EP_BULK_IN_PHYS, mps, bulk_p0, EP_EV_ALL);
+    bulk_p0 |= (2uL << 30) | (uint16_t)(mps << 3);   /* Modify, for bulk_events() */
     dwc3_ep_bulk_in_reset_state();
 }
 
@@ -351,41 +359,34 @@ void dwc3_ep_bulk_in_cfg(uint16_t mps, uint8_t max_burst) {
  * buffer full, and with EP 0 events lost USB can be dead until a replug. Only while no transfer runs: changed
  * during one, no more data came.
  */
-#define BULK_EV_IDLE  0x2500u     /* parameter 1, bits 15:0: XferComplete, XferNotReady, EPCmdCmplt */
-#define BULK_EV_LIVE  0x2100u     /* without XferNotReady */
 static void bulk_events(uint16_t ev) {
     cfg_p1 = ((uint32_t)DWC3_EP_BULK_IN_PHYS << 25) | ev;
-    dwc3_ep_cmd(DWC3_EP_BULK_IN_PHYS, DWC3_DEPCMD_DEPCFG, bulk_p0, cfg_p1, 0uL);
+    dwc3_ep_cmd(DWC3_EP_BULK_IN_PHYS, DWC3_DEPCMD_DEPCFG, bulk_p0, cfg_p1);
 }
 
-void dwc3_ep_isoch_in_cfg(uint16_t mps, uint8_t binterval) {
+void dwc3_ep_isoch_in_cfg(void) {
     /*
      * Physical EP for Isoch IN EP 0x82 -> phys EP 5.
      * DEPCFG: EPType=1 (Isoch, bits 2:1), MPS=[13:3], FIFONum=2 ([21:17]), BrstSiz=0
-     * p1: XferCompleteEn (8) | XferNotReadyEn (10) | EPCmdCmpltEn (13)
-     *   | bInterval_m1 ([23:16]) | USB EP num ([29:25])
      * Note: XferInProgressEn (bit 9) is intentionally NOT enabled because the
      * hardware audio packetizer manages the circular TRB ring autonomously;
      * enabling bit 9 generates 1000 events/sec and risks overflowing the 64-entry
      * DWC3 Event Buffer during HDMI hot-plug PHY lock delays.
      */
-    uint8_t binterval_m1 = (binterval > 0u) ? (uint8_t)(binterval - 1u) : 0u;
-    ep_in_cfg(DWC3_EP_ISOCH_IN_PHYS, mps, (1uL << 1) | (2uL << 17),
-              ((uint32_t)binterval_m1 << 16) | (1uL << 8) | (1uL << 10) | (1uL << 13));
+    ep_in_cfg(DWC3_EP_ISOCH_IN_PHYS, UAC_EP_LEN, (1uL << 1) | (2uL << 17), EP_INTERVAL(4u) | EP_EV_ALL);
     dwc3_ep_isoch_in_reset_state();
 }
 
-void dwc3_ep_intr_in_cfg(uint16_t mps, uint8_t binterval) {
+void dwc3_ep_intr_in_cfg(void) {
     /*
      * HID Interrupt IN EP 0x84 -> phys EP 9. It exists only so the HID interface
      * descriptor is valid for Linux usbhid; no transfer is ever started, so the
      * core answers every host poll with NAK / NRDY.
      * DEPCFG: EPType=3 (Interrupt, bits 2:1), MPS=[13:3], FIFONum=3 ([21:17]; TX FIFO 3
      * is sized by the boot ROM, GTXFIFOSIZ3 = 0x02C90184).
-     * p1: no event enables (no XferNotReady per poll), bInterval_m1 ([23:16]), USB EP num.
+     * No event enables (no XferNotReady per poll).
      */
-    uint8_t binterval_m1 = (binterval > 0u) ? (uint8_t)(binterval - 1u) : 0u;
-    ep_in_cfg(DWC3_EP_HID_IN_PHYS, mps, (3uL << 1) | (3uL << 17), (uint32_t)binterval_m1 << 16);
+    ep_in_cfg(DWC3_EP_HID_IN_PHYS, 64u, (3uL << 1) | (3uL << 17), EP_INTERVAL(16u));
 }
 
 void dwc3_ep_bulk_in_start(uint16_t buf_addr, uint16_t len) {
@@ -419,7 +420,7 @@ void dwc3_ep_bulk_in_on_cmd_complete(void) {
     if (!bulk.ending) return;
     bulk.ending = 0u;
     /* Before CLEARSTALL, which makes the core report again that the host waits: that starts the next stream */
-    bulk_events(BULK_EV_IDLE);
+    bulk_events(EP_EV_ALL);
     if (bulk_clearstall_pending) {
         bulk_clearstall_pending = 0u;
         dwc3_ep_cmd0(DWC3_EP_BULK_IN_PHYS, DWC3_DEPCMD_CLEARSTALL);
@@ -442,7 +443,7 @@ void dwc3_ep_bulk_in_prepare_hw_ring(void) {
 void dwc3_ep_bulk_in_kick_hw_ring(void) {
     if (bulk.ending || bulk.active) return;
 
-    bulk_events(BULK_EV_LIVE);
+    bulk_events(EP_EV_NO_WAIT);
     /* At BUF0, which the packetizer fills first too */
     ep_start(&bulk, DWC3_EP_BULK_IN_PHYS, 0u, DWC3_DMA_BULK_TRB);
     bulk.active = 1u;
@@ -450,10 +451,10 @@ void dwc3_ep_bulk_in_kick_hw_ring(void) {
 
 void dwc3_ep_isoch_in_prepare_hw_ring(void) {
     /* Populate circular 3-TRB Isoch IN ring while 0xF100 = 0x00:
-     * 192 bytes per TRB (1 ms @ 48 kHz 16b 2ch) */
+     * a packet per TRB */
     trb_at = DWC3_DMA_AUDIO_TRB;
     ring_ctrl = DWC3_TRBCTL_ISOCHRONOUS_FIRST | DWC3_TRB_CTRL_CSP | DWC3_TRB_CTRL_HWO;
-    trb_ring(DWC3_DMA_AUDIO_BUF, DWC3_DMA_AUDIO_BUF1, 0x00C0u);
+    trb_ring(DWC3_DMA_AUDIO_BUF, DWC3_DMA_AUDIO_BUF1, AUDIO_PKT_LEN);
 }
 
 void dwc3_ep_isoch_in_kick_hw_ring(uint16_t cur_uframe) {
@@ -540,30 +541,35 @@ void dwc3_set_address(uint8_t addr) {
 #ifdef BOARD_MS2130S
 /* The S clock generator has a 0x40-byte stride. See docs/MS2130S.md
  * for the stock channel 1 trace and the assumed 24 MHz reference. */
+static const __code regop_t usb_clock_stop_table[] = {
+    REG_SET(0xF003, 0xFC),
+    REG_SET(0xF004, 0x6F),
+    REG_SET(0xF00B, 0xFC),
+    REG_SET(0xF00C, 0x7B),
+    REG_CLR(0xF050, 0x01),
+
+    REG_CLR(0xD141, 0x40),
+    REG_SET(0xD140, 0x07),
+    REG_CLR(0xF00E, 0x02),
+    REG_CLR(0xD141, 0x02),
+
+    REG_WR (0xD148, 100),
+    REG_WR (0xD149, 0x00),
+    REG_WR (0xD14A, 0x00),
+    REG_WR (0xD14B, 0x00),
+    REG_CLR(0xD147, 0x01),
+    REG_MOD(0xD140, 0xF0, 0x20),
+    REG_WR (0xD143, 0x20),
+    REG_WR (0xD145, 0x03),
+    REG_CLR(0xD147, 0x20),
+    REG_WR (0xD14F, 0x00),
+
+    REG_CLR(0xD140, 0x07),
+    REG_END
+};
+
 static void ms2130s_usb_clock_init(void) {
-    XREG(0xF003) |= 0xFCu;
-    XREG(0xF004) |= 0x6Fu;
-    REG_CLK_USB1 |= 0xFCu;
-    XREG(0xF00C) |= 0x7Bu;
-    XREG(0xF050) &= 0xFEu;
-
-    XREG(0xD141) &= 0xBFu;
-    XREG(0xD140) |= 7u;
-    REG_PLL_GATE &= 0xFDu;
-    XREG(0xD141) &= 0xFDu;
-
-    XREG(0xD148) = 100u;
-    XREG(0xD149) = 0u;
-    XREG(0xD14A) = 0u;
-    XREG(0xD14B) = 0u;
-    XREG(0xD147) &= 0xFEu;
-    XREG(0xD140) = (XREG(0xD140) & 0x0Fu) | 0x20u;
-    XREG(0xD143) = 0x20u;
-    XREG(0xD145) = 3u;
-    XREG(0xD147) &= 0xDFu;
-    XREG(0xD14F) = 0u;
-
-    XREG(0xD140) &= 0xF8u;
+    run_table(usb_clock_stop_table);
     delay_10us(50u);
     REG_PLL_GATE |= 2u;
     XREG(0xD141) |= 2u;
@@ -601,23 +607,10 @@ void dwc3_bus_clock(uint8_t level) {
     }
 }
 
-static void ms2130_dwc3_sram_init(void) {
-    /* Pre-stamp video UVC ping-pong headers & zero audio ping-pong buffers */
-    dwc3_mem_write32(DWC3_DMA_VID_BUF0, 0x00008C0CuL);
-    dwc3_mem_write32(DWC3_DMA_VID_BUF1, 0x00008C0CuL);
-    for (uint8_t i = 0; i < 0x30u; i++) {
-        dwc3_mem_write32((uint16_t)(DWC3_DMA_AUDIO_BUF + ((uint16_t)i << 2)), 0uL);
-        dwc3_mem_write32((uint16_t)(DWC3_DMA_AUDIO_BUF1 + ((uint16_t)i << 2)), 0uL);
-    }
-}
-
 #endif
 
 #ifdef BOARD_MS2130S
 __xdata uint32_t usb_dbg_pipectl;   /* GUSB3PIPECTL after the core reset, before our change */
-#endif
-
-#ifdef BOARD_MS2130S
 __xdata uint8_t usb_dbg_halted;
 
 void dwc3_stop(void) {
@@ -651,13 +644,12 @@ retry_reset:
 clock_runs:
     XREG(0xF73D) |= 3u; /* stock 0x5BDA, before the PHY writes */
 #else
+retry_reset:
     /* 1. Power up & lock PLL1 (250 MHz), enable USB3 clocks & PHY wrappers */
     pll_start(0xD110u, 0x01u, 0x04u, pll1_cfg);
     REG_CLK_SYS0 &= (uint8_t)~0x04;
     REG_CLK_USB0 |= 0x40;
     REG_CLK_USB1 |= 0x03;
-
-    ms2130_dwc3_sram_init();
 #endif
 
     REG_USBPHY_09 = 0x02;
@@ -666,16 +658,11 @@ clock_runs:
     /* 2. Device Core Soft Reset (DCTL.CSFTRST) */
     r = dwc3_reg_read(DWC3_DCTL);
     dwc3_reg_write(DWC3_DCTL, r | DWC3_DCTL_CSFTRST);
-#ifdef BOARD_MS2130S
-    /* Retry clock and core setup if reset never completes. Never configure
-       endpoints while CSFTRST is asserted. */
-    for (uint16_t n = 0; dwc3_reg_read(DWC3_DCTL) & DWC3_DCTL_CSFTRST; n++) {
-        if (n == 50000u) goto retry_reset;
+    /* Retry clock and core setup if reset never completes: without the core there is no USB, so there is
+       nothing else to go on with. Never configure endpoints while CSFTRST is asserted. */
+    for (uint16_t n = 50000u; dwc3_reg_read(DWC3_DCTL) & DWC3_DCTL_CSFTRST; ) {
+        if (--n == 0u) goto retry_reset;
     }
-#else
-    while (dwc3_reg_read(DWC3_DCTL) & DWC3_DCTL_CSFTRST) {
-    }
-#endif
 
     /* 3. Configure Event Buffer 0 at DMA RAM 0xFA00 (256 bytes) */
     dwc3_reg_write(DWC3_GEVNTADRLO0, (uint32_t)DWC3_DMA_EVT_BUF);

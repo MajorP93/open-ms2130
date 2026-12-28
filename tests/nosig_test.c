@@ -7,20 +7,11 @@
  *   make test
  *   build/nosig_test DIR        writes DIR/WxH_MSG.mjpg
  */
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdint.h>
+#define TEST_REG_ARRAY
+#include "test_common.h"
 
-static uint8_t regs[0x10000];
-#define MS2130_REGS_H              /* SFR declarations only SDCC understands */
-#define XREG(addr) (regs[(uint16_t)(addr)])
-#define LE32(p) (*(uint32_t *)(void *)(p))
-#define REG_VID_PKT_CTRL 0xF120u
-#define VID_PKT_STOP     0x80u
 #include "../src/nosig.c"
 
-#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 
 /* --- simulated DWC3 SRAM and Bulk IN endpoint --- */
 static uint8_t sram[0x10000];
@@ -65,8 +56,10 @@ void dwc3_ep_bulk_in_start(uint16_t buf_addr, uint16_t len) {
 void usb_hid_poll(void) {}
 static uint8_t superspeed = 1;
 uint16_t uvc_max_payload(void) { return superspeed ? 30720u : 15360u; }
+#ifndef BOARD_MS2130S   /* macros there */
 void video_idle_power_down(void) {}
 void video_pkt_flush_end(void) {}
+#endif
 
 /* Complete payloads and pace frames until the handover (returns 1) or stop_at frames were sent */
 static int run_until(int stop_at, int request_at) {

@@ -32,6 +32,11 @@
 #define TX_PHY_DATA     0xFDE2u /* 16-bit, high byte first */
 #define TX_PHY_OP       0xFDE6u /* 0x10 = write */
 
+#define TX_MODE         0xFB03u /* bit 0 = DVI: no packets */
+#define TX_MODE_DVI     0x01u
+#define TX_MUTE         0xFB07u /* bit 1 = picture, bit 2 = audio (see blank_apply) */
+#define TX_MUTE_VIDEO   0x02u
+#define TX_MUTE_AUDIO   0x04u
 #define TX_PACKET_EN    0xFB0Eu /* bit 6 = AVI InfoFrame, bit 5 = audio InfoFrame, bit 2 = DRM */
 #define TX_PACKET       0xFB09u /* version, type, length */
 #define TX_PACKET_DATA  0xFB0Du /* checksum, then the payload, all written here */
@@ -39,14 +44,11 @@
                                    notes give it for the MS2131 / MS2131S */
 
 /* The DRM InfoFrame (CTA-861 type 0x87) the receiver got last. Seen on an MS2131: a KDE HDR
- * desktop filled it in and set RX_PKT_STS bit 30; both stay after HDR is switched off. */
+ * desktop filled it in and set RX_DRM_EVENT; both stay after HDR is switched off. */
 #define RX_DRM_HB       0xE4C0u /* version, length */
 #define RX_DRM_PB       0xE4C4u /* PB0 (checksum), PB1 (EOTF), PB2 .. PB26 */
-#define RX_PKT_STS      0xEF80u /* packet decoder interrupt status, bit 30 = DRM InfoFrame */
-#define RX_PKT_CLR      0xEF88u /* write 1 to clear */
-#define RX_EVT_STS      0xEFE0u /* receiver interrupt status, bit 6 = the TMDS clock changed */
-#define RX_EVT_CLR      0xEFE8u /* write 1 to clear */
-#define RX_EVT_CLK      0x40u
+#define RX_DRM_EVENT    0x40u   /* byte 3 of HDMI_PDEC_ISTS: one arrived */
+#define RX_CLK_EVENT    0x40u   /* byte 0 of HDMI_ISTS: the TMDS clock changed */
 #define CLK_QUIET_TICKS 5u      /* ~0.5 s without another change before the output restarts */
 #define DRM_LEN         26u
 #define DRM_TICKS       6u      /* ~0.6 s without one = the source stopped sending HDR */
@@ -98,8 +100,7 @@ static __xdata uint8_t  tx_drm[DRM_LEN + 1u]; /* PB0..PB26 of the last DRM InfoF
 static __xdata uint8_t  rx_drm_left; /* ticks the last DRM InfoFrame still counts */
 
 /*
- * Register sequences. From the order and the values the
- * stock firmware uses. Checked over HID on an MS2131: with the transmitter off and these
+ * Register sequences, in the order and with the values the stock firmware uses. Checked over HID on an MS2131: with the transmitter off and these
  * registers wiped, these sequences brought every one of them back to stock's value (1440p60).
  */
 static const __code regop_t init_table[] = {
@@ -200,10 +201,10 @@ static void send_infoframes(void) {
     tx_avi = XREG(HDMI_PDEC_AVI_HB + 2u);
     if (ver == 0u) {
         XREG(TX_PACKET_EN) &= (uint8_t)~0x60;
-        XREG(0xFB03) |= 0x01;
+        XREG(TX_MODE) |= TX_MODE_DVI;
         return;
     }
-    XREG(0xFB03) &= (uint8_t)~0x01;
+    XREG(TX_MODE) &= (uint8_t)~TX_MODE_DVI;
     packet_begin(0x40, 0x82, ver, 13u);
     XREG(TX_PACKET_DATA) = tx_avi;
     for (i = 0u; i < 13u; i++) XREG(TX_PACKET_DATA) = XREG(HDMI_PDEC_AVI_PB + i);
@@ -216,11 +217,8 @@ static void send_infoframes(void) {
 
 /* The receiver latches a flag when the TMDS clock changes, however briefly */
 static uint8_t rx_clk_event(void) {
-    if ((XREG(RX_EVT_STS) & RX_EVT_CLK) == 0u) return 0u;
-    XREG(RX_EVT_CLR) = RX_EVT_CLK;
-    XREG(RX_EVT_CLR + 1u) = 0u;
-    XREG(RX_EVT_CLR + 2u) = 0u;
-    XREG(RX_EVT_CLR + 3u) = 0u;                   /* the last byte writes the word */
+    if ((XREG(HDMI_ISTS) & RX_CLK_EVENT) == 0u) return 0u;
+    dwc_hdmi_write32(HDMI_ICLR, RX_CLK_EVENT);
     return 1u;
 }
 
@@ -257,7 +255,7 @@ static void out_tick(void) {
             hdmitx_dbg_out = OUT_OFF;
             hdmitx_dbg_resyncs++;
         } else if (XREG(HDMI_PDEC_AVI_HB) != 0u
-                   && (XREG(HDMI_PDEC_AVI_HB + 2u) != tx_avi || (XREG(0xFB03) & 0x01))) {
+                   && (XREG(HDMI_PDEC_AVI_HB + 2u) != tx_avi || (XREG(TX_MODE) & TX_MODE_DVI))) {
             send_infoframes(); /* changed, or the first one came after the start */
         }
         return;
@@ -286,18 +284,15 @@ static void out_tick(void) {
 static void drm_tick(void) {
     uint8_t i, v, sum, changed;
 
-    (void)XREG(RX_PKT_STS);                       /* byte 0 latches the word */
-    if (XREG(RX_PKT_STS + 3u) & 0x40u) {
-        XREG(RX_PKT_CLR) = 0u;
-        XREG(RX_PKT_CLR + 1u) = 0u;
-        XREG(RX_PKT_CLR + 2u) = 0u;
-        XREG(RX_PKT_CLR + 3u) = 0x40u;            /* the last byte writes the word */
+    (void)XREG(HDMI_PDEC_ISTS);                   /* byte 0 latches the word */
+    if (XREG(HDMI_PDEC_ISTS + 3u) & RX_DRM_EVENT) {
+        dwc_hdmi_write32(HDMI_PDEC_ICLR, (uint32_t)RX_DRM_EVENT << 24);
         rx_drm_left = DRM_TICKS;
     } else if (rx_drm_left != 0u) {
         rx_drm_left--;
     }
     if (hdmitx_dbg_out != OUT_ON) rx_drm_left = 0u;
-    if (rx_drm_left == 0u || (XREG(0xFB03) & 0x01)) {
+    if (rx_drm_left == 0u || (XREG(TX_MODE) & TX_MODE_DVI)) {
         XREG(TX_PACKET_EN) &= (uint8_t)~TX_PACKET_DRM; /* none, or a DVI output */
         return;
     }
@@ -356,10 +351,10 @@ static void hdr_off_now(void) {
 
 /* Blank: a solid colour on HDMI OUT in place of the picture. Live only: a card always boots with its
  * output showing. Colours are R, G, B: the output is always RGB here. The fill colour is what the
- * transmitter sends while its picture mute (0xFB07 bit 1) is set: the enable bit alone changes
+ * transmitter sends while its picture mute (TX_MUTE_VIDEO) is set: the enable bit alone changes
  * nothing, and the mute alone gives black (checked on an MS2131, Dell G2724D).
- * 0xFB07 bit 2 is taken to be the audio mute of HDMI OUT, which is NOT checked here: it is only
- * ever set together with bit 1, where the picture is gone anyway. */
+ * TX_MUTE_AUDIO is taken to be the audio mute of HDMI OUT, which is NOT checked here: it is only
+ * ever set together with the other, where the picture is gone anyway. */
 #define TX_FILL_RGB     0xFB10u /* 3 bytes */
 #define TX_FILL_EN      0xFB13u /* bit 0 */
 static __xdata uint8_t tx_blank;            /* 0 = off, 1 black, 2 white, 3 red, 4 green, 5 blue */
@@ -368,7 +363,7 @@ static const __code uint8_t fill_rgb[5][3] = {
     { 0x00, 0x00, 0x00 }, { 0xFF, 0xFF, 0xFF }, { 0xFF, 0x00, 0x00 }, { 0x00, 0xFF, 0x00 }, { 0x00, 0x00, 0xFF }
 };
 
-/* starting = 1 from the output start, as its last step: it releases the two mutes of 0xFB07 (either
+/* starting = 1 from the output start, as its last step: it releases the two mutes (either
  * bit set = black output), or keeps them set for a blank, so that a restart of the output never shows
  * a live frame in between. An output that is off or still powering up keeps its mutes as they are:
  * the start comes through here again. */
@@ -384,19 +379,15 @@ static void blank_apply(uint8_t starting) {
         XREG(TX_FILL_EN) &= (uint8_t)~0x01;
     }
     if (!starting && hdmitx_dbg_out != OUT_ON) return;
-    m = XREG(0xFB07) & (uint8_t)~0x06;
-    if (tx_blank) m |= tx_blank_mute ? 0x06 : 0x02;
-    XREG(0xFB07) = m;
+    m = XREG(TX_MUTE) & (uint8_t)~(TX_MUTE_VIDEO | TX_MUTE_AUDIO);
+    if (tx_blank) m |= tx_blank_mute ? (TX_MUTE_VIDEO | TX_MUTE_AUDIO) : TX_MUTE_VIDEO;
+    XREG(TX_MUTE) = m;
 }
 
 void hdmitx_set_blank(uint8_t colour, uint8_t mute) {
     tx_blank = (colour > 5u) ? 1u : colour;
     tx_blank_mute = (tx_blank && mute) ? 1u : 0u;
     blank_apply(0u);
-}
-
-uint8_t hdmitx_get_blank(void) {
-    return tx_blank;
 }
 
 void hdmitx_set_hdr(uint8_t on) {

@@ -2,8 +2,8 @@
 /*
  * open-ms2130-flash: write, verify and back up MS2130 / MS2131 / MS2130S firmware over USB.
  *
- * open-ms2130 has vendor requests that move whole flash pages (see ep0_vendor_request() in
- * src/usb_hid.c). Older versions, stock firmware and the mask ROM loaders only have the HID
+ * open-ms2130 has vendor requests that move whole flash pages (see hid_flash_request() in
+ * src/hid_cmd.c). Older versions, stock firmware and the mask ROM loaders only have the HID
  * protocol of ms213x_flash, 6 bytes per write and 8 per read. The tool uses whichever the card
  * answers. HID protocol facts: https://github.com/steve-m/ms213x_flash
  *
@@ -49,16 +49,8 @@
 #endif
 #endif
 #endif
+#include "host_common.h"
 
-#define VID         0x345F
-#define VID_ROM     0x534D      /* the mask ROM's own USB device, 534d:2130 */
-#define PID_ROM     0x2130
-#define PID_ROM_S   0x0001      /* that of an MS2130S: 345f:0001 */
-
-/* Is this the ROM loader of a card with that product ID? */
-static int is_rom_of(uint16_t pid, uint16_t v, uint16_t p) {
-    return pid == 0x2132 ? v == VID && p == PID_ROM_S : v == VID_ROM && p == PID_ROM;
-}
 #define HEADER_LEN  0x30u
 #define PAGE        256u
 #define FLASH_LEN   0x10000u    /* MS2130 / MS2131: the image and the MS2131's serial number */
@@ -73,6 +65,11 @@ static int is_rom_of(uint16_t pid, uint16_t v, uint16_t p) {
 #define REQ_STATUS  4
 #define ST_DONE     2
 
+#define OP_READ_SFR    0xC5     /* the HID protocol: more of it in host_common.h */
+#define OP_WRITE_SFR   0xC6
+#define OP_FLASH_WRITE 0xF8
+#define OP_FLASH_ERASE 0xFE
+
 #define TIMEOUT       2000
 #define ERASE_TIMEOUT 15000     /* the ROM erases the whole chip before it answers */
 
@@ -81,9 +78,9 @@ static int is_rom_of(uint16_t pid, uint16_t v, uint16_t p) {
 
 struct board { uint16_t pid; uint8_t s; const char *name; };
 static const struct board boards[] = {
-    { 0x2130, 0, "MS2130" },
-    { 0x2131, 0, "MS2131" },
-    { 0x2132, 1, "MS2130S" },
+    { PID_MS2130, 0, "MS2130" },
+    { PID_MS2131, 0, "MS2131" },
+    { PID_MS2130S, 1, "MS2130S" },
 };
 #define NBOARDS (sizeof boards / sizeof *boards)
 
@@ -122,8 +119,6 @@ static double now(void) {
     return (double)t.QuadPart / (double)f.QuadPart;
 }
 
-static void pause_ms(unsigned ms) { Sleep(ms); }
-
 /* A new file only: "x" in the mode is not known to every Windows C library */
 static FILE *create_new(const char *name) {
     int fd = _open(name, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
@@ -134,10 +129,6 @@ static double now(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
-}
-
-static void pause_ms(unsigned ms) {
-    nanosleep(&(struct timespec){ .tv_nsec = (long)ms * 1000000 }, NULL);
 }
 
 static FILE *create_new(const char *name) { return fopen(name, "wbx"); }
@@ -153,10 +144,17 @@ static void progress(const char *what, unsigned done, unsigned total) {
 
 /* --- device --- */
 
+#ifndef FLASH_SIM_HIDCLASS
+/* Not exactly one card */
+static void tell_count(int count) {
+    fprintf(stderr, count ? "Several cards match. Choose one with -s SERIAL.\n" : "No matching card or ROM loader found\n");
+}
+#endif
+
 static int find_card(uint16_t vid, uint16_t pid, struct card *c) {
     c->board = vid == VID ? board_by_pid(pid) : NULL;
     c->s = c->board ? c->board->s : vid == VID;
-    return c->board || (vid == VID && pid == 0x0001) || (vid == 0x534D && pid == 0x2130);
+    return c->board || is_rom_of(PID_MS2130S, vid, pid) || is_rom_of(PID_MS2130, vid, pid);
 }
 
 /*
@@ -208,73 +206,25 @@ static void host_awake(void);
 static int scan_cards(uint16_t pid, int *roms);
 #else
 
-#ifndef IOCTL_HID_GET_FEATURE /* hidclass.h, not always installed with the user-mode headers */
-#define IOCTL_HID_GET_FEATURE CTL_CODE(FILE_DEVICE_KEYBOARD, 100, METHOD_OUT_DIRECT, FILE_ANY_ACCESS)
-#define IOCTL_HID_SET_FEATURE CTL_CODE(FILE_DEVICE_KEYBOARD, 100, METHOD_IN_DIRECT, FILE_ANY_ACCESS)
-#endif
 
 static HANDLE devh = INVALID_HANDLE_VALUE;
-static HANDLE device_mutex;
+static HANDLE device_mutex;     /* the lock that open-ms2130-ctl and llmon take for each command: held from open_card to close_card */
 static int claimed;
 
 static int usb_init(void) { return 0; }
 
 static const char *usb_strerror(int r) {
-    static char msg[256];
     if (r == ERR_IO) return "the reply has the wrong length";
     if (r == ERR_BUSY) return "another open-ms2130 program is using the card. Wait until it is done, or close it";
     if (r == ERR_UNSUPPORTED) return "the Windows HID driver has no vendor requests";
     if (-r == ERROR_SHARING_VIOLATION)
         return "another program has the card's HID interface open (llmon's settings window, open-ms2130-ctl watch,"
                " ms2130_reg?). Close it and try again";
-    DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, (DWORD)-r,
-                             0, msg, sizeof msg, NULL);
-    while (n && (msg[n - 1] == '\n' || msg[n - 1] == '\r' || msg[n - 1] == '.')) msg[--n] = 0;
-    if (!n) snprintf(msg, sizeof msg, "Windows error %d", -r);
-    return msg;
+    return windows_error(r);
 }
 
-static int last_error(void) {
-    DWORD e = GetLastError();
-    return -(int)(e ? e : ERROR_GEN_FAILURE);
-}
-
-/* One feature report with a timeout: the handle is overlapped, so a card that stops answering
- * can't hang the tool (HidD_SetFeature / HidD_GetFeature would block without limit). */
 static int os_feature(int get, uint8_t *report, unsigned len, unsigned timeout) {
-    OVERLAPPED ov;
-    DWORD got = 0, err = 0;
-    memset(&ov, 0, sizeof ov);
-    if (!(ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL))) return last_error();
-    BOOL ok = get ? DeviceIoControl(devh, IOCTL_HID_GET_FEATURE, report, len, report, len, &got, &ov)
-                  : DeviceIoControl(devh, IOCTL_HID_SET_FEATURE, report, len, NULL, 0, &got, &ov);
-    if (!ok && (err = GetLastError()) == ERROR_IO_PENDING) {
-        if (WaitForSingleObject(ov.hEvent, timeout) != WAIT_OBJECT_0) {
-            CancelIoEx(devh, &ov);
-            GetOverlappedResult(devh, &ov, &got, TRUE); /* the buffer is ours again only after this */
-            err = ERROR_TIMEOUT;
-        } else err = GetOverlappedResult(devh, &ov, &got, FALSE) ? 0 : GetLastError();
-    }
-    CloseHandle(ov.hEvent);
-    return err ? -(int)err : 0;
-}
-
-/* The lock that open-ms2130-ctl and llmon take for each command, see docs/DEVELOPMENT.md.
- * Held here from open_card to close_card. */
-static HANDLE open_mutex(const wchar_t *path) {
-    uint64_t hash = UINT64_C(14695981039346656037);
-    char name[64];
-    for (; *path; ++path) {
-        wchar_t c = *path;
-        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-        hash = (hash ^ c) * UINT64_C(1099511628211);
-    }
-    snprintf(name, sizeof name, "Local\\open-ms2130-hid-%016llx", (unsigned long long)hash);
-    return CreateMutexA(NULL, FALSE, name);
-}
-
-static void utf8_of(const wchar_t *w, char *out, int n) {
-    if (!WideCharToMultiByte(CP_UTF8, 0, w, -1, out, n, NULL, NULL)) out[0] = 0;
+    return feature_ioctl(devh, get, report, len, timeout);
 }
 
 /* The length and ID of the feature report of the HID collection behind h. 0 = the collection
@@ -347,83 +297,25 @@ static int card_gone(int r) {
     return r < 0 && -r != ERROR_TIMEOUT && -r != ERROR_SEM_TIMEOUT && -r != ERROR_OPERATION_ABORTED;
 }
 
-/* Opens nothing for reports, so it also works while this program holds the card. An interface
- * that does not answer is in neither number: Windows may still be setting the card up, and
- * the caller asks again. */
-static int scan_cards(uint16_t pid, int *roms) {
-    GUID guid;
-    SP_DEVICE_INTERFACE_DATA ifd = { .cbSize = sizeof ifd };
-    int same = 0;
-    *roms = listed = 0;
-    HidD_GetHidGuid(&guid);
-    HDEVINFO set = SetupDiGetClassDevsW(&guid, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-    if (set == INVALID_HANDLE_VALUE) return -1;
-    for (DWORD i = 0;; i++) {
-        SP_DEVICE_INTERFACE_DETAIL_DATA_W *d;
-        HIDD_ATTRIBUTES a = { .Size = sizeof a };
-        wchar_t w[128];
-        char sn[64] = "";
-        DWORD need = 0;
-        if (!SetupDiEnumDeviceInterfaces(set, NULL, &guid, i, &ifd)) {
-            if (GetLastError() != ERROR_NO_MORE_ITEMS) same = -1;
-            break;
-        }
-        SetupDiGetDeviceInterfaceDetailW(set, &ifd, NULL, 0, &need, NULL);
-        if (!need || !(d = malloc(need))) { same = -1; break; }
-        d->cbSize = sizeof *d;
-        if (!SetupDiGetDeviceInterfaceDetailW(set, &ifd, d, need, NULL, NULL)) { free(d); same = -1; break; }
-        HANDLE h = CreateFileW(d->DevicePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-        free(d);
-        if (h == INVALID_HANDLE_VALUE) continue;
-        if (!HidD_GetAttributes(h, &a)) {
-            /* not answering */
-        } else if (is_rom_of(pid, a.VendorID, a.ProductID)) {
-            ++*roms;
-        } else if (a.VendorID == VID && a.ProductID == pid) {
-            listed++;
-            /* The string comes from the card itself, so a card that has one and is not ready
-             * to give it does not count yet */
-            if (HidD_GetSerialNumberString(h, w, sizeof w)) utf8_of(w, sn, sizeof sn);
-            if (!strcmp(sn, card_sn)) same++;
-        }
-        CloseHandle(h);
-    }
-    SetupDiDestroyDeviceInfoList(set);
-    return same;
-}
-
 /* All from one listing, and a listing that fails opens nothing. The card is then opened
  * without sharing: no other program can send it reports until close_card. */
 static int open_card(const char *serial) {
     GUID guid;
-    SP_DEVICE_INTERFACE_DATA ifd = { .cbSize = sizeof ifd };
-    SP_DEVICE_INTERFACE_DETAIL_DATA_W *pick = NULL;
+    SP_DEVICE_INTERFACE_DETAIL_DATA_W *d, *pick = NULL;
     int count = 0, err = 0, unsure = 0;
-    HidD_GetHidGuid(&guid);
-    HDEVINFO set = SetupDiGetClassDevsW(&guid, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    HDEVINFO set = list_hid(&guid);
     if (set == INVALID_HANDLE_VALUE) {
         fprintf(stderr, "Cannot list HID devices: %s\n", usb_strerror(last_error()));
         return -1;
     }
-    for (DWORD i = 0;; i++) {
-        SP_DEVICE_INTERFACE_DETAIL_DATA_W *d;
+    for (DWORD i = 0; (err = next_hid(set, &guid, i, &d)) == 1; i++) {
         HIDD_ATTRIBUTES a = { .Size = sizeof a };
         struct card c;
         wchar_t w[128];
         char mf[64] = "", name[64] = "", sn[64] = "";
         uint8_t id = 0;
         int len;
-        DWORD need = 0;
-        if (!SetupDiEnumDeviceInterfaces(set, NULL, &guid, i, &ifd)) {
-            if (GetLastError() != ERROR_NO_MORE_ITEMS) err = last_error();
-            break;
-        }
-        SetupDiGetDeviceInterfaceDetailW(set, &ifd, NULL, 0, &need, NULL);
-        if (!need || !(d = malloc(need))) { err = need ? -(int)ERROR_NOT_ENOUGH_MEMORY : last_error(); break; }
-        d->cbSize = sizeof *d;
-        if (!SetupDiGetDeviceInterfaceDetailW(set, &ifd, d, need, NULL, NULL)) { err = last_error(); free(d); break; }
-        /* No access rights: enough for the attribute and string queries, and never refused */
-        HANDLE h = CreateFileW(d->DevicePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        HANDLE h = query_hid(d->DevicePath);
         if (h == INVALID_HANDLE_VALUE || !HidD_GetAttributes(h, &a)) {
             /* Not answering. If its path says it is a card, it must not be left out of the
              * count: another card would then look like the only one. */
@@ -455,12 +347,12 @@ static int open_card(const char *serial) {
         pick = d;
         card = c;
         memcpy(card_sn, sn, sizeof card_sn);
-        card_open_fw = !strcmp(mf, "open-ms2130");
+        card_open_fw = !strcmp(mf, FW_MANUFACTURER);
         feat_id = id;
         feat_len = (unsigned)len;
     }
     SetupDiDestroyDeviceInfoList(set);
-    if (err) {
+    if (err < 0) {
         fprintf(stderr, "Cannot list HID devices: %s\n", usb_strerror(err));
         free(pick);
         return -1;
@@ -475,19 +367,15 @@ static int open_card(const char *serial) {
         return -1;
     }
     if (count != 1) {
-        fprintf(stderr, count ? "Several cards match. Choose one with -s SERIAL.\n" : "No matching card or ROM loader found\n");
+        tell_count(count);
         free(pick);
         return -1;
     }
+    err = 0;
     devh = CreateFileW(pick->DevicePath, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
     if (devh == INVALID_HANDLE_VALUE) err = last_error();
     else if (!(device_mutex = open_mutex(pick->DevicePath))) err = last_error();
-    else {
-        DWORD r = WaitForSingleObject(device_mutex, 3000);
-        if (r == WAIT_TIMEOUT) err = ERR_BUSY;
-        else if (r == WAIT_FAILED) err = last_error();
-        else claimed = 1;       /* WAIT_ABANDONED also grants ownership */
-    }
+    else if (!(err = lock_device(device_mutex, ERR_BUSY))) claimed = 1;
     free(pick);
     if (err) {
         fprintf(stderr, "Cannot open the card's HID interface: %s\n", usb_strerror(err));
@@ -574,6 +462,10 @@ static int open_card(const char *serial) {
     libusb_device_handle *found = NULL;
     int count = 0, unsure = 0;
     ssize_t n = libusb_get_device_list(NULL, &list);
+    if (n < 0) {
+        fprintf(stderr, "Cannot list USB devices: %s\n", usb_strerror((int)n));
+        return -1;
+    }
     for (ssize_t i = 0; i < n; i++) {
         struct libusb_device_descriptor dd;
         libusb_device_handle *h;
@@ -604,7 +496,7 @@ static int open_card(const char *serial) {
         memcpy(card_sn, sn, sizeof card_sn);
         iface = find_hid(list[i]);
     }
-    if (n >= 0) libusb_free_device_list(list, 1);
+    libusb_free_device_list(list, 1);
     if (unsure) {
         fprintf(stderr, "So it is not certain which card would be used. Nothing was opened.\n"
                         "Unplug the other cards or replug this one.\n");
@@ -612,7 +504,7 @@ static int open_card(const char *serial) {
         return -1;
     }
     if (count != 1) {
-        fprintf(stderr, count ? "Several cards match. Choose one with -s SERIAL.\n" : "No matching card or ROM loader found\n");
+        tell_count(count);
         if (found) libusb_close(found);
         return -1;
     }
@@ -629,21 +521,9 @@ static void release_card(void) {
     devh = NULL;
 }
 
-/*
- * Linux: keep the USB controller of the open card awake until this program ends. With nothing
- * else on it, a controller powers down the moment a restarting card leaves, and some then miss its
- * return: the card runs the new firmware, but the PC does not list it until a replug (seen on a
- * laptop's USB-C port, about 1 restart in 10; never behind a hub). An open file on the bus's root
- * hub is enough to keep it awake, and reading it needs no rights. Without it all is as before.
- */
+/* See keep_bus_awake() */
 static void host_awake(void) {
-#ifdef __linux__
-    static int fd = -1;
-    char path[32];
-    if (fd >= 0 || !devh) return;
-    snprintf(path, sizeof(path), "/dev/bus/usb/%03u/001", (unsigned)libusb_get_bus_number(libusb_get_device(devh)));
-    fd = open(path, O_RDONLY | O_CLOEXEC);
-#endif
+    if (devh) keep_bus_awake(libusb_get_bus_number(libusb_get_device(devh)));
 }
 
 static void close_card(void) {
@@ -653,33 +533,10 @@ static void close_card(void) {
 
 static int card_gone(int r) { return r == LIBUSB_ERROR_NO_DEVICE; }
 
-static int scan_cards(uint16_t pid, int *roms) {
-    libusb_device **list;
-    int same = 0;
-    /* Without hotplug events (e.g. in a container), the original context can keep
-       listing the disconnected device. A new context enumerates the current bus. */
-    libusb_context *ctx = NULL;
-    *roms = listed = 0;
-    if (libusb_init(&ctx) < 0) return -1;
-    ssize_t n = libusb_get_device_list(ctx, &list);
-    for (ssize_t i = 0; i < n; i++) {
-        struct libusb_device_descriptor dd;
-        libusb_device_handle *h;
-        char sn[64] = "";
-        if (libusb_get_device_descriptor(list[i], &dd)) continue;
-        if (is_rom_of(pid, dd.idVendor, dd.idProduct)) { ++*roms; continue; }
-        if (dd.idVendor != VID || dd.idProduct != pid) continue;
-        listed++;
-        if (libusb_open(list[i], &h)) continue;
-        if (dd.iSerialNumber) libusb_get_string_descriptor_ascii(h, dd.iSerialNumber, (unsigned char *)sn, sizeof sn);
-        libusb_close(h);
-        if (!strcmp(sn, card_sn)) same++;
-    }
-    if (n >= 0) libusb_free_device_list(list, 1);
-    libusb_exit(ctx);
-    return n < 0 ? -1 : same;
-}
+#endif
 
+#ifndef FLASH_SIM_HIDCLASS
+static int scan_cards(uint16_t pid, int *roms) { return count_cards(pid, card_sn, 0, &listed, roms); }
 #endif
 
 static int fail(const char *what, int r) {
@@ -701,14 +558,18 @@ static int page_blank(const uint8_t *p) {
     return 1;
 }
 
+static unsigned pages_of(unsigned len) { return (len + PAGE - 1u) / PAGE; }
+
+/* The page to write as the n-th of all. The header goes last, so that a replug after a break starts the ROM loader and
+ * not half an image. An MS2130S wants the pages in order and does this by itself. */
+static unsigned nth_page(unsigned n, unsigned pages) { return card.s ? n - 1u : n % pages; }
+
 static int fast_write(uint8_t *img, unsigned len, uint16_t pid) {
-    unsigned pages = (len + PAGE - 1u) / PAGE;
+    unsigned pages = pages_of(len);
     int r = vendor(DIR_OUT, REQ_BEGIN, pid, NULL, 0, ERASE_TIMEOUT);
     if (r < 0) return fail("Starting the update", r);
     for (unsigned n = 1; n <= pages; n++) {
-        /* The header goes last, so that a replug after a break starts the ROM loader and not
-         * half an image. An MS2130S wants the pages in order and does this by itself. */
-        unsigned p = card.s ? n - 1u : n % pages;
+        unsigned p = nth_page(n, pages);
         if (card.s || !page_blank(img + p * PAGE)) {
             r = vendor(DIR_OUT, REQ_WRITE, (uint16_t)p, img + p * PAGE, PAGE, TIMEOUT);
             if (r != (int)PAGE) {
@@ -726,7 +587,7 @@ static int fast_write(uint8_t *img, unsigned len, uint16_t pid) {
 }
 
 static int fast_read(uint8_t *buf, unsigned len) {
-    len = (len + PAGE - 1u) / PAGE * PAGE;
+    len = pages_of(len) * PAGE;
     for (unsigned off = 0; off < len;) {
         unsigned n = len - off;
         if (n > READ_MAX) n = READ_MAX;
@@ -742,18 +603,18 @@ static int fast_read(uint8_t *buf, unsigned len) {
 
 static int sfr_mod(uint8_t sfr, uint8_t clear, uint8_t set) {
     uint8_t v[8];
-    int r = hid_set((uint8_t[8]){ 0xC5, sfr }, TIMEOUT);
+    int r = hid_set((uint8_t[8]){ OP_READ_SFR, sfr }, TIMEOUT);
     if (!r) r = hid_get(v);
-    if (!r) r = hid_set((uint8_t[8]){ 0xC6, sfr, (uint8_t)((v[2] & ~clear) | set) }, TIMEOUT);
+    if (!r) r = hid_set((uint8_t[8]){ OP_WRITE_SFR, sfr, (uint8_t)((v[2] & ~clear) | set) }, TIMEOUT);
     return r;
 }
 
 /* Hand the flash pins to the SPI controller, in the order ms213x_flash uses */
 static int hid_setup(void) {
-    int r = hid_set((uint8_t[8]){ 0xB6, 0xF0, 0x1F, 0x00 }, TIMEOUT);
+    int r = hid_set((uint8_t[8]){ OP_WRITE_XDATA, 0xF0, 0x1F, 0x00 }, TIMEOUT);
     if (!r) r = sfr_mod(0xB0, 0x1C, 0x20);
     if (!r) r = sfr_mod(0xA0, 0x00, 0x1C);
-    if (!r) r = hid_set((uint8_t[8]){ 0xB6, 0xF0, 0x1F, 0x10 }, TIMEOUT);
+    if (!r) r = hid_set((uint8_t[8]){ OP_WRITE_XDATA, 0xF0, 0x1F, 0x10 }, TIMEOUT);
     return r ? fail("Setting up the flash pins", r) : 0;
 }
 
@@ -762,11 +623,11 @@ static int hid_page_cmd(uint8_t op, unsigned page) {
 }
 
 static int hid_read(uint8_t *buf, unsigned addr, unsigned len) {
-    unsigned pages = (len + PAGE - 1u) / PAGE;
+    unsigned pages = pages_of(len);
     for (unsigned p = 0; p < pages; p++) {
-        int r = hid_page_cmd(0xF7, addr / PAGE + p);
+        int r = hid_page_cmd(OP_FLASH_READ, addr / PAGE + p);
         for (unsigned off = 0; !r && off < PAGE; off += 8) {
-            r = hid_set((uint8_t[8]){ 0xF7, 0, 0, 0, 0, 0, (uint8_t)off }, TIMEOUT);
+            r = hid_set((uint8_t[8]){ OP_FLASH_READ, 0, 0, 0, 0, 0, (uint8_t)off }, TIMEOUT);
             if (!r) r = hid_get(buf + p * PAGE + off);
         }
         if (r) return fail("Reading", r);
@@ -780,8 +641,8 @@ static int hid_read(uint8_t *buf, unsigned addr, unsigned len) {
 static int hid_check(void) {
     static const uint8_t none[8] = { 0 };
     uint8_t v[8];
-    int r = hid_page_cmd(0xF7, 0);
-    if (!r) r = hid_set((uint8_t[8]){ 0xF7 }, TIMEOUT);
+    int r = hid_page_cmd(OP_FLASH_READ, 0);
+    if (!r) r = hid_set((uint8_t[8]){ OP_FLASH_READ }, TIMEOUT);
     if (!r) r = hid_get(v);
     if (r) return fail("Reading", r);
     if (memcmp(v, none, 8)) return 0;
@@ -804,24 +665,23 @@ static int hid_wait_erased(void) {
             if (hid_read(page, last * PAGE, PAGE)) return -1;
             if (page_blank(page)) return 0;
         }
-        pause_ms(50);
+        sleep_ms(50);
     } while (now() < deadline);
     fprintf(stderr, "Timed out waiting for the flash to erase\n");
     return -1;
 }
 
 static int hid_write(uint8_t *img, unsigned len) {
-    unsigned pages = (len + PAGE - 1u) / PAGE;
-    int r = hid_set((uint8_t[8]){ 0xFE }, ERASE_TIMEOUT);
+    unsigned pages = pages_of(len);
+    int r = hid_set((uint8_t[8]){ OP_FLASH_ERASE }, ERASE_TIMEOUT);
     if (r) return fail("Erasing", r);
     if (hid_wait_erased()) return -1;
     for (unsigned n = 1; n <= pages; n++) {
-        /* Keep the S protocol sequential. On other cards commit the header last. */
-        unsigned p = card.s ? n - 1u : n % pages;
+        unsigned p = nth_page(n, pages);
         if (!card.s && page_blank(img + p * PAGE)) continue;
-        r = hid_page_cmd(0xF8, p);
+        r = hid_page_cmd(OP_FLASH_WRITE, p);
         for (unsigned off = 0; !r && off < PAGE; off += 6) {
-            uint8_t cmd[8] = { 0xF8, 0 };
+            uint8_t cmd[8] = { OP_FLASH_WRITE, 0 };
             memcpy(cmd + 2, img + p * PAGE + off, PAGE - off < 6 ? PAGE - off : 6);
             r = hid_set(cmd, TIMEOUT);
         }
@@ -936,10 +796,6 @@ static int keep_serial(struct image *m, int fast) {
 /* --- starting the new image without a replug --- */
 
 #define CATCH_ADDR   0xF6E3u    /* CODE address of the hand-over catch, src/reload_catch.c */
-#define STEP_MS      100
-#define LEAVE_STEPS  30         /* each up to STEP_TIMEOUT longer while the card is silent */
-#define BACK_STEPS   100        /* 10 s */
-#define STEP_TIMEOUT 300
 static const uint8_t catch_code[8] = { 0x90, 0xFF, 0xFF, 0x74, 0x01, 0xF0, 0x80, 0xFE };
 
 /* The reload ends in a card that hangs until a replug when the image it loads has other bytes
@@ -949,6 +805,12 @@ static int image_has_catch(const struct image *m) {
     unsigned n = image_len(m->d, m->len, m->s);
     return !m->s && n >= HEADER_LEN + CATCH_ADDR + sizeof catch_code + 4u
         && !memcmp(m->d + HEADER_LEN + CATCH_ADDR, catch_code, sizeof catch_code);
+}
+
+static int not_back(void) {
+    printf("The card did not come back within %d s. Unplug and replug it to start the new firmware.\n",
+           BACK_STEPS * STEP_MS / 1000);
+    return -1;
 }
 
 /*
@@ -971,24 +833,22 @@ static int start_image(const struct image *m, uint16_t pid) {
     uint8_t v[8];
     int same_before, same, roms_before, roms, left = !LEFT_BY_LISTING, r = 0;
 
-    const int s = pid == 0x2132;
+    const int s = pid == PID_MS2130S;
 
     if (!card.board || card.board->pid != pid || (!s && !image_has_catch(m))
         || !(HID_ONLY ? card_open_fw : fast_state() >= 0)) return 1;
-    if (hid_set((uint8_t[8]){ 0xA1, 4 }, TIMEOUT) || hid_get(v) || v[0] != 0xA1 || v[1] != 4 || v[2] < 19 || !(v[6] & 0x04))
+    if (hid_set((uint8_t[8]){ OP_STATUS, 4 }, TIMEOUT) || hid_get(v) || v[0] != OP_STATUS || v[1] != 4 || v[2] < PROTO_RELOAD || !(v[6] & BUILD_RELOAD))
         return 1;
     if ((same_before = scan_cards(pid, &roms_before)) < 0) return 1;
     if (!same_before) same_before = 1;
     host_awake();
-    if (hid_set((uint8_t[8]){ 0xA4, 1, 'L', 'D' }, TIMEOUT) || hid_get(v) || v[0] != 0xA4 || v[1] != 1 || v[2] != 0)
+    if (hid_set((uint8_t[8]){ OP_RELOAD, 1, 'L', 'D' }, TIMEOUT) || hid_get(v) || v[0] != OP_RELOAD || v[1] != 1 || v[2] != 0)
         return 1;
-    /* An MS2130S ends its streams first and leaves up to 0.8 s later. Don't ask before that: over USB 3.0
-     * a PC with a request in progress takes 5 s to notice that the card has gone */
-    if (s) pause_ms(1000);
+    if (s) sleep_ms(S_LEAVE_MS);
     /* It leaves once it has answered: silent while the loader reads the flash, then off USB */
     for (int i = 0; i < LEAVE_STEPS && !card_gone(r); i++) {
-        pause_ms(STEP_MS);
-        r = hid_set((uint8_t[8]){ 0xA1, 0 }, STEP_TIMEOUT);
+        sleep_ms(STEP_MS);
+        r = hid_set((uint8_t[8]){ OP_STATUS, 0 }, STEP_TIMEOUT);
     }
     if (!card_gone(r)) {
         puts(r ? "The card stopped answering but did not leave USB." : "The card did not restart.");
@@ -1002,19 +862,17 @@ static int start_image(const struct image *m, uint16_t pid) {
             if (roms > roms_before) {
                 printf("The card came back as the ROM loader (%s): its loader did not accept the image.\n"
                        "Run this again with -b %s. No replug is needed for that.\n", s ? "345f:0001" : "534d:2130",
-                       s ? "ms2130s" : pid == 0x2131 ? "ms2131" : "ms2130");
+                       board_arg(pid));
                 return -1;
             }
         }
-        pause_ms(STEP_MS);
+        sleep_ms(STEP_MS);
     }
     if (!left) {
         puts("The card stopped answering, but it did not leave the list of USB devices.");
         return 1;
     }
-    printf("The card did not come back within %d s. Unplug and replug it to start the new firmware.\n",
-           BACK_STEPS * STEP_MS / 1000);
-    return -1;
+    return not_back();
 }
 
 /*
@@ -1026,23 +884,21 @@ static int start_image(const struct image *m, uint16_t pid) {
 static int start_from_rom(void) {
     int roms_before, roms, before, left = 0;
 
-    if (scan_cards(0x2132, &roms_before) < 0 || roms_before < 1) return 1;
+    if (scan_cards(PID_MS2130S, &roms_before) < 0 || roms_before < 1) return 1;
     before = listed;
     host_awake();
-    if (hid_set((uint8_t[8]){ 0xC6, 0xFA, 0 }, TIMEOUT)) return 1;
-    (void)hid_set((uint8_t[8]){ 0xC6, 0xFE, 1 }, STEP_TIMEOUT);     /* no answer: the reset comes first */
+    if (hid_set((uint8_t[8]){ OP_WRITE_SFR, 0xFA, 0 }, TIMEOUT)) return 1;
+    (void)hid_set((uint8_t[8]){ OP_WRITE_SFR, 0xFE, 1 }, STEP_TIMEOUT);     /* no answer: the reset comes first */
     release_card();
     for (int i = 0; i < BACK_STEPS; i++) {
-        if (scan_cards(0x2132, &roms) >= 0) {
+        if (scan_cards(PID_MS2130S, &roms) >= 0) {
             if (roms < roms_before) left = 1;
             if (left && listed > before) return 0;
         }
-        pause_ms(STEP_MS);
+        sleep_ms(STEP_MS);
     }
     if (!left) return 1;
-    printf("The card did not come back within %d s. Unplug and replug it to start the new firmware.\n",
-           BACK_STEPS * STEP_MS / 1000);
-    return -1;
+    return not_back();
 }
 
 static void usage(void) {
@@ -1094,7 +950,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "Using the %s protocol\n", fast ? "fast" : "slow HID");
     if (!fast && hid_setup()) goto done;
     if (HID_ONLY && hid_check()) goto done;
-    if (!out && !verify_only && target->pid == 0x2131 && keep_serial(&img, fast)) goto done;
+    if (!out && !verify_only && target->pid == PID_MS2131 && keep_serial(&img, fast)) goto done;
     len = !out ? img.len : card.s ? S_IMAGE_LEN : FLASH_LEN;
 
     t0 = now();
@@ -1125,7 +981,7 @@ int main(int argc, char **argv) {
                 else if (started > 0) puts("Unplug and replug the card to start it");
                 else r = 1;
             }
-        } else if (target->pid == 0x2131 && i >= SERIAL_ADDR && i < SERIAL_ADDR + 8)
+        } else if (target->pid == PID_MS2131 && i >= SERIAL_ADDR && i < SERIAL_ADDR + 8)
             puts("DIFFERENT: MS2131 serial number");
         else printf("DIFFERENT at 0x%05x: flash %02x, image %02x\n", i, got[i], img.d[i]);
     }

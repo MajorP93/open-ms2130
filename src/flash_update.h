@@ -4,6 +4,11 @@
 
 #include <stdint.h>
 
+/* The image in the flash: a header, then the code. The mask ROM only boots an image that starts with the magic */
+#define FLASH_HEADER_LEN 0x30u
+#define FLASH_MAGIC0     0x3Cu
+#define FLASH_MAGIC1     0xC3u
+
 /* MS2130S only: trial boot and HID firmware update (docs/MS2130S.md) */
 void flash_trial_clear_header(uint8_t restart);     /* before USB. 0 at power-up */
 void flash_trial_tick(uint8_t configured);          /* ~10 Hz */
@@ -21,7 +26,7 @@ void flash_update_abort(void);                      /* USB reset */
 /* A completed HID 0xF8 write. May change the first two bytes of buf. */
 void flash_update_page(uint32_t addr, __xdata uint8_t *buf, uint16_t len, uint8_t fast);
 
-/* Progress for the fast flash requests in usb_hid.c */
+/* Progress for the fast flash requests in hid_cmd.c */
 #define FLASH_UPDATE_IDLE   0u
 #define FLASH_UPDATE_ACTIVE 1u
 #define FLASH_UPDATE_DONE   2u /* whole image written, header valid */

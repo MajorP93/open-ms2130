@@ -60,7 +60,11 @@ uint16_t hdmirx_get_input_htot(void);
 uint16_t hdmirx_get_input_vtot(void);
 /* 1 when locked with a size hdmirx_get_input_size() rejects for ~0.5 s, or without frames (OUT OF RANGE) */
 uint8_t  hdmirx_input_unsupported(void);
+#ifdef BOARD_MS2130S
+#define hdmi_dbg_no_frames 0u   /* it takes HDMI 2.0 */
+#else
 extern __xdata uint8_t hdmi_dbg_no_frames; /* 1 = a TMDS clock but no frames (e.g. a source above 340 MHz) */
+#endif
 
 /* Returns last detected CEA-861 AVI color space (HDMI_CS_RGB / YCBCR422 / YCBCR444 / YCBCR420) */
 uint8_t hdmirx_get_colorspace(void);
@@ -73,7 +77,10 @@ extern __xdata uint8_t hdmi_dbg_stalls;  /* relocks because the InfoFrames stopp
 
 /* Returns measured HDMI input frame period in 24 MHz ticks (0 if unavailable) */
 uint32_t hdmirx_get_frame_ticks(void);
-uint32_t hdmirx_get_frame_ticks_now(void);  /* the last frame, 24 MHz ticks (0 = none) */
+uint32_t hdmirx_get_frame_ticks_now(void);  /* the last frame, 24 MHz ticks (0 = none, or outside these limits) */
+#define HDMI_FRAME_TICKS_MIN 100000uL    /* 240 Hz */
+#define HDMI_FRAME_TICKS_MAX 1200000uL   /* 20 Hz */
+#define HDMI_CLK_RAW_MIN     800u        /* a TMDS clock count (375 / 64 kHz each) has to be above this: 4.7 MHz */
 
 /* Telemetry (values from the last ~10 Hz poll): +5V present, CKM clock stable, and the
  * raw CKM TMDS rate count (TMDS clock kHz = raw * 375 / 64) */

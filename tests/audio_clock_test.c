@@ -2,15 +2,10 @@
 /* Host test for the clock code in src/audio.c: a source, the device's divider and the USB host run at
  * their own rates, and the FIFO levels between them are followed exactly */
 #include <math.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#define TEST_SFRS
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
-#define MS2130_REGS_H /* SFR declarations only SDCC understands */
 #define AUDIO_TEST
-#define __reentrant
 
 static uint8_t regs[0x10001];
 /* While wlog_on: every register access in order, with the value it left behind (reads too) */
@@ -24,28 +19,7 @@ static void wlog_add(uint16_t a) {
 static uint8_t *xreg_at(uint16_t a) { if (wlog_on) wlog_add(a); return &regs[a]; }
 #define XREG(a)   (*xreg_at(a))
 #define XREG16(a) (*(uint16_t *)(void *)&regs[(a)])
-#define REG_AUD_GAIN 0xF0A3u
-#define REG_ASRC_CTRL 0xF841u
-#define REG_ASRC_IN_RATE 0xF842u
-#define REG_ASRC_OUT_RATE 0xF845u
-#define REG_AUD_PKT_CTRL 0xF100u
-#define REG_PKT_EVT_BASE_L 0xF10Cu
-#define REG_AUD_PKT_BASE_L 0xF102u
-#define REG_AUD_PKT_SIZE_L 0xF104u
-#define REG_AUD_PKT_LEN_L 0xF106u
-#define REG_AUD_PKT_TRB_L 0xF108u
-#define AUD_PKT_STOP 0u
-#define AUD_PKT_RUN 5u
-#define HDMI_PDEC_ACR_CTS 0xE390u
-#define HDMI_PDEC_ACR_N 0xE394u
-#define HDMI_CKM_RESULT 0xE09Cu
-#define HDMI_AUD_MUTE_CTRL 0xE260u
-#define HDMI_AUD_MUTE_MASK 0x7FEuL
-#define HDMI_AUD_FIFO_CTRL 0xE240u
-#define HDMI_AUD_FIFO_FILL 0xE25Cu
-#define HDMI_AUD_FIFO_STS 0xE27Cu
-#define HDMI_PDEC_AUD_STS 0xE364u
-static uint8_t EA, TR0, ET0;
+#include "../src/ms2130_regs.h"
 
 /* --- the simulated world; t in seconds of the crystal --- */
 static unsigned pkt_state_now(void);

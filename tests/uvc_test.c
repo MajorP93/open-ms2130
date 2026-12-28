@@ -1,16 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 /* Host test for the probe / commit handling in src/uvc.c: which mode a stream starts with, and what the host reads back.
    Built with packed structs, as SDCC lays them out */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
-#define MS2130_REGS_H /* SFR declarations only SDCC understands */
-#define LE32(p) (*(uint32_t *)(p))
-#define LE16(p) (*(uint16_t *)(p))
 
+#define XREG(a) (*(uint8_t *)&(uint8_t){ 0 })
 #include "../src/uvc.h"
 #include "../src/video.h"
 #include "../src/dwc3.h"
@@ -24,7 +18,6 @@
 static uint8_t superspeed = 1;
 static struct { int starts; uint16_t w, h; uint32_t ival; uint8_t mjpeg; } live;
 #ifdef BOARD_MS2130S
-#define XREG(a) (*(uint8_t *)&(uint8_t){ 0 })
 uint32_t dwc3_reg_read(uint16_t a) { (void)a; return 0; }
 uint32_t dwc3_mem_read32(uint16_t a) { (void)a; return 0; }
 uint8_t video_aspect_changed(void) { return 0; }
@@ -33,6 +26,7 @@ uint8_t big_60_off;
 #endif
 
 uint8_t usb_hid_is_superspeed(void) { return superspeed; }
+uint32_t u32_abs_diff(uint32_t a, uint32_t b) { return (a >= b) ? a - b : b - a; }
 uint8_t video_stream_start(uint16_t w, uint16_t h, uint32_t ival, uint8_t mjpeg) {
     live.starts++; live.w = w; live.h = h; live.ival = ival; live.mjpeg = mjpeg;
     return 1;
@@ -64,6 +58,12 @@ void ep0_put32(uint32_t v) { (void)v; }
 void ep0_put_bytes(const uint8_t *p, uint8_t n) { (void)p; (void)n; }
 
 #include "../src/uvc.c"
+/* frame intervals (100 ns units) and sizes (YUY2) */
+#define UVC_IVAL_120FPS       83333uL
+#define UVC_IVAL_60FPS        166666uL
+#define UVC_IVAL_30FPS        333333uL
+#define UVC_FRAME_1080P_SIZE  4147200uL
+#define UVC_FRAME_720P_SIZE   1843200uL
 
 enum { YUY2 = 1, MJPEG = 2, F1080 = 1, F720 = 6 };
 enum { PROBE, COMMIT };
