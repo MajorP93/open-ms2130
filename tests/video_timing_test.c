@@ -2,15 +2,8 @@
 /* Host test for video_compute_matched_timing() in src/video_timing.c: the output rate for an input and a request, how
  * it is locked to the input, and totals that the timing generator and the genlock can take.
  * Only what it reaches has a stand-in (LINK_REACHED in the Makefile). */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
-/* SDCC's SFR declarations: nothing here uses them */
-#define __at(a)
-#define __sfr  extern volatile uint8_t
-#define __sbit extern volatile uint8_t
 #include "../src/ms2130_regs.h"
 #include "../src/video.h"
 #include "../src/video_int.h"

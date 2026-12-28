@@ -4,9 +4,9 @@
  * devices, for the cases that need two cards or a card that does not answer.
  */
 #include <libusb.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
+#define TEST_TOOL
+#define TEST_GOES_ON
+#include "test_common.h"
 #include <unistd.h>
 
 struct sim_dev {
@@ -86,9 +86,6 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
 #include "../tools/open_ms2130_flash.c"
 #undef main
 
-static FILE *report;
-static int failures;
-#define CHECK(x) do { if (!(x)) { fprintf(report, "FAILED line %d: %s\n", __LINE__, #x); failures++; } } while (0)
 
 static char said[2048];
 static const char *errname = "flash_select_test.err";
@@ -206,7 +203,7 @@ int main(void) {
     r = try_open("AAAA"); CHECK(OPENED(a)); done();
 
     remove(errname);
-    if (failures) { fprintf(report, "flash tool, card selection: %d checks FAILED\n", failures); return 1; }
+    if (failed) return 1;
     fprintf(report, "flash tool, card selection: all tests passed\n");
     return 0;
 }

@@ -144,10 +144,12 @@ static void progress(const char *what, unsigned done, unsigned total) {
 
 /* --- device --- */
 
+#ifndef FLASH_SIM_HIDCLASS
 /* Not exactly one card */
 static void tell_count(int count) {
     fprintf(stderr, count ? "Several cards match. Choose one with -s SERIAL.\n" : "No matching card or ROM loader found\n");
 }
+#endif
 
 static int find_card(uint16_t vid, uint16_t pid, struct card *c) {
     c->board = vid == VID ? board_by_pid(pid) : NULL;

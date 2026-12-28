@@ -4,18 +4,11 @@
  *   make BOARD=ms2131 test
  *   build-ms2131/hdmitx_test monitor.edid [source.edid]   show what a real EDID turns into
  */
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdint.h>
+#include "test_common.h"
 
 static uint8_t regs[0x10000];
 static uint8_t *simreg(unsigned addr);
 #define XREG(addr) (*simreg(addr)) /* lets the simulated hardware react before every access */
-/* SDCC's SFR declarations: nothing here uses them */
-#define __at(a)
-#define __sfr  extern volatile uint8_t
-#define __sbit extern volatile uint8_t
 #include "../src/ms2130_regs.h"
 #define REG_PLL_GATE XREG(0xF00E)
 #define REG_PLL_PWR0 XREG(0xF026)
@@ -113,7 +106,6 @@ static void reset(void) {
     plug(0);
 }
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
 
 static void fix_sums(uint8_t *e) {
     for (int b = 0; b < 256; b += 128) {
@@ -363,7 +355,9 @@ static void test_output_changes(void) {
     CHECK(!(regs[0xFB03] & 1) && (regs[0xFB0E] & 0x60) == 0x60);
     locked = 0; run(1); CHECK(is_off()); locked = 1; run(3); CHECK(hdmitx_dbg_out == OUT_ON);
     plug(0); run(5); CHECK(is_off());
-    phy_dead = 1; plug(1); run(8);                                          /* PHY never answers: no hang */
+    memset(phy, 0, sizeof phy);
+    phy_dead = 1; plug(1); run(8);                                          /* PHY never answers: no hang ... */
+    CHECK(!phy[0x06] && hdmitx_has_monitor());                              /* ... and nothing got into it */
 }
 
 /* 1 = the CTA data blocks of e contain the bytes b */

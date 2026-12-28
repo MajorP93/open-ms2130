@@ -6,10 +6,9 @@
  * nothing.
  */
 #include <libusb.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#define TEST_TOOL
+#define TEST_GOES_ON
+#include "test_common.h"
 #include <time.h>
 #include <unistd.h>
 
@@ -167,9 +166,6 @@ static int sim_sleep(const struct timespec *t, struct timespec *left) {
 #include "../tools/open_ms2130_ctl.c"
 #undef main
 
-static int failed;
-static FILE *report;
-#define CHECK(x) do { if (!(x)) { fprintf(report, "FAILED line %d: %s\n", __LINE__, #x); failed = 1; } } while (0)
 static char name[160];
 
 /* Run one command line (words separated by single spaces); returns the exit code */
@@ -637,18 +633,8 @@ static void test_extreme_override(void) {
 
 /* What only some boards have: the MS2130S answers these settings as unknown, and has neither clock in its status */
 static int prints(const char *line, const char *text) {
-    int found, fd = dup(1), code;
-    char buf[8192];
-    FILE *f;
-    fflush(stdout);
-    if (!freopen(name, "w", stdout)) return -1;
-    code = run(line);
-    fflush(stdout);
-    dup2(fd, 1); close(fd); clearerr(stdout);
-    buf[(f = fopen(name, "rb")) ? fread(buf, 1, sizeof buf - 1, f) : 0] = '\0';
-    if (f) fclose(f);
-    found = strstr(buf, text) != NULL;
-    return code ? -1 : found;
+    int code, found = output(line, text, &code);
+    return code ? -1 : found != 0;
 }
 static void test_board_settings(void) {
     int code;

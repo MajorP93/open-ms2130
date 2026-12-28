@@ -1,12 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* Runs the MS2130S receiver code of src/hdmirx.c against simulated registers. The simulated
  * link follows what the test card did live (docs/MS2130S.md). */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
 
 static uint8_t regs[0x10000];
 static uint8_t *simreg(unsigned addr);
@@ -14,12 +10,6 @@ static uint8_t *simreg(unsigned addr);
 static uint8_t *simreg32(unsigned addr);
 #define XREG16(addr) (*(uint16_t *)(void *)simreg(addr))
 #define XREG32(addr) (*(uint32_t *)(void *)simreg32(addr))
-#define __sfr extern unsigned char
-#define __sbit extern unsigned char
-#define __at(x)
-#define __asm
-#define __endasm
-#define nop
 #include "../src/ms2130_regs.h"
 /* variables at an address for SDCC, here the simulated registers */
 #define REG_CLK_USB0 XREG(0xF005)

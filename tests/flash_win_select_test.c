@@ -12,10 +12,9 @@
  * that Windows is still setting up is waited for, not reported.
  */
 #define _WIN32 1
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#define TEST_TOOL
+#define TEST_GOES_ON
+#include "test_common.h"
 #include <strings.h>
 #include <unistd.h>
 #include <wchar.h>
@@ -37,9 +36,6 @@ static void sim_free(void *p) { if (p) sim_allocs--; free(p); }
 #undef free
 #undef strcasecmp       /* the tool made it _stricmp, which is below */
 
-static int failed;
-static FILE *report;
-#define CHECK(x) do { if (!(x)) { fprintf(report, "FAILED line %d: %s\n", __LINE__, #x); failed = 1; } } while (0)
 
 /* --- the HID interfaces Windows has --- */
 #define P_2131   L"\\\\?\\hid#vid_345f&pid_2131&mi_04#7&1a2b3c4d&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}"

@@ -6,10 +6,9 @@
  * requests. Every check has to come out the same, over the slow protocol alone.
  */
 #include <libusb.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#define TEST_TOOL
+#define TEST_GOES_ON
+#include "test_common.h"
 #include <unistd.h>
 #include <time.h>
 
@@ -261,9 +260,6 @@ static int os_feature(int get, uint8_t *b, unsigned len, unsigned timeout) {
 }
 #endif
 
-static int failed;
-static FILE *report;
-#define CHECK(x) do { if (!(x)) { fprintf(report, "FAILED line %d: %s\n", __LINE__, #x); failed = 1; } } while (0)
 static char name[] = "/tmp/flash_tool_testXXXXXX";
 static uint8_t file[S_IMAGE_LEN];
 static unsigned file_len;

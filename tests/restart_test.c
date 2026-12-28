@@ -1,12 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Host test for src/restart.c: when a requested restart runs, and what it leaves for the next start */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
-#define MS2130_REGS_H
 static uint8_t restart_note[4];
 #define restart_note restart_note
 #include "../src/flash_update.h"

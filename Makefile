@@ -164,19 +164,22 @@ $(B)/open-ms2130-flash: tools/open_ms2130_flash.c tools/host_common.h | $(B)
 $(B)/open-ms2130-flash.exe: tools/open_ms2130_flash.c tools/host_common.h | $(B)
 	$(WIN_CC) -O2 -Wall -Wextra -static $< -o $@ -lsetupapi -lhid
 
+# For the tests that run on this machine
+SANITIZE = -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all
+
 # Its board checks and both protocols against simulated cards, then once more built as for
 # Windows: through a simulated HID class driver, with the slow protocol alone (needs the
 # libusb header, no card)
-flash-test: tests/flash_tool_test.c tools/open_ms2130_flash.c tools/host_common.h | $(B)
-	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all tests/flash_tool_test.c -o $(B)/flash_tool_test $$(pkg-config --cflags libusb-1.0)
+flash-test: tests/flash_tool_test.c tests/test_common.h tools/open_ms2130_flash.c tools/host_common.h | $(B)
+	$(CC) $(SANITIZE) tests/flash_tool_test.c -o $(B)/flash_tool_test $$(pkg-config --cflags libusb-1.0)
 	$(B)/flash_tool_test
-	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -DFLASH_SIM_HIDCLASS tests/flash_tool_test.c -o $(B)/flash_tool_hid_test $$(pkg-config --cflags libusb-1.0)
+	$(CC) $(SANITIZE) -DFLASH_SIM_HIDCLASS tests/flash_tool_test.c -o $(B)/flash_tool_hid_test $$(pkg-config --cflags libusb-1.0)
 	$(B)/flash_tool_hid_test
 
 # The libusb build's choice of a card, against a simulated list of USB devices
 flash-test: flash-select-test
-flash-select-test: tests/flash_select_test.c tools/open_ms2130_flash.c tools/host_common.h | $(B)
-	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all tests/flash_select_test.c -o $(B)/flash_select_test $$(pkg-config --cflags libusb-1.0)
+flash-select-test: tests/flash_select_test.c tests/test_common.h tools/open_ms2130_flash.c tools/host_common.h | $(B)
+	$(CC) $(SANITIZE) tests/flash_select_test.c -o $(B)/flash_select_test $$(pkg-config --cflags libusb-1.0)
 	cd $(B) && ./flash_select_test
 
 # The Windows build's choice of a card: its real _WIN32 code against a simulated Windows API
@@ -185,8 +188,8 @@ flash-select-test: tests/flash_select_test.c tools/open_ms2130_flash.c tools/hos
 ifneq ($(OS),Windows_NT)
 flash-test: flash-win-select-test
 endif
-flash-win-select-test: tests/flash_win_select_test.c tools/open_ms2130_flash.c tools/host_common.h $(wildcard tests/fakewin/*.h) | $(B)
-	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -Itests/fakewin tests/flash_win_select_test.c -o $(B)/flash_win_select_test
+flash-win-select-test: tests/flash_win_select_test.c tests/test_common.h tools/open_ms2130_flash.c tools/host_common.h $(wildcard tests/fakewin/*.h) | $(B)
+	$(CC) $(SANITIZE) -Itests/fakewin tests/flash_win_select_test.c -o $(B)/flash_win_select_test
 	$(B)/flash_win_select_test
 
 # Host-side telemetry CLI. Linux/macOS: needs libusb-1.0 development files. Windows: no libusb,
@@ -207,32 +210,35 @@ $(B)/open-ms2130-ctl.exe: tools/open_ms2130_ctl.c tools/host_common.h | $(B)
 	$(WIN_CC) -O2 -Wall -Wextra -static $< -o $@ -lsetupapi -lhid
 
 # Its command line against simulated sticks (needs the libusb header, no stick)
-ctl-test: tests/ctl_test.c tools/open_ms2130_ctl.c tools/host_common.h | $(B)
-	$(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all tests/ctl_test.c -o $(B)/ctl_test $$(pkg-config --cflags libusb-1.0)
+ctl-test: tests/ctl_test.c tests/test_common.h tools/open_ms2130_ctl.c tools/host_common.h | $(B)
+	$(CC) $(SANITIZE) tests/ctl_test.c -o $(B)/ctl_test $$(pkg-config --cflags libusb-1.0)
 	$(B)/ctl_test
 
 # The CLI's Windows HID transport against a simulated stick with another program on the
 # interface (built for Windows, run under Wine; natively in MSYS2 with WINE=)
 WINE ?= wine
-ctl-win-test: tests/ctl_win_test.c tools/open_ms2130_ctl.c tools/host_common.h | $(B)
+ctl-win-test: tests/ctl_win_test.c tests/test_common.h tools/open_ms2130_ctl.c tools/host_common.h | $(B)
 	$(WIN_CC) -O1 -Wall -Wextra -static tests/ctl_win_test.c -o $(B)/ctl_win_test.exe -lsetupapi -lhid
 	$(WINE) $(B)/ctl_win_test.exe
 
 # Host-side test of the HDMI OUT hot-plug / EDID code with simulated registers
-TEST_CC = $(CC) -O1 -g -Wall -Wextra -fsanitize=undefined -fsanitize-trap=all -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= -D__data= '-D__interrupt(n)=' -D__naked= -D__bit=_Bool -DBOARD_MS2131 -Isrc
+TEST_CC = $(CC) $(SANITIZE) -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= -D__data= '-D__interrupt(n)=' -D__naked= -D__bit=_Bool -DBOARD_MS2131 -Isrc
+# The same for the other boards
+AS_MS2130  = -UBOARD_MS2131
+AS_MS2130S = -UBOARD_MS2131 -DBOARD_MS2130S
 # For tests that only have stand-ins for what they reach: anything else that is called crashes the test
 LINK_REACHED = -no-pie -Wl,--unresolved-symbols=ignore-all
-test: $(wildcard tests/*_test.c) tests/nosig_check.py tests/pack_fw_test.py tools/pack_fw.py tests/test_ms2130s.py tools/nosig_jpeg.py $(wildcard src/*.c) $(wildcard src/*.h) | $(B)
+test: $(wildcard tests/*_test.c tests/test_*.h) tests/nosig_check.py tests/pack_fw_test.py tools/pack_fw.py tests/test_ms2130s.py tools/nosig_jpeg.py $(wildcard src/*.c) $(wildcard src/*.h) | $(B)
 	$(PYTHON) -m unittest discover -s tests -p 'test_*.py'
 	$(TEST_CC) tests/hdmitx_test.c -o $(B)/hdmitx_test
 	$(TEST_CC) tests/codec_test.c -o $(B)/codec_test
 	$(TEST_CC) tests/settings_test.c -o $(B)/settings_test
 	$(TEST_CC) tests/spi_flash_test.c -o $(B)/spi_flash_test
-	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S tests/flash_update_test.c -o $(B)/flash_update_test
-	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S tests/restart_test.c -o $(B)/restart_test
-	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -Wno-int-to-pointer-cast -Wno-unknown-pragmas -fno-sanitize=alignment tests/hdmirx_s_test.c -o $(B)/hdmirx_s_test
-	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -Wno-int-to-pointer-cast -Wno-unknown-pragmas tests/video_s_test.c -o $(B)/video_s_test
-	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -Wno-int-to-pointer-cast -Wno-unknown-pragmas -fno-sanitize=alignment,shift tests/audio_s_test.c -o $(B)/audio_s_test
+	$(TEST_CC) $(AS_MS2130S) tests/flash_update_test.c -o $(B)/flash_update_test
+	$(TEST_CC) $(AS_MS2130S) tests/restart_test.c -o $(B)/restart_test
+	$(TEST_CC) $(AS_MS2130S) -Wno-int-to-pointer-cast -Wno-unknown-pragmas -fno-sanitize=alignment tests/hdmirx_s_test.c -o $(B)/hdmirx_s_test
+	$(TEST_CC) $(AS_MS2130S) -Wno-int-to-pointer-cast -Wno-unknown-pragmas tests/video_s_test.c -o $(B)/video_s_test
+	$(TEST_CC) $(AS_MS2130S) -Wno-int-to-pointer-cast -Wno-unknown-pragmas -fno-sanitize=alignment,shift tests/audio_s_test.c -o $(B)/audio_s_test
 	$(TEST_CC) -Wno-unknown-pragmas -fno-sanitize=alignment tests/nosig_test.c -o $(B)/nosig_test
 	$(TEST_CC) -fno-sanitize=alignment,shift tests/audio_clock_test.c -o $(B)/audio_clock_test -lm
 	$(B)/hdmitx_test
@@ -246,30 +252,30 @@ test: $(wildcard tests/*_test.c) tests/nosig_check.py tests/pack_fw_test.py tool
 	$(B)/audio_s_test
 	$(TEST_CC) -Wno-unused -fno-sanitize=alignment -fpack-struct=1 tests/uvc_test.c -o $(B)/uvc_test
 	$(B)/uvc_test
-	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -Wno-unused -fno-sanitize=alignment -fpack-struct=1 tests/uvc_test.c -o $(B)/uvc_s_test
+	$(TEST_CC) $(AS_MS2130S) -Wno-unused -fno-sanitize=alignment -fpack-struct=1 tests/uvc_test.c -o $(B)/uvc_s_test
 	$(B)/uvc_s_test
 	$(B)/audio_clock_test
-	$(TEST_CC) -UBOARD_MS2131 -fno-sanitize=alignment,shift tests/audio_clock_test.c -o $(B)/audio_clock_test_ms2130 -lm
+	$(TEST_CC) $(AS_MS2130) -fno-sanitize=alignment,shift tests/audio_clock_test.c -o $(B)/audio_clock_test_ms2130 -lm
 	$(B)/audio_clock_test_ms2130
-	$(TEST_CC) -UBOARD_MS2131 tests/settings_test.c -o $(B)/settings_test_ms2130
+	$(TEST_CC) $(AS_MS2130) tests/settings_test.c -o $(B)/settings_test_ms2130
 	$(B)/settings_test_ms2130
 	mkdir -p $(B)/nosig_frames
 	$(B)/nosig_test $(B)/nosig_frames
 	$(PYTHON) tests/nosig_check.py $(B)/nosig_frames
-	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -Wno-unknown-pragmas -fno-sanitize=alignment tests/nosig_test.c -o $(B)/nosig_s_test
+	$(TEST_CC) $(AS_MS2130S) -Wno-unknown-pragmas -fno-sanitize=alignment tests/nosig_test.c -o $(B)/nosig_s_test
 	$(B)/nosig_s_test $(B)/nosig_frames
 	$(PYTHON) tests/nosig_check.py $(B)/nosig_frames ms2130s
 	$(TEST_CC) -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast $(LINK_REACHED) tests/usb_hid_test.c -o $(B)/usb_hid_test
 	$(B)/usb_hid_test
-	$(TEST_CC) -UBOARD_MS2131 -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast $(LINK_REACHED) tests/usb_hid_test.c -o $(B)/usb_hid_test_ms2130
+	$(TEST_CC) $(AS_MS2130) -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast $(LINK_REACHED) tests/usb_hid_test.c -o $(B)/usb_hid_test_ms2130
 	$(B)/usb_hid_test_ms2130
-	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast -fno-sanitize=alignment $(LINK_REACHED) tests/usb_hid_s_test.c -o $(B)/usb_hid_s_test
+	$(TEST_CC) $(AS_MS2130S) -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast -fno-sanitize=alignment $(LINK_REACHED) tests/usb_hid_s_test.c -o $(B)/usb_hid_s_test
 	$(B)/usb_hid_s_test
 	$(TEST_CC) tests/dwc3_test.c -o $(B)/dwc3_test
 	$(B)/dwc3_test
 	$(TEST_CC) tests/video_clock_test.c -o $(B)/video_clock_test
 	$(B)/video_clock_test
-	$(TEST_CC) -UBOARD_MS2131 tests/video_clock_test.c -o $(B)/video_clock_test_ms2130
+	$(TEST_CC) $(AS_MS2130) tests/video_clock_test.c -o $(B)/video_clock_test_ms2130
 	$(B)/video_clock_test_ms2130
 	$(TEST_CC) -Wno-sign-compare -Wno-int-to-pointer-cast $(LINK_REACHED) tests/video_timing_test.c -o $(B)/video_timing_test
 	$(B)/video_timing_test

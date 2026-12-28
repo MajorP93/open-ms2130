@@ -2,13 +2,10 @@
 /* Host test for the waits in src/spi_flash.c on the MS2130 and MS2131: a write and an erase end with a flash that
  * gets done, never gets done, answers 0xFF, or whose SPI controller stands still. (The MS2130S has more of them:
  * flash_update_test.c) */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#define TEST_SFRS
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
-#define MS2130_REGS_H /* SFR declarations only SDCC understands */
+#include "../src/ms2130_regs.h"
 
 static enum { WORKS, STUCK, OPEN_BUS, DEAD } flash;
 static uint8_t cs = 1, dat, sent, spif, op;
@@ -34,7 +31,6 @@ static uint8_t *spif_bit(void) {
     }
     return &spif;
 }
-static uint8_t P2, P3, SPI_CTRL2, SPICFG, SPICON, REG_SPI_MUX;
 #define SPI_CS (*cs_pin())
 #define SPIDAT (*(sent = 1, &dat))
 #define SPIF   (*spif_bit())

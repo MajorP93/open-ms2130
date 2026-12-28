@@ -9,25 +9,12 @@
  * pass sees which event, and how late). Registers and the neighbours are stand-ins.
  * Times are 16 bits that wrap, and an int has 32 here: the cases that set the times themselves, and the polled
  * ones that time a read or a search frame, keep "now" above the times it is compared with (below microframe 1024) */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#define TEST_REG_ARRAY
+#include "test_common.h"
 #include <unistd.h>
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
-/* SDCC's SFR declarations: only the assembly, which is left out here, uses them */
-#define __at(a)
-#define __sfr  extern volatile uint8_t
-#define __sbit extern volatile uint8_t
-#define __bit  _Bool
 #define GENLOCK_TEST
 #include "../src/ms2130_regs.h"
-#undef XREG
-#undef XREG16
-static _Alignas(2) uint8_t xreg[0x10000];
-#define XREG(addr)   (xreg[(uint16_t)(addr)])
-#define XREG16(addr) (*(uint16_t *)(void *)&xreg[(uint16_t)(addr)])
 
 #include "../src/video.h"
 #include "../src/video_int.h"
@@ -363,7 +350,7 @@ static void test_two_speed_conditions(void) {
 
 #define VTOT XREG16(REG_TG_VTOT)
 /* A stream whose genlock is locked and has made its first correction, without first-copy search */
-static void locked(const stream_t *m, const input_t *i) {
+static void locked(const input_t *i) {
     in = i;
     par_reset();
     gl_setup();
@@ -371,7 +358,6 @@ static void locked(const stream_t *m, const input_t *i) {
     gl_first = 0; gl_catch = 0; gl_settle = 0; gl_last = 0;
     gl_dbg_jumps = 0; gl_dbg_slips = 0; gl_leave_60 = 0; rd_state = 0; low_next = 0;
     REG_FRC_MODE = 0;
-    (void)m;
 }
 /* The output VSYNC is seen `phase` after the last input VSYNC: the vtot it arms */
 static uint16_t vsync(int16_t phase) {
@@ -389,7 +375,7 @@ static uint16_t vsync_late(int16_t lines) { return vsync(gl_dbg_tgt + lines / 4 
 /* Half of the error per frame. A frame gets at most 16 lines longer, and shorter only as far as the blanking
  * allows: vtot below the picture, the lines in front of it and 4 more stops the output */
 static void test_steps(void) {
-    defaults(&M_1080P60); match_n = 1; locked(&M_1080P60, &IN_1080P60);
+    defaults(&M_1080P60); match_n = 1; locked(&IN_1080P60);
     CHECK(gl_room() == 1113 - 1080 - 20 - 4);
     CHECK(vsync_late(0) == 1113u && gl_dbg_corr == 0 && gl_dbg_err == 0);
     CHECK(vsync_late(12) == 1113u - 6u && gl_dbg_corr == 6);
@@ -401,7 +387,7 @@ static void test_steps(void) {
     CHECK(vsync_late(-400) == 1113u + 16u && !gl_dbg_jumps); /* two buffers or a read as fast as the write: no hurry */
     /* the blanking of 2560x1440 at 60 fps: 6 lines in front */
     defaults(&M_1440P60); match_n = 1; match_in.low = MATCH_60; vid_dbg_frc_big = 1; vid_top = 6;
-    locked(&M_1440P60, &IN_1440P60);
+    locked(&IN_1440P60);
     CHECK(gl_room() == 1481 - 1440 - 6 - 4);
     CHECK(vsync_late(360) == 1481u - 31u);
     CHECK(vsync_late(-16) == 1481u + 8u && !gl_dbg_jumps);
@@ -414,7 +400,7 @@ static void test_steps(void) {
     CHECK(VTOT == 1481u && gl_dbg_state == 1u && gl_first && gl_dbg_corr == 0);
     /* never more than the counter has */
     defaults(&M_1440P60); match_n = 1; vid_dbg_frc_big = 1; cur_vtot = 4000;
-    locked(&M_1440P60, &IN_1440P60);
+    locked(&IN_1440P60);
     CHECK(vsync_late(-400) == 4095u);
 }
 
@@ -424,7 +410,7 @@ static void test_steps(void) {
 static void test_first_correction(void) {
     uint16_t vt;
     double lines;
-    defaults(&M_1080P60); match_n = 1; locked(&M_1080P60, &IN_1080P60);
+    defaults(&M_1080P60); match_n = 1; locked(&IN_1080P60);
     gl_first = 1;
     CHECK(vsync_late(8) == 1113u - 8u && !gl_first && gl_dbg_jumps == 1u);
     CHECK(vsync_late(100) == 1113u && vsync_late(100) == 1113u);         /* settling */
@@ -441,7 +427,7 @@ static void test_first_correction(void) {
     CHECK(vsync_late(200) == 1113u - 9u && !gl_catch && gl_dbg_jumps == 4u);
     /* over 1080p the next frame is corrected again: no settling */
     defaults(&M_1440P60); match_n = 1; match_in.low = MATCH_60; vid_dbg_frc_big = 1; vid_top = 6;
-    locked(&M_1440P60, &IN_1440P60);
+    locked(&IN_1440P60);
     gl_first = 1;
     CHECK(vsync_late(-200) == 1481u + 200u && vsync_late(12) == 1481u - 6u);
 }
@@ -455,7 +441,7 @@ static void test_slips(void) {
     double lines;
     unsigned i;
     defaults(&M_1440P60); match_n = 1; match_in.low = MATCH_60; vid_dbg_frc_big = 1; vid_top = 6;
-    locked(&M_1440P60, &IN_1440P60);
+    locked(&IN_1440P60);
     CHECK(vsync_late(0) == 1481u);
     vt = vsync_late(540);                                   /* 3110 units = 6 ms late, all of it new */
     lines = (gl_p - 135.0 * gl_line4) / out_line();
@@ -476,7 +462,7 @@ static void test_slips(void) {
     CHECK(vsync_late(0) == 1481u);
     CHECK(vsync_late(540) == 4095u && gl_dbg_slips == 12u && gl_leave_60 == 1u);
     /* every second frame of the input is shown (30 fps): a late read is whole, nothing to give up */
-    defaults_big(&M_1440P30_OF_60); locked(&M_1440P30_OF_60, &IN_1440P60);
+    defaults_big(&M_1440P30_OF_60); locked(&IN_1440P60);
     CHECK(vsync_late(0) == 1519u);
     CHECK(vsync_late(300) < 1519u && !gl_dbg_slips && !gl_dbg_jumps);
 }
@@ -490,7 +476,7 @@ static void test_cadence(void) {
     unsigned k;
     defaults(&M_1080P60); match_n = 1; match_cad = 5;
     cur_vtot = 1336;                                        /* 49.96 fps */
-    locked(&M_1080P60, &IN_1080P60);
+    locked(&IN_1080P60);
     slot = (int16_t)(gl_p / 5u);
     CHECK(gl_slot == 1706u);
     for (k = 0; k < 5; k++) {
@@ -525,7 +511,7 @@ static void test_cadence(void) {
     /* a target more than half a slot after the input VSYNC (the letterbox): an output VSYNC right at the start of
      * the period is in the last slot of the period before */
     defaults(&M_1080P60); match_n = 1; match_cad = 5; cur_vtot = 1336; g_disp_h = 810;
-    locked(&M_1080P60, &IN_2560X1080P60);
+    locked(&IN_2560X1080P60);
     CHECK(gl_dbg_tgt > slot / 2 + 200);
     (void)vsync(100);
     CHECK(gl_dbg_err == 100 - (gl_dbg_tgt + 4 * slot - (int16_t)gl_p));
@@ -548,7 +534,7 @@ static void pass(uint16_t now) { gl_now = now; rd_poll(); }
  * takes effect at an input VSYNC) to 2 ms after the last of them has */
 static void test_hold(void) {
     const uint16_t t = 10000u;
-    defaults_big(&M_1440P30_OF_60); locked(&M_1440P30_OF_60, &IN_1440P60);
+    defaults_big(&M_1440P30_OF_60); locked(&IN_1440P60);
     rd_dbg_ok = 0;                                          /* tearfree: one speed */
     CHECK(gl_p == 8540u);
     read_starts(t, 300);                                    /* N started 300 before */
@@ -610,7 +596,7 @@ static void test_leave_60(void) {
     const uint16_t t = 10000u;
     double lines;
     defaults(&M_1440P60); match_n = 1; match_in.low = MATCH_60; vid_dbg_frc_big = 1; vid_top = 6;
-    locked(&M_1440P60, &IN_1440P60);
+    locked(&IN_1440P60);
     gl_leave_60 = 1; gl_t_out = t; big_60_off = 0; new_framerate = 0; rd_htot = 2750; VTOT = 4095;
     xreg[0xF1AC] = 7;
     gl_now = t + 4000u; video_leave_60();                   /* 7.8 ms: still being read */
@@ -769,7 +755,7 @@ static void test_search_results(void) {
 static void test_slide(void) {
     unsigned i, frames = 0, lines = 0;
     uint16_t vt;
-    defaults(&M_1080P30_OF_60); locked(&M_1080P30_OF_60, &IN_1080P60);
+    defaults(&M_1080P30_OF_60); locked(&IN_1080P60);
     par_setup();
     CHECK(par_dbg_ok == 1u);
     for (i = 0; i < 5; i++) search_result(0, 1000);
@@ -777,7 +763,7 @@ static void test_slide(void) {
     CHECK(vsync_late(-40) == 2226u - 1113u && !par_slide);
     CHECK(vsync_late(40) == 2226u && vsync_late(40) == 2226u);
     CHECK(vsync_late(40) == 2226u - 20u);                   /* and the steps go on */
-    defaults_big(&M_1440P30_OF_60); locked(&M_1440P30_OF_60, &IN_1440P60);
+    defaults_big(&M_1440P30_OF_60); locked(&IN_1440P60);
     par_setup();
     CHECK(par_dbg_ok == 1u && gl_room() == 55);
     for (i = 0; i < 5; i++) search_result(0, 1000);
@@ -849,7 +835,7 @@ static void test_search_spacing(void) {
 #define BASE_LINE (2636.0 * 4.0 / 480.0)
 #define FAST_LINE (3350.0 * 2.0 / 480.0)
 static void two_speed_frame(uint16_t t) {
-    defaults_big(&M_1440P30_OF_60); locked(&M_1440P30_OF_60, &IN_1440P60);
+    defaults_big(&M_1440P30_OF_60); locked(&IN_1440P60);
     CHECK(rd_dbg_ok == 3u && gl_p == 8540u);
     rd_dbg_now = 1; rd_htot = 3350; rd_vt = 1519; rd_fast = 0;
     xreg[0xF006] = 3; HTOT = 2636; VTOT = 1519; xreg[0xF1AC] = 40;

@@ -3,41 +3,17 @@
  * flash commands, "restart", and the drains with their event queue.
  * The Makefile links it with unresolved symbols allowed: only what these tests reach has a stand-in, and
  * anything else that is called crashes the test. */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#define TEST_SFRS
+#define TEST_REG_ARRAY
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
-#define __at(a)
-#define __sfr  static volatile uint8_t
-#define __sbit static volatile uint8_t
 #define USB_HID_TEST
 static void handle_dwc3_event(uint32_t ev);
 #include "../src/ms2130_regs.h"
-#undef XREG
-static uint8_t xreg[0x10000];
-#define XREG(addr) (xreg[(uint16_t)(addr)])
 #include "../src/usb_hid.c"
 #include "../src/hid_cmd.c"
 
-/* --- the simulated event buffer, as in usb_hid_test.c --- */
-#define RING (DWC3_DMA_EVT_SIZE / 4u)
-static uint32_t ring[RING];
-static unsigned wr, waiting;
-static void push(uint32_t ev) {
-    CHECK(waiting < RING);
-    ring[wr] = ev; wr = (wr + 1u) % RING; waiting++;
-}
-uint32_t dwc3_reg_read(uint16_t addr) { CHECK(addr == DWC3_GEVNTCOUNT0); return waiting * 4u; }
-void dwc3_reg_write(uint16_t addr, uint32_t val) {
-    CHECK(addr == DWC3_GEVNTCOUNT0 && val == 4u && waiting);
-    waiting--;
-}
-uint32_t dwc3_mem_read32(uint16_t addr) {
-    CHECK(waiting && (addr - DWC3_DMA_EVT_BUF) / 4u == (wr + RING - waiting) % RING);
-    return ring[(addr - DWC3_DMA_EVT_BUF) / 4u];
-}
+#include "test_usb_events.h"
 
 /* --- stand-ins --- */
 static uint8_t streaming, sounding;

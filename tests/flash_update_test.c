@@ -1,14 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 /* Host test for src/flash_update.c and the S waits in src/spi_flash.c, on a simulated SPI NOR */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#define TEST_SFRS
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
-#define MS2130_REGS_H /* SFR declarations only SDCC understands */
-#define LE16(p) (*(uint16_t *)(void *)(p))
-#define LE32(p) (*(uint32_t *)(void *)(p))
+#include "../src/ms2130_regs.h"
 
 #define FLASH_SIZE 0x80000u
 #define IMAGE_LEN  0x18034u
@@ -38,7 +33,6 @@ static uint8_t *cs_pin(void) { /* called for each assignment: ends a transaction
     pos = 0;
     return &cs;
 }
-static uint8_t SPI_CTRL2, SPICFG, SPICON;
 static uint8_t queue[4];
 static unsigned queued, answers;
 static int fast;
@@ -85,7 +79,6 @@ static void shift(void) {
         spif = !failing(DEAD);
     }
 }
-static uint8_t P2, P3, REG_SPI_MUX;
 #define SPI_CS (*cs_pin())
 #define SPIDAT (*data_reg())
 #define SPIF   (*spif_bit())

@@ -4,47 +4,20 @@
  * Also, from src/hid_cmd.c, the blank setting and the reload command (HID_OP_RELOAD) against a simulated flash, the latency bits of
  * status page 4, the clocks of page 9, the layout of page 18 and the settings keys (HID_OP_CONFIG).
  * Only what these tests reach has a stand-in (LINK_REACHED in the Makefile). */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#define TEST_SFRS
+#define TEST_REG_ARRAY
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
-/* SDCC's SFR declarations as plain variables */
-#define __at(a)
-#define __sfr  static volatile uint8_t
-#define __sbit static volatile uint8_t
 #define USB_HID_TEST
 static void handle_dwc3_event(uint32_t ev);
 /* XDATA registers as an array, and the firmware's own hand-over catch as one (CODE 0xF6E3 in the image) */
 #include "../src/ms2130_regs.h"
-#undef XREG
-static uint8_t xreg[0x10000];
-#define XREG(addr) (xreg[(uint16_t)(addr)])
 static const uint8_t own_catch[8] = { 0x90, 0xFF, 0xFF, 0x74, 0x01, 0xF0, 0x80, 0xFE };
 #define RELOAD_CATCH_CODE own_catch
 #include "../src/usb_hid.c"
 #include "../src/hid_cmd.c"
 
-/* --- the simulated event buffer: 64 entries, the controller writes at wr, `waiting` are not acknowledged --- */
-static uint32_t ring[EVT_BUF_ENTRIES];
-static unsigned wr, waiting, pushed, acked;
-static void push(uint32_t ev) {
-    CHECK(waiting < EVT_BUF_ENTRIES);   /* an overflow kills USB */
-    ring[wr] = ev; wr = (wr + 1u) % EVT_BUF_ENTRIES; waiting++; pushed++;
-}
-uint32_t dwc3_reg_read(uint16_t addr) { CHECK(addr == DWC3_GEVNTCOUNT0); return waiting * 4u; }
-void dwc3_reg_write(uint16_t addr, uint32_t val) {
-    CHECK(addr == DWC3_GEVNTCOUNT0 && val == 4u);
-    CHECK(waiting);                     /* acknowledged an event that isn't there */
-    waiting--; acked++;
-}
-uint32_t dwc3_mem_read32(uint16_t addr) {
-    CHECK(addr >= DWC3_DMA_EVT_BUF && addr < DWC3_DMA_EVT_BUF + DWC3_DMA_EVT_SIZE && !(addr & 3u));
-    CHECK(waiting);                     /* read an event that isn't there */
-    CHECK((addr - DWC3_DMA_EVT_BUF) / 4u == (wr + EVT_BUF_ENTRIES - waiting) % EVT_BUF_ENTRIES);   /* the oldest */
-    return ring[(addr - DWC3_DMA_EVT_BUF) / 4u];
-}
+#include "test_usb_events.h"
 
 /* --- stand-ins for what the queue and usb_hid_init() call --- */
 static uint8_t streaming, ending;

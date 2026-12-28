@@ -1,16 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 /* Host test for the probe / commit handling in src/uvc.c: which mode a stream starts with, and what the host reads back.
    Built with packed structs, as SDCC lays them out */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
-#define MS2130_REGS_H /* SFR declarations only SDCC understands */
-#define LE32(p) (*(uint32_t *)(p))
-#define LE16(p) (*(uint16_t *)(p))
 
+#define XREG(a) (*(uint8_t *)&(uint8_t){ 0 })
 #include "../src/uvc.h"
 #include "../src/video.h"
 #include "../src/dwc3.h"
@@ -24,7 +18,6 @@
 static uint8_t superspeed = 1;
 static struct { int starts; uint16_t w, h; uint32_t ival; uint8_t mjpeg; } live;
 #ifdef BOARD_MS2130S
-#define XREG(a) (*(uint8_t *)&(uint8_t){ 0 })
 uint32_t dwc3_reg_read(uint16_t a) { (void)a; return 0; }
 uint32_t dwc3_mem_read32(uint16_t a) { (void)a; return 0; }
 uint8_t video_aspect_changed(void) { return 0; }

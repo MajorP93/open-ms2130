@@ -7,20 +7,11 @@
  *   make test
  *   build/nosig_test DIR        writes DIR/WxH_MSG.mjpg
  */
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdint.h>
+#define TEST_REG_ARRAY
+#include "test_common.h"
 
-static uint8_t regs[0x10000];
-#define MS2130_REGS_H              /* SFR declarations only SDCC understands */
-#define XREG(addr) (regs[(uint16_t)(addr)])
-#define LE32(p) (*(uint32_t *)(void *)(p))
-#define REG_VID_PKT_CTRL 0xF120u
-#define VID_PKT_STOP     0x80u
 #include "../src/nosig.c"
 
-#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 
 /* --- simulated DWC3 SRAM and Bulk IN endpoint --- */
 static uint8_t sram[0x10000];
