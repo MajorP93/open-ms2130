@@ -148,7 +148,7 @@ static void progress(const char *what, unsigned done, unsigned total) {
 #ifndef FLASH_SIM_HIDCLASS
 /* Not exactly one card */
 static void tell_count(int count) {
-    fprintf(stderr, count ? "Several cards match. Choose one with -s SERIAL.\n" : "No matching card or ROM loader found\n");
+    fprintf(stderr, count ? "Several cards match. Choose one with -s SERIAL, or unplug the others (cards can share a serial number).\n" : "No matching card or ROM loader found\n");
 }
 #endif
 
@@ -966,6 +966,7 @@ int main(int argc, char **argv) {
     const char *serial = NULL, *out = NULL;
     const struct board *forced = NULL, *target;
     int verify_only = 0, compat = 0, no_start = 0, opt, r = -1, fast;
+    FILE *outf = NULL;
     unsigned len;
     double t0, t1;
 
@@ -980,7 +981,18 @@ int main(int argc, char **argv) {
     }
     if (argc - optind != (out ? 0 : 1) || (out && verify_only)) { usage(); return 2; }
     if (!out && load_image(argv[optind], &img)) return 1;
-    if (usb_init()) { fprintf(stderr, "libusb does not start\n"); return 1; }
+    /* Before the read, which takes up to a minute: a name that is taken or a folder that can't be written to.
+       The file goes away again at once, so that a run that is interrupted leaves no empty one behind */
+    if (out) {
+        if (!(outf = create_new(out))) { perror(out); return 1; }
+        fclose(outf);
+        outf = NULL;
+        if (remove(out)) { perror(out); return 1; }     /* else the read would be for nothing: the name is taken now */
+    }
+    if (usb_init()) {
+        fprintf(stderr, "libusb does not start\n");
+        return 1;
+    }
     if (open_card(serial)) goto done;
 
     target = card.board;
@@ -1011,10 +1023,10 @@ int main(int argc, char **argv) {
             fprintf(stderr, "The flash reads as empty (FF everywhere), so this would not be a backup. Nothing was saved.\n");
             goto done;
         }
-        FILE *f = create_new(out);
-        if (!f) { perror(out); goto done; }
-        size_t n = fwrite(got, 1, len, f);
-        if (fclose(f) || n != len) { perror(out); goto done; }
+        if (!(outf = create_new(out))) { perror(out); goto done; }
+        size_t n = fwrite(got, 1, len, outf);
+        int bad = fclose(outf);
+        if (bad || n != len) { perror(out); remove(out); goto done; }
         printf("Saved %u bytes to %s (%s)\n", len, out, image_len(got, len, card.s) ? "valid image" : "not a bootable image");
         r = 0;
     } else {
@@ -1032,6 +1044,8 @@ int main(int argc, char **argv) {
         } else if (target->pid == PID_MS2131 && i >= SERIAL_ADDR && i < SERIAL_ADDR + 8)
             puts("DIFFERENT: MS2131 serial number");
         else printf("DIFFERENT at 0x%05x: flash %02x, image %02x\n", i, got[i], img.d[i]);
+        if (i != len && !verify_only)
+            fprintf(stderr, "The write did not hold, so the card may not start after a replug. Leave it plugged in and run this again.\n");
     }
 done:
     close_card();
