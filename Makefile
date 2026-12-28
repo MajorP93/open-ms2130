@@ -59,13 +59,12 @@ endif
 # Check: the link (DSEG must fit) and tools/stack_depth.py vs. the stack space in build/open_ms2130.mem.
 NOOPT_codec        = --noinvariant
 NOOPT_dwc3         = --noinvariant --nogcse
-NOOPT_edid         = --noinvariant
-NOOPT_flash_update = --noinvariant
+NOOPT_edid         = --noinvariant --nogcse
 NOOPT_hdmitx       = --noinvariant
 NOOPT_nosig        = --noinvariant
 NOOPT_spi_flash    = --noinvariant
 NOOPT_usb_hid      = --noinvariant --noinduction
-NOOPT_uvc          = --noinvariant
+NOOPT_uvc          = --noinvariant --nogcse
 NOOPT_video        = --noinvariant
 NOOPT_video_clock  = --noinvariant
 NOOPT_video_s      = --noinvariant --nogcse
