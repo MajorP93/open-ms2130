@@ -1,6 +1,8 @@
 # Developing, Debugging & Testing `open-ms2130`
 
-This guide documents the complete workflow, tools, live-register debugging techniques, and verification recipes used to develop and test `open-ms2130` on live MacroSilicon **MS2130** silicon.
+This guide documents the complete workflow, tools, live-register debugging techniques, and verification recipes used to develop and test `open-ms2130` on live MacroSilicon **MS2130**, **MS2131**, **MS2130S** and **MS2131S** silicon.
+
+**Which board a section is about:** the MS2131 runs the MS2130 firmware plus its outputs (`src/hdmitx.c`, `src/codec.c`), and the MS2131S runs the MS2130S firmware plus the same outputs. So what is said about the MS2130S here also applies to the MS2131S, and the parts on SDRAM clocks, genlock and `2560×1440` are about the MS2130 and MS2131. In the code, `BOARD_MS2130S` is set for both S chips, and `src/board.h` says what a board has (`HAS_HDMI_OUT`, `HAS_CODEC`). What differs on the S chips is in [MS2130S.md](MS2130S.md).
 
 ---
 
@@ -41,14 +43,17 @@ python3 tools/stack_depth.py build-ms2131 --summary MS2131
 make BOARD=ms2130s build-ms2130s/open_ms2130.ihx
 python3 tools/stack_depth.py build-ms2130s --summary MS2130S
 make BOARD=ms2130s test-boot
+make BOARD=ms2131s build-ms2131s/open_ms2130.ihx
+python3 tools/stack_depth.py build-ms2131s --summary MS2131S
+make BOARD=ms2131s test-boot
 make ctl-win flash-tool-win WIN_CC="x86_64-w64-mingw32-gcc -Werror"     # needs mingw-w64
 ```
 
-CI builds all three boards in two parallel jobs, one per compiler. Ubuntu 24.04 supplies SDCC 4.2.0 for minimum-version compatibility. The release job uses the checksum-verified upstream SDCC 4.6.0 archive. Run the firmware commands above with each version on `PATH` to reproduce both reports. The **Firmware and host tests** check requires both jobs to pass.
+CI builds all four boards in two parallel jobs, one per compiler. Ubuntu 24.04 supplies SDCC 4.2.0 for minimum-version compatibility. The release job uses the checksum-verified upstream SDCC 4.6.0 archive. Run the firmware commands above with each version on `PATH` to reproduce both reports. The **Firmware and host tests** check requires both jobs to pass.
 
 Each passing run keeps its builds for 30 days as downloads on the run's summary page, including runs for pull requests. `open-ms2130-firmware` holds the SDCC 4.6.0 firmware for the MS2130 and the MS2131, `open_ms2130.bin` and `open_ms2131.bin`, with `SHA256SUMS`. `open-ms2130-ctl.exe` and `open-ms2130-flash.exe` are the Windows control and flash tools from the compatibility job. GitHub asks you to sign in before downloading.
 
-All host simulations run once, in the compatibility job. Each board gets its own firmware build, checksum verification and stack check. The MS2130S is linked and checked with both compilers but not packed into an image, because its header comes from a stock backup; the release job also boots it in the simulator (`test-boot`). The stack check fails if the call graph is incomplete, the linker report is missing stack information or estimated use exceeds the available bytes. CI never flashes a device.
+All host simulations run once, in the compatibility job. Each board gets its own firmware build, checksum verification and stack check. The MS2130S and MS2131S are linked and checked with both compilers but not packed into an image, because their header comes from a stock backup; the release job also boots them in the simulator (`test-boot`). The stack check fails if the call graph is incomplete, the linker report is missing stack information or estimated use exceeds the available bytes. CI never flashes a device.
 
 The Actions run summary groups reports by SDCC version and shows the packed image size and each board's memory budget. Code flash excludes the image header and checksums. Internal RAM includes the allocated bytes in the linker map plus the estimated peak stack, so the stack row is already counted. Free internal RAM can be fragmented or outside the direct address range. Compare results from the same SDCC version because compiler versions produce different layouts.
 
@@ -125,11 +130,13 @@ make BOARD=ms2130 verify  && python3 tools/stack_depth.py build --check
 make BOARD=ms2131 verify  && python3 tools/stack_depth.py build-ms2131 --check
 make BOARD=ms2130s build-ms2130s/open_ms2130.ihx && python3 tools/stack_depth.py build-ms2130s --check
 make BOARD=ms2130s test-boot
+make BOARD=ms2131s build-ms2131s/open_ms2130.ihx && python3 tools/stack_depth.py build-ms2131s --check
+make BOARD=ms2131s test-boot
 make ctl-win flash-tool-win WIN_CC="x86_64-w64-mingw32-gcc -Werror"     # after changes to the host tools, needs mingw-w64
 ```
 CI runs the same commands, the Windows builds included, so without mingw-w64 at hand wait for its result. `make flash-test` runs the Windows flash tool's code against a simulated Windows. The control tool's Windows test, `make ctl-win-test`, needs Wine and is not part of CI: run it after changes to the Windows part of `open-ms2130-ctl` or `tools/host_common.h`, or say in the pull request that it did not run.
 
-1. All three boards build with **both** SDCC 4.6.0 and 4.2.0. 4.2.0 needs more flash and more internal RAM, so a change can link with one and not with the other. Without 4.2.0 at hand, let CI check it and wait for the result.
+1. All four boards build with **both** SDCC 4.6.0 and 4.2.0. 4.2.0 needs more flash and more internal RAM, so a change can link with one and not with the other. Without 4.2.0 at hand, let CI check it and wait for the result.
 2. New behaviour has a test in `tests/` (start it with `#include "test_common.h"`), and a fixed bug has one that failed before, where the simulations reach it.
 3. A refactoring changes no behaviour. A bug found on the way gets a commit of its own.
 4. The code size of each board before and after is in the pull request, from the same SDCC version.
@@ -177,8 +184,8 @@ Always inspect `build/open_ms2130.mem` after significant changes:
 ### Safe Flashing Rules
 1. **Always keep a clean stock backup:** `build/open-ms2130-flash -r stock_backup.bin` before your first flash.
 2. **Close all video/audio capture apps** (`llmon`, OBS, `ffplay`, `v4l2-ctl`, etc.) before flashing. Active bulk/isoch traffic can cause SPI erase/write timeouts.
-3. **Flash & replug:** `make flash`, or `make flash BOARD=ms2131` (`FLASH_ARGS='-s SERIAL'` picks one of several sticks). Then unplug and replug the stick to boot the new SPI image. A card that already runs a build with the reload command needs no replug: the tool starts the new image itself (`FLASH_ARGS=-n` to keep the old one running), see [below](#restart-through-the-roms-flash-loader). The tool writes nothing when the image is for another board than the card; `ms213x_flash` has no such check.
-4. **Keep HID alive first:** `main.c` initializes `spi_flash_init()` and `usb_hid_init()` *before* video/HDMI, so a video/HDMI bug that lets the main loop start leaves USB reflashing working. If a write is interrupted or the image is damaged, the mask ROM does not start it: after a replug the chip comes up as the ROM loader (`534d:2130` on the MS2130 and the MS2131), which `open-ms2130-flash -b ms2130` / `-b ms2131` and `ms213x_flash` can write to. Tried and each repaired over USB: a write stopped part-way (no header page, since the tool writes it last) on one MS2130 and one MS2131, from Linux and, with the cable pulled, from Windows 11; on the MS2131 also a header with a wrong magic and a wrong code checksum. Not covered by that: an image that passes the ROM's checks (the magic and the checksums) and then hangs before the main loop serves USB. The ROM starts it at every power-on, so only a CH341A + SOIC8 clip brings such a card back. Keep one as the last resort.
+3. **Flash & replug:** `make flash`, or `make flash BOARD=ms2131` (`FLASH_ARGS='-s SERIAL'` picks one of several sticks). The MS2130S and MS2131S also need a stock backup as template, see the [README](../README.md#ms2130s-and-ms2131s). Then unplug and replug the stick to boot the new SPI image. A card that already runs a build with the reload command needs no replug: the tool starts the new image itself (`FLASH_ARGS=-n` to keep the old one running), see [below](#restart-through-the-roms-flash-loader). The tool writes nothing when the image is for another board than the card; `ms213x_flash` has no such check.
+4. **Keep HID alive first:** `main.c` initializes `spi_flash_init()` and `usb_hid_init()` *before* video/HDMI, so a video/HDMI bug that lets the main loop start leaves USB reflashing working. If a write is interrupted or the image is damaged, the mask ROM does not start it: after a replug the chip comes up as the ROM loader (`534d:2130` on the MS2130 and the MS2131, `345f:0001` on the MS2130S and the MS2131S), which `open-ms2130-flash -b BOARD` and `ms213x_flash` can write to. Tried and each repaired over USB: a write stopped part-way (no header page, since the tool writes it last) on one MS2130 and one MS2131, from Linux and, with the cable pulled, from Windows 11; on the MS2131 also a header with a wrong magic and a wrong code checksum. Not covered by that: an image that passes the ROM's checks (the magic and the checksums) and then hangs before the main loop serves USB. The ROM starts it at every power-on, so only a CH341A + SOIC8 clip brings such a card back. Keep one as the last resort.
 
 ---
 

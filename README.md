@@ -1,15 +1,37 @@
 # open-ms2130
 
-Open-source 8051 C firmware and hardware register reference for MacroSilicon / UltraSemi **MS2130** USB 3.0 HDMI capture sticks, written from scratch with SDCC.
+Open-source 8051 C firmware and hardware register reference for USB 3.0 HDMI capture sticks and cards with a MacroSilicon / UltraSemi **MS2130**, **MS2131**, **MS2130S** or **MS2131S**, written from scratch with SDCC. The project is named after the first chip it ran on.
 
 Also check out my related project [llmon!](https://github.com/columna1/llmon) It's a low latency preview/monitor for video devices like this. It even has special functionality to view stats and change settings for devices running open-ms2130. In combination with this project, you can get latency down to around 30ms @60fps (~3 frames). You even get extra latency benefits on stock ms2130 firmware
 
+## Supported Boards
+| Chip | USB ID | Build with | Tested on | Ready-made image |
+| :-- | :-- | :-- | :-- | :-- |
+| **MS2130** | `345f:2130` | `make` | the most tested board | [releases](https://github.com/columna1/open-ms2130/releases) |
+| **MS2131** (HDMI OUT, 3.5 mm jacks) | `345f:2131` | `make BOARD=ms2131` | two cards, experimental | [releases](https://github.com/columna1/open-ms2130/releases) |
+| **MS2130S** | `345f:2132` | `make BOARD=ms2130s` | one card, experimental | no, [build it](#ms2130s-and-ms2131s) with a backup of your card |
+| **MS2131S** (HDMI OUT, 3.5 mm jacks) | `345f:2133` | `make BOARD=ms2131s` | one card, experimental | no, [build it](#ms2130s-and-ms2131s) with a backup of your card |
+
+The stock firmware uses the same USB IDs, so `lsusb` shows which chip a card has. Each chip needs its own image. The MS2130 and MS2131 share most of their firmware, and so do the MS2130S and MS2131S (the "S chips" below), which have a different video path:
+
+| | MS2130, MS2131 | MS2130S, MS2131S |
+| :-- | :-- | :-- |
+| **Formats over USB** | YUY2, MJPEG | YUY2, MJPEG, NV12, RGB24 |
+| **Fastest modes (USB 3.0)** | YUY2: `1080p60`, `720p120`, `1440p60` (not tested on the MS2131); MJPEG: `1080p60`, `1440p30` | YUY2: `1080p60`, `720p144`, `1440p50`; MJPEG: `2160p60`, `1440p144`, `1080p240`; NV12: `1080p120`, `1440p60`, `720p240`; RGB24: `1080p60`, `720p120` |
+| **HDMI input (built-in EDID)** | up to `1440p60`, `720p120` and `4K30` | also `1080p120`, and `4K60` as YCbCr 4:2:0 |
+| **Latency setting** | [`tearfree`, `low`, `extreme`](#latency-modes-low-tearfree-and-extreme) | none: `1080p60` YUY2 has whole frames after about 17 ms anyway ([measurements](docs/MS2130S.md#latency)) |
+| **Aspect ratio** | pillarbox / letterbox, stretch, native 1:1 | pillarbox / letterbox, stretch |
+| **HDMI OUT, HDR pass-through to its monitor, 3.5 mm output** | MS2131 | MS2131S |
+| **Analogue inputs in the USB audio** | MS2131: microphone, instead of the HDMI sound | MS2131S: microphone and line-in, mixed with the HDMI sound |
+
+USB audio, the `NO SIGNAL` screen, picture controls, EDID switching, saved settings, `open-ms2130-ctl` and updates over USB work on all four. What was checked on which card is under [Supported Hardware](#supported-hardware--current-scope).
+
 > [!WARNING]
 > **Always back up your existing SPI flash before flashing:** `open-ms2130-flash -r backup.bin` (see [Build & Flash](#build--flash)).
-> Flashing custom firmware is at your own risk. An interrupted or damaged write could be repaired over USB every time it was tried so far: the chip's mask ROM does not start an image without a valid header and checksums, and after a replug the card comes up as the ROM loader (`534d:2130`), which `open-ms2130-flash -b ms2130` or `-b ms2131` can write to (see [Build & Flash](#build--flash)). What USB cannot repair is an image that passes the ROM's checks but stops before its USB code answers: that still needs an external SPI programmer (e.g. CH341A + SOIC8 clip).
+> Flashing custom firmware is at your own risk. An interrupted or damaged write could be repaired over USB every time it was tried so far: the chip's mask ROM does not start an image without a valid header and checksums, and after a replug the card comes up as the ROM loader (`534d:2130`, or `345f:0001` on the MS2130S and MS2131S), which `open-ms2130-flash -b BOARD` can write to (see [Build & Flash](#build--flash)). What USB cannot repair is an image that passes the ROM's checks but stops before its USB code answers: that still needs an external SPI programmer (e.g. CH341A + SOIC8 clip).
 
 ## Correct Aspect Ratio, in Hardware: Pillarbox & Letterbox
-Stock MS2130 firmware stretches every HDMI input to fill whatever UVC mode the host picks, so 4:3 retro consoles, 5:4 office monitors and 16:10 laptops come out squashed and wide. `open-ms2130` uses the MS2130's own scaler to keep the input's shape. It places a centered active window inside the full UVC frame and fills the rest with black bars, so circles stay round and pixels stay square.
+Stock MS2130 firmware stretches every HDMI input to fill whatever UVC mode the host picks, so 4:3 retro consoles, 5:4 office monitors and 16:10 laptops come out squashed and wide. `open-ms2130` uses the chip's own scaler to keep the input's shape. It places a centered active window inside the full UVC frame and fills the rest with black bars, so circles stay round and pixels stay square.
 
 Real captures through the stick (Raspberry Pi 5 source, test chart):
 
@@ -18,14 +40,19 @@ Real captures through the stick (Raspberry Pi 5 source, test chart):
 | ![1024×768 input stretched to 1920×1080](docs/images/pillarbox_off.png) | ![1024×768 input pillarboxed in 1920×1080](docs/images/pillarbox_on.png) |
 | ![1920×1080 input squashed into 1024×768](docs/images/letterbox_off.png) | ![1920×1080 input letterboxed in 1024×768](docs/images/letterbox_on.png) |
 
-- **Works both ways:** 4:3, 5:4 and 16:10 inputs (`640×480`, `800×600`, `1024×768`, `1280×800`, `1280×1024`, `1440×900`) are pillarboxed in 16:9 output modes. 16:9 inputs are letterboxed in the 4:3 output modes (`1024×768`, `640×480`). The MS2130S can't start a picture lower in the frame: there the picture sits at the top, with one bar below it.
+- **Works both ways:** 4:3, 5:4 and 16:10 inputs (`640×480`, `800×600`, `1024×768`, `1280×800`, `1280×1024`, `1440×900`) are pillarboxed in 16:9 output modes. 16:9 inputs are letterboxed in the 4:3 output modes (`1024×768`, `640×480`). The MS2130S and MS2131S can't start a picture lower in the frame: there the picture sits at the top, with one bar below it.
 - **Free:** the hardware scaler does all the work, in both YUY2 and MJPEG, with no CPU cost, added latency or host-side processing. OBS, `ffplay` and video calls all get the right picture without any crop or scale filters.
 - **Switch it live from any UVC app:** it's exposed as the standard *Backlight Compensation* control (`1` = keep aspect, the default; `0` = stretch), e.g. `v4l2-ctl -d /dev/video0 -c backlight_compensation=0` or the OBS device properties.
 - **Choose your boot default:** `open-ms2130-ctl pillarbox off --save` makes stretch the default across replugs. `pillarbox on --save` or `settings reset` restores aspect-preserving mode.
 - **Native, 1:1 (MS2130/MS2131):** `open-ms2130-ctl pillarbox native` (Backlight Compensation `2`) bypasses both scalers and puts an input that fits the UVC frame 1:1 in its top-left corner, black to the right and below: `640×480`, `720×400` or `1024×768` BIOS and boot screens come out pixel for pixel, for OCR or a pixel compare, cropped at (0, 0) to the input's size. An input larger than the frame is fitted as with pillarbox, but also from the top-left corner. Status page 18 tells where the picture is and whether it is 1:1 (`open-ms2130-ctl status` shows it as `Picture`). Inputs over the SDRAM budget are still stored narrower (see *Input fit*), and then not 1:1. Checked on one MS2131 (Windows 11 source, 1-px black/white noise, YUY2 at 30 fps): `640×480`, `720×576`, `800×600`, `1024×768`, `1280×1024`, `1920×1080` into `1920×1080`, and `2560×1440@30` into `2560×1440`, all at (0, 0) with no wrong pixel; `1280×1024` into `1280×720` came out scaled to `900×720` at (0, 0). Switching the source between six modes 72 times in a row brought every one back 1:1 at (0, 0).
 
 ## Hardware-Verified Capabilities
-- **USB 3.0 SuperSpeed & USB 2.0 High-Speed UVC 1.10 (`345f:2130`)** (High-Speed offers a reduced mode list, below): Both uncompressed **YUY2** and hardware-encoded **MJPEG** (`0xF800`–`0xF827`, baseline YUV 4:2:2, ITU-T T.81 Q=75) Bulk streaming on EP `0x83` via the MS2130 hardware video packetizer (`0xF120`–`0xF12F`) and Synopsys DWC3 circular 3-TRB DMA ring (**0% 8051 CPU usage** during live video streaming).
+This list describes the MS2130 and MS2131, and most of it was measured on an MS2130. On the **MS2130S and MS2131S** these points differ ([details](docs/MS2130S.md)):
+- They have their own [mode list](docs/MS2130S.md#video-capture), built-in EDID and register addresses.
+- `open-ms2130-ctl` has no `latency`, `fit`, `first-copy`, `fast-sdram`, `fast-usb` and `pillarbox native` there.
+- Saved settings and the saved EDID are at `0x20000` and `0x21000` in the flash, behind the larger image.
+
+- **USB 3.0 SuperSpeed & USB 2.0 High-Speed UVC 1.10** (High-Speed offers a reduced mode list, below): Both uncompressed **YUY2** and hardware-encoded **MJPEG** (`0xF800`–`0xF827`, baseline YUV 4:2:2, ITU-T T.81 Q=75) Bulk streaming on EP `0x83` via the chip's hardware video packetizer (`0xF120`–`0xF12F`) and Synopsys DWC3 circular 3-TRB DMA ring (**0% 8051 CPU usage** during live video streaming).
 - **USB UAC 1.0 HDMI Audio**: 48 kHz 16-bit stereo LPCM Isochronous IN streaming on EP `0x82` (IF 2 Audio Control with Master Mute and Volume, 0 to −40 dB on a hardware gain stage; IF 3 Audio Streaming Alt 0/1) via the `0xF100`–`0xF109` hardware audio packetizer and automatic HDMI ACR (`N`/`CTS`) sample-rate detection + hardware ASRC (`0xF841`–`0xF847`), running simultaneously with 1080p60/720p120 video at **0% 8051 CPU usage**.
 - **Live HDMI RX Capture & Animated `NO SIGNAL` Screen**:
   - Open-source 256-byte EDID (`720×400@70` for VGA text and PXE boot screens, `640×480`, `480p`, `576p`, `800×600`, `1024×768`, `720p60/120`, `1280×800`, `1280×1024`, `1440×900`, `1600×900`, `1080p24/30/50/60`, `2560×1440@60/30`, `3840×2160@30`), Synopsys DWC HDMI RX + multi-band Gen3 TMDS PHY lock, live HDMI AVI InfoFrame color-space auto-CSC (`RGB` / `YCbCr 4:4:4` / `4:2:2` / `4:2:0` + DVI fallback), and clean hot-unplug/replug recovery.
@@ -52,6 +79,8 @@ Real captures through the stick (Raspberry Pi 5 source, test chart):
 - **Always USB-Reflashable**: Full [`ms213x_flash`](https://github.com/steve-m/ms213x_flash)-compatible HID vendor protocol on Interface 4 (`0xB5`/`0xB6`/`0xC5`/`0xC6`/`0xF7`/`0xF8`/`0xFE`), initialized before video/HDMI so firmware updates stay over USB 3.0. `0xFE` erases only the 64 KB image block (not the whole chip) when the flash has room for the settings sector. That block includes everything stock firmware keeps below `0x10000`. The MS2131 serial at `0xFC40` is read first and written back after the erase; anything else there needs a full 64 KiB backup to get back.
 
 ## Latency Modes: `low`, `tearfree` and `extreme`
+*For the MS2130 and MS2131. The MS2130S and MS2131S have no such setting and don't need one ([why](docs/MS2130S.md#latency)).*
+
 One setting trades latency against guaranteed whole frames. What it does depends on the output mode:
 
 | Output mode | `tearfree` (default) | `low` | `extreme` (overclocks, below) |
@@ -120,6 +149,8 @@ The saved mode is stored on the stick, so it also applies on another PC or OS. [
 **What you may notice with `low` in a 30 fps output:** to find the first copy, the firmware briefly reads the end of single frames later. On the first copy of a 30 fps game that is invisible. With other content (60 fps games, film), or before the first copy is found, the bottom ~70 lines of those frames can be one input frame newer, every few seconds and more often right after a start or a hitch in the game. `tearfree` avoids that. `open-ms2130-ctl first-copy off` (add `--save` to keep it) turns only the search off and keeps the low latency, the better choice for 60 fps content.
 
 ## `2560×1440` at 60 fps
+*For the MS2130 and MS2131. The MS2130S and MS2131S offer this size at up to 50 fps in YUY2, 60 in NV12 and 144 in MJPEG.*
+
 Pick `2560×1440` YUY2 with 60 fps in the capture app, or 50 for a USB port that can't take 60. (Apps that take the highest rate by themselves now get this mode instead of 30 fps.) A `1440p60` input is passed on 1:1, smaller ones at 50 or 60 Hz are enlarged, and slower inputs like `4K30` keep their own rate.
 
 - **Overclock:** the clocks go up when the stream starts and back down when it ends, never at boot. At the first such stream after a start, the firmware tests whether the SDRAM can take 273 MHz (0.3 s). If not, you get 30 fps at the normal clocks. If USB fails, replug the stick and use 30 fps. From a 50 Hz input the USB bus stays at its normal clock. These are the clocks the mode needs in every latency setting. `extreme`, or `low` with `fast-sdram` or `fast-usb` on, raises them to the 282 and 320 MHz described above.
@@ -130,7 +161,7 @@ Pick `2560×1440` YUY2 with 60 fps in the capture app, or 50 for a USB port that
 - **Tested** on one MS2130 for minutes at a time. On the MS2131 it is built but not tested.
 
 ## Compared with the Stock Firmware
-Measured against a stock stick (`UltraSemi` / `USB3 Video`, `bcdDevice 31.00`) on the same host over USB 3.0. The stock EDID is from the `25ce_b559` image. The stock USB 2.0 rows were measured on a USB 2.0 port; they match the vendor table in the [YuzukiLOHCC-PRO](https://github.com/YuzukiHD/YuzukiLOHCC-PRO) repo (`Bitmap/reslist.png`) except that MJPEG `1600×1200` tops out at 50 fps. Stock picture tests used a Raspberry Pi 5 KMS source (`tools/pi_kms_pattern.py`) into the stock stick over USB 2.0. Rows marked *not measured* still need an A/B test.
+This compares the MS2130 with its stock firmware (for the S chips see [MS2130S.md](docs/MS2130S.md#video-capture)). Measured against a stock stick (`UltraSemi` / `USB3 Video`, `bcdDevice 31.00`) on the same host over USB 3.0. The stock EDID is from the `25ce_b559` image. The stock USB 2.0 rows were measured on a USB 2.0 port; they match the vendor table in the [YuzukiLOHCC-PRO](https://github.com/YuzukiHD/YuzukiLOHCC-PRO) repo (`Bitmap/reslist.png`) except that MJPEG `1600×1200` tops out at 50 fps. Stock picture tests used a Raspberry Pi 5 KMS source (`tools/pi_kms_pattern.py`) into the stock stick over USB 2.0. Rows marked *not measured* still need an A/B test.
 
 | | Stock firmware | `open-ms2130` |
 | :-- | :-- | :-- |
@@ -153,20 +184,22 @@ Measured against a stock stick (`UltraSemi` / `USB3 Video`, `bcdDevice 31.00`) o
 | **Power (KM003C, USB 3.0, Pi 5 1080p60 source)** | idle 13 mA (HPD low, so the source stops transmitting; link suspended), audio-only 164 mA, 1080p60 YUY2 184 mA, MJPEG 185 mA | idle 100 mA with HDMI locked (HPD stays high, so the source keeps driving TMDS; 34 mA with no signal), audio-only 129 mA, 1080p60 YUY2 180 mA |
 
 ## Known Issues
+These are about the MS2130 and MS2131, unless a point names another chip. The open points of the MS2130S and MS2131S are in [MS2130S.md](docs/MS2130S.md).
+
 - **USB 2.0 High-Speed: YUY2 is limited to low frame rates** (stock's list, e.g. `1080p@10`, `640×480@60`), and the four modes at ~41.5 MB/s need a port that sustains it (on one AMD CPU xHCI port behind hubs they ran at 87–97 % of the rate; on the chipset port, full rate). Use MJPEG on USB 2.0, or a USB 3 port, cable and hub.
 - **The YUY2 NO SIGNAL screen streams below the committed rate** (~9 fps at 1080p on USB 3.0, ~23 fps at 640×480 on USB 2.0) because the CPU sends it in hundreds of row-sized transfers per frame. The MJPEG NO SIGNAL screen runs at full rate. (Fixed: before 2026-12-09 no mode streamed at High-Speed, because 30 KB payloads spanned two of Linux `uvcvideo`'s 16 KB High-Speed URBs.)
 - **HDR is passed through, not tone-mapped, and 10/12-bit deep colour is reduced to 8 bits.** Deep colour input (e.g. behind a splitter that forwards a TV's EDID) is decoded correctly, but the built-in EDIDs don't advertise it because the capture is 8-bit anyway. A source switching colour depth causes two short glitches (PHY relock, then a follow-up ~2.5 s later). See [docs/COLOUR.md](docs/COLOUR.md).
 - **Inputs wider than 1920 px lose horizontal detail in the ≤ 1080p output modes.** There they are stored at half the input width (`2560×1440` → 1280 wide, `4K` → 1920 wide) before scaling to the output, to stay within the pre-scaler/SDRAM write rate. Use the `2560×1440` mode for full detail.
 - **`2560×1440` modes:** with `latency low`, the first 1–5 frames after a stream start can tear while the genlock locks in, and content that isn't a 30 fps game can show the bottom ~70 lines one input frame (17 ms) newer every few seconds (more often right after a start). See [Latency Modes](#latency-modes-low-tearfree-and-extreme). The SDRAM runs 17 % above stock's clock while they stream (as in the MS2131 patches), or 57 % with `latency low` and `fast-sdram on` on chips that pass the boot test (tested on one MS2130 and one MS2131, for minutes at a time, not months). Requested rates that aren't a whole number of input frames are rounded to one (30 → 25 fps from 50 Hz). On USB 2.0 (MJPEG only) very detailed content can exceed the link: noise-like 1.77 MB frames ran at ~22 fps instead of 30. The YUY2 NO SIGNAL screen at this size streams at ~5 fps.
-- **No `3840×2160` output at 30 fps:** that is more than the chip's output clock can do, and in YUY2 more than USB 3.0 can carry, so no firmware can add it (numbers in [DEVELOPMENT.md](docs/DEVELOPMENT.md)). 4K30 works as an input and is scaled down.
+- **No `3840×2160` output at 30 fps on the MS2130 and MS2131:** that is more than the chip's output clock can do, and in YUY2 more than USB 3.0 can carry, so no firmware can add it (numbers in [DEVELOPMENT.md](docs/DEVELOPMENT.md)). 4K30 works as an input and is scaled down. The MS2130S and MS2131S have this size, in MJPEG up to 60 fps; in YUY2 USB 3.0 only carries about 24.
 - Upscaled modes (e.g. `720p` → `1080p`) lose the bottom output line (it is black); downscales are exact. After a long `720p120` stream the next stream sometimes starts with ~15 short frames until the watchdog resets the bridge (also in older builds). The first frame after a mode switch can show the previous mode in its top rows. Live ↔ NO SIGNAL handovers have a short freeze or gap. Details in [ROADMAP.md](ROADMAP.md).
 
 ## Supported Hardware & Current Scope
 - **Tested on:** MS2130 USB 3.0 HDMI capture sticks (standard 25-series SPI NOR flash) on USB 3.0 SuperSpeed. USB 2.0 High-Speed works with a reduced YUY2 list (stock's) and every MJPEG mode.
 - **MS2131 (experimental, `make BOARD=ms2131`):** runs on two cards so far (PCBs `MS2131_V1.2_20230416` and `U166-C-V1_2`, an Xbox Series S or a laptop as the source, one 1440p monitor, Linux host). Working there: capture, USB audio, HDMI OUT with and without a stream, the monitor's EDID passed on to the source, the status LEDs (HDMI input locked, monitor on HDMI OUT, stream open; on the `U166-C-V1_2` board the one by the USB port is always on, whatever the firmware does, so only the two HDMI ones follow there), and reflashing over USB. On the second card, HDR from a laptop reached an HDR monitor on HDMI OUT (`open-ms2130-ctl hdr on`, see [docs/COLOUR.md](docs/COLOUR.md#hdr)). The 3.5 mm output and its level setting (`open-ms2130-ctl jack-level`) were checked by ear on both cards. The microphone jack carried a line-level signal into the USB audio on the second card (it replaces the HDMI sound while plugged in, as stock). Not tested: a real microphone, a console as the HDR source, other sources, monitors and boards. Make a full 64 KiB backup first (see [Build & Flash](#build--flash)), and don't flash the MS2130 build: HDMI OUT stays dead with it.
-- **MS2130S (experimental, `345f:2132`)** — [Simulate boot, verify a backup and read stock registers](docs/MS2130S.md). HDMI input, video capture and audio work, with every video mode of the stock firmware: YUY2, MJPEG, NV12 and RGB24, up to `2160p60` and `1080p240` in MJPEG. Not in stock: native `2560×1080`, `1920×1200` and `1280×800` at 60 fps, pixel-exact in YUY2, and `1280×720` at 144 fps in YUY2 or 240 fps in NV12. Tested on one card, over USB 3.0 and 2.0. After each plug-in, leave it connected to a running PC for about 5 seconds, otherwise the next one starts the ROM loader and the firmware has to be flashed again. Never flash the MS2130/MS2131 images to an MS2130S.
-- **MS2131S** remains untested.
-- **Current scope:** Uncompressed YUY2 and hardware-encoded MJPEG output (stock's 11 sizes from `640×480` to `1920×1080` plus `640×360`/`384×216`/`320×240`, at 10 to 60 fps plus `720p120`, and `2560×1440` at 15 to 60 fps, scaling HDMI inputs from `640×480` up to `3840×2160@30`) and 48 kHz 16-bit stereo PCM audio (32 and 44.1 kHz HDMI audio is resampled to 48 kHz by the hardware ASRC at the correct pitch, but with audible-quality limits (~−35 dBc images); 88.2 and 96 kHz go through the resampler too, at lower quality than 48 kHz; 176.4/192 kHz is not supported, and the EDIDs only advertise 32/44.1/48 kHz). Idle power gating is in (132 → 100 mA idle); further improvements are planned — see [ROADMAP.md](ROADMAP.md).
+- **MS2130S (experimental, `make BOARD=ms2130s`):** HDMI input, video capture and audio work, with every video mode of the stock firmware: YUY2, MJPEG, NV12 and RGB24, up to `2160p60` and `1080p240` in MJPEG. Not in stock: native `2560×1080`, `1920×1200` and `1280×800` at 60 fps, pixel-exact in YUY2, and `1280×720` at 144 fps in YUY2 or 240 fps in NV12. Tested on one card, over USB 3.0 and 2.0. Before you flash one, read [MS2130S and MS2131S](#ms2130s-and-ms2131s). Measurements and open points: [docs/MS2130S.md](docs/MS2130S.md).
+- **MS2131S (experimental, `make BOARD=ms2131s`):** the MS2130S firmware plus the outputs. Working on one card: capture and USB audio over USB 3.0 and 2.0, HDMI OUT with picture, sound and the monitor's EDID passed on to the source, the 3.5 mm output, and the microphone and line-in jacks (`open-ms2130-ctl line-in on`). Sources were a Raspberry Pi 5 and an Xbox Series X. Not tested: a real microphone, other consoles, a second card. See [docs/MS2130S.md](docs/MS2130S.md#ms2131s).
+- **Current scope (MS2130 and MS2131):** Uncompressed YUY2 and hardware-encoded MJPEG output (stock's 11 sizes from `640×480` to `1920×1080` plus `640×360`/`384×216`/`320×240`, at 10 to 60 fps plus `720p120`, and `2560×1440` at 15 to 60 fps, scaling HDMI inputs from `640×480` up to `3840×2160@30`) and 48 kHz 16-bit stereo PCM audio (32 and 44.1 kHz HDMI audio is resampled to 48 kHz by the hardware ASRC at the correct pitch, but with audible-quality limits (~−35 dBc images); 88.2 and 96 kHz go through the resampler too, at lower quality than 48 kHz; 176.4/192 kHz is not supported, and the EDIDs only advertise 32/44.1/48 kHz). Idle power gating is in (132 → 100 mA idle); further improvements are planned — see [ROADMAP.md](ROADMAP.md).
 
 ## Toolchain
 Install **SDCC 4.2.0 or newer** (Small Device C Compiler; releases are built with 4.6.0) and Python 3; check with `sdcc --version`, and if your distribution ships an older one, use the [SDCC release](https://sourceforge.net/projects/sdcc/files/) instead:
@@ -190,9 +223,9 @@ make flash-tool
 build/open-ms2130-flash -r backup.bin   # the whole 64 KiB
 make flash                              # or: build/open-ms2130-flash build/open_ms2130.bin
 ```
-For an **MS2131**, add `BOARD=ms2131` to every `make` command; the files are then in `build-ms2131/`. The tool works with open-ms2130, the stock firmware and the ROM loader, and verifies what it wrote.
+For an **MS2131**, add `BOARD=ms2131` to every `make` command; the files are then in `build-ms2131/`. An **MS2130S** or **MS2131S** needs one more step, see [below](#ms2130s-and-ms2131s). The tool works with open-ms2130, the stock firmware and the ROM loader, and verifies what it wrote.
 
-**It refuses an image for another board.** Every open-ms2130 and stock image seen so far contains the USB ID it enumerates with, and the tool compares that with the card's before it erases anything. Two cases need `-b ms2130`, `-b ms2131` or `-b ms2130s` to say what the card is: a card in the ROM loader, which has the same ID on both boards, and a card that already got the firmware of another board. Read the marking on the chip or the card's label first.
+**It refuses an image for another board.** Every open-ms2130 and stock image seen so far contains the USB ID it enumerates with, and the tool compares that with the card's before it erases anything. Two cases need `-b ms2130`, `-b ms2131`, `-b ms2130s` or `-b ms2131s` to say what the card is: a card in the ROM loader, whose ID only tells the S chips (`345f:0001`) from the other two (`534d:2130`), and a card that already got the firmware of another board. Read the marking on the chip or the card's label first.
 
 **MS2131** cards store their own 8-digit serial one digit per byte at flash offset `0xFC40`, after the code ([#1](https://github.com/columna1/open-ms2130/issues/1)). A full backup (`-r`) includes the serial. When restoring a backup from another card, the flasher keeps the destination card's valid serial and verifies the result with that substitution. If the destination has no valid serial, the backup can restore it. A separate `-v` compares the original file byte for byte, so it reports a difference for a donor backup.
 
@@ -202,7 +235,21 @@ On MS2130 and MS2131, both protocols write the header last. The HID path checks 
 
 Unplug and replug the stick to boot the new firmware.
 
-**No replug after a flash.** When the card already runs an open-ms2130 build with the reload command, the flasher starts the new firmware itself: after `Verified` it asks the running firmware to restart through the chip's ROM loader, which loads the flash again as a replug does, waits, and prints `The card restarted and runs the new firmware`. The card is off USB for about a second (measured on an MS2131). `-n` skips this. It is the old firmware that does the restart, so the first flash of a build with this feature still needs one replug; so does a card on stock firmware, an MS2130 or MS2131 in the ROM loader, and an MS2130 or MS2131 image without the feature (an older release). `open-ms2130-ctl restart --reload` does the same without flashing. If the ROM loader does not accept the image, the card comes back as the ROM loader (`534d:2130`) and both tools say so: flash again with `-b ms2130` or `-b ms2131` (the tools name the one), no replug needed. If the card does not come back at all, replug it. The Windows build of the flasher does the same, with the same messages; there this step has only run against simulated cards so far (`open-ms2130-ctl.exe restart --reload` has run on Windows 11 with a card). Measured on one MS2131 so far. On one MS2130 the same code worked in a shorter test: `restart --reload` had the card back after 2.4 s, and an image written without a replug was the one that ran afterwards. Details in [DEVELOPMENT.md](docs/DEVELOPMENT.md#restart-through-the-roms-flash-loader). An MS2130S does it in another way ([MS2130S.md](docs/MS2130S.md#start-a-new-image-without-a-replug)): there the image needs no extra code, but without a valid image in the flash the card needs a replug. The flasher also starts the image it has written through an MS2130S's ROM loader.
+**No replug after a flash.** When the card already runs an open-ms2130 build with the reload command, the flasher starts the new firmware itself: after `Verified` it asks the running firmware to restart through the chip's ROM loader, which loads the flash again as a replug does, waits, and prints `The card restarted and runs the new firmware`. The card is off USB for about a second (measured on an MS2131). `-n` skips this. It is the old firmware that does the restart, so the first flash of a build with this feature still needs one replug; so does a card on stock firmware, an MS2130 or MS2131 in the ROM loader, and an MS2130 or MS2131 image without the feature (an older release). `open-ms2130-ctl restart --reload` does the same without flashing. If the ROM loader does not accept the image, the card comes back as the ROM loader (`534d:2130`) and both tools say so: flash again with `-b ms2130` or `-b ms2131` (the tools name the one), no replug needed. If the card does not come back at all, replug it. The Windows build of the flasher does the same, with the same messages; there this step has only run against simulated cards so far (`open-ms2130-ctl.exe restart --reload` has run on Windows 11 with a card). Measured on one MS2131 so far. On one MS2130 the same code worked in a shorter test: `restart --reload` had the card back after 2.4 s, and an image written without a replug was the one that ran afterwards. Details in [DEVELOPMENT.md](docs/DEVELOPMENT.md#restart-through-the-roms-flash-loader). An MS2130S or MS2131S does it in another way ([MS2130S.md](docs/MS2130S.md#start-a-new-image-without-a-replug)): there the image needs no extra code, but without a valid image in the flash the card needs a replug. The flasher also starts the image it has written through the ROM loader of these two.
+
+### MS2130S and MS2131S
+Their image starts with a 48-byte header from the stock firmware, so there is no ready-made one: you build it with a backup of your own card. For an MS2130S:
+```bash
+make BOARD=ms2130s flash-tool
+build-ms2130s/open-ms2130-flash -r backup.bin          # the stock firmware
+python3 tools/pack_fw.py --verify-ms2130s backup.bin   # go on only if this passes
+make BOARD=ms2130s MS2130S_TEMPLATE=backup.bin flash
+```
+For an MS2131S, use `BOARD=ms2131s`, `build-ms2131s/` and `MS2131S_TEMPLATE=backup.bin`. The check is the same. Keep the backup: it is also the way back to the stock firmware.
+
+- **Never flash an MS2130 or MS2131 image to these cards,** or the other way round. `open-ms2130-flash` refuses that, unless a wrong `-b` tells it otherwise.
+- **After each plug-in, leave the card connected to a running PC for about 5 seconds.** The firmware marks itself as bootable only once a PC has set it up. Unplugged earlier, the card starts as the ROM loader (`345f:0001`) the next time and has to be flashed again with `-b ms2130s` or `-b ms2131s`, which takes about 2.5 minutes. In return, a build that never gets USB running normally ends up in the ROM loader after a replug, where it can be replaced ([Trial boot](docs/MS2130S.md#trial-boot)).
+- **MS2131S with an external power input:** after flashing from stock, disconnect USB, external power and HDMI. While one of them powers the card, the old firmware keeps running.
 
 ### `open-ms2130-ctl` on Windows
 The control CLI uses the Windows HID driver that already serves the stick, so it needs no libusb, no Zadig and no driver change, and it can run while a viewer or llmon uses the stick. Build one static `open-ms2130-ctl.exe` (Windows 10 or newer) by cross-compiling from Linux, or natively in MSYS2:
@@ -245,9 +292,10 @@ If a write is interrupted, the card has no header page and starts the ROM loader
 - `src/video_timing.c` — Output timing for an input and a UVC mode, input fit, hardware scaler
 - `src/genlock.c` — Output VSYNC locked to the input, first copy of 30 fps games, two-speed read, latency switch
 - `src/video_int.h` — What these five share
-- `src/video_common.c` / `.h` — What they share with the MS2130S driver `src/video_s.c`: test pattern and blank, JPEG tables
-- `src/video_s.c`, `src/flash_update.c` / `.h`, `src/restart.c` / `.h`, `src/watchdog.h` — MS2130S only: its video driver, trial boot and firmware update, restart and watchdog ([docs/MS2130S.md](docs/MS2130S.md))
-- `src/hdmitx.c` / `.h`, `src/codec.c` / `.h` — MS2131 only: HDMI output with the monitor's EDID, audio codec of the 3.5 mm jacks
+- `src/video_common.c` / `.h` — What they share with the video driver of the S chips, `src/video_s.c`: test pattern and blank, JPEG tables
+- `src/video_s.c`, `src/flash_update.c` / `.h`, `src/restart.c` / `.h`, `src/watchdog.h` — MS2130S and MS2131S only: their video driver, trial boot and firmware update, restart and watchdog ([docs/MS2130S.md](docs/MS2130S.md))
+- `src/board.h` — What each board has (HDMI OUT, audio codec)
+- `src/hdmitx.c` / `.h`, `src/codec.c` / `.h` — MS2131 and MS2131S only: HDMI output with the monitor's EDID, audio codec of the 3.5 mm jacks
 - `src/nosig.c` / `.h` — Pre-rendered DWC3 SRAM **`NO SIGNAL`** / **`OUT OF RANGE`** screen (YUY2 rows and composed MJPEG) with animated live indicator & clean EOF handover to hardware DMA
 - `tools/nosig_jpeg.py` — Byte-exact reference model of the MJPEG `NO SIGNAL` encoder (`python3 tools/nosig_jpeg.py 1920 1080 0 out.jpg [1]`, `1` = OUT OF RANGE)
 - `src/audio.c` / `.h` — HDMI RX audio extraction, ACR sample-rate detection, `0xF84x` hardware ASRC & `0xF10x` Isoch IN audio packetizer
@@ -255,22 +303,22 @@ If a write is interrupted, the card has no header page and starts the ROM loader
 - `src/edid.c` / `.h` — Live EDID upload (HID `0xA3`) and the saved boot EDID in SPI flash
 - `src/settings.c` / `.h` — Saved boot defaults in SPI flash
 - `src/reload.c` / `.h`, `src/reload_catch.c` — Restart through the ROM's flash loader, so a new image starts without a replug (MS2130, MS2131)
-- `src/ms2130_regs.h` — MS2130 SFR & XDATA register definitions and access macros
+- `src/ms2130_regs.h` — SFR & XDATA register definitions and access macros
 - `tools/open_ms2130_ctl.c` — Host telemetry CLI (`make ctl`: libusb-1.0 on Linux, the Windows HID driver on Windows)
 - `tools/open_ms2130_flash.c` — Flash tool (`make flash-tool`)
 - `tools/host_common.h` — What the control tool and the flash tool share
-- `tools/pack_fw.py` — Packs Intel HEX into MS2130 `3C C3` flash image and verifies checksums
+- `tools/pack_fw.py` — Packs Intel HEX into a `3C C3` flash image and verifies checksums
 - `tools/outline.py`, `tools/stack_depth.py`, `tools/gen_version.py` — Build steps: shares equal code between all files, checks the stack, writes the git build ID
 - `tools/pi_kms_pattern.py`, `tools/pi_ycbcr.py`, `tools/check_*.py`, `tools/geom_check.py`, `tools/uvc_mode_matrix.py`, `tests/tearfree.py` — Hardware tests with a Raspberry Pi as the source
 - `tests/` — Host simulations of the firmware and the tools (`make test flash-test ctl-test`)
 - `AGENTS.md` — Entry point for coding agents, points to the coding guidelines (`CLAUDE.md` loads it in Claude Code)
-- `docs/registers.md` — Hardware-verified MS2130 register map and architecture notes
-- `docs/MS2130S.md` — What differs on the MS2130S, and what has been checked
+- `docs/registers.md` — Hardware-verified register map and architecture notes
+- `docs/MS2130S.md` — What differs on the MS2130S and MS2131S, and what has been checked
 - `docs/COLOUR.md` — Exact RGB → YCbCr pipeline (measured per code, for LUTs), HDR behaviour, ambilight/HyperHDR and splitter notes
 - `docs/DEVELOPMENT.md` — Contributor workflow: [coding guidelines](docs/DEVELOPMENT.md#coding-guidelines) (also for coding agents), building, safe flashing, live HID register debugging, and V4L2/FFmpeg/ALSA verification recipes
 - `ROADMAP.md` — Planned features, compatibility goals, and future improvements
 
 ## Disclaimer & License
-`open-ms2130` is an independent open-source project and is **not affiliated with, endorsed by, or associated with MacroSilicon or UltraSemi**. USB VID:PID `345f:2130` is used strictly for compatibility with existing MS2130 hardware, OS UVC/UAC drivers, and `ms213x_flash`.
+`open-ms2130` is an independent open-source project and is **not affiliated with, endorsed by, or associated with MacroSilicon or UltraSemi**. The USB IDs `345f:2130` to `345f:2133` are those of the stock firmware and are used strictly for compatibility with existing hardware, OS UVC/UAC drivers, and `ms213x_flash`.
 
 Released under the **MIT License** — see [LICENSE](LICENSE). Built with [SDCC](https://sdcc.sourceforge.net/) and tested with [`ms213x_flash`](https://github.com/steve-m/ms213x_flash).

@@ -1,6 +1,8 @@
-# MS2130 Hardware & Register Reference
+# MS2130, MS2131, MS2130S and MS2131S Hardware & Register Reference
 
-Hardware-verified on live MacroSilicon **MS2130** silicon (`open-ms2130` firmware + live USB HID register dumps).
+Hardware-verified on live MacroSilicon silicon (`open-ms2130` firmware + live USB HID register dumps).
+
+**Which chip a section is about:** most of this page was measured on the **MS2130** and also holds for the **MS2131**. The **MS2130S** and **MS2131S** share the USB core, the HDMI receiver and the HID protocol, but have other clocks and other audio and video paths: see [MS2130S audio path](#ms2130s-audio-path-srcaudioc) and [MS2130S video path](#ms2130s-video-path-srcvideo_sc), which are about both S chips. Differences within the shared parts are noted where they occur, more in [MS2130S.md](MS2130S.md).
 
 ## SPI Flash Image Format (`3C C3`)
 | Offset | Size | Field |
@@ -245,7 +247,7 @@ All `0xE000`–`0xEFFF` registers are 32-bit little-endian (writes commit on byt
 * `0xF900`–`0xF9FF`: 256-byte DDC EDID RAM (write while `0xF062` bit 7 = 1, then clear bit 7 to hand to DDC slave). CPU reads return `0xFF` unless bit 7 is set. Changing it live only takes effect once the source re-reads it, which it does after an HPD low pulse (≥ 100 ms; open-ms2130 holds HPD low ~600 ms)
 * `0xFC00`–`0xFC10`: TMDS analog PHY PLL wrapper (`0xFC01` bit 6 = powerdown, must be cleared to 0; `0xFC00` bits 2:0 = PLL reset; VCO post-divider bands in `0xFC05`/`0xFC08`: `< 50 MHz` → `0x04`/`0x40`, `50–100 MHz` → `0x05`/`0x80`, `>= 100 MHz` → `0x06`/`0x00`, with `0xFC00` = `0x6x`). It clocks the RX audio FIFO too, and what that needs goes by the audio rate: ≤ 48 kHz runs with all three (and with `0x05`/`0x80`/`0x3x` at ≥ 100 MHz), 88.2/96 kHz needs `0x05`/`0x80` with `0xFC00` = `0x3x` at ≥ 100 MHz (measured, MS2131), 176.4/192 kHz presumably `0x04`/`0x40` with `0x1x` (not tried, and those rates are not supported). open-ms2130 keeps the TMDS bands up to 48 kHz and uses the other two above, at any TMDS clock (`audio_pll_set()`)
 
-## HDMI Transmitter (MS2131 only, `0xFB00`–`0xFB0F`, `0xFD00`–`0xFDEE`)
+## HDMI Transmitter (MS2131 and MS2131S, `0xFB00`–`0xFB0F`, `0xFD00`–`0xFDEE`)
 Drives HDMI OUT. The DDC and PHY I2C masters are laid out like the Synopsys DesignWare HDMI TX (Linux `dw-hdmi`: `0x7E00` is `0xFD80` here, `0x3020` is `0xFDE0`). The start sequence is in `src/hdmitx.c`.
 
 * `0xFB02` bit 0: monitor connected; valid without an input signal. Needs `0xFD04` bit 2.
