@@ -243,6 +243,7 @@ If a write is interrupted, the card has no header page and starts the ROM loader
 - `src/video_timing.c` — Output timing for an input and a UVC mode, input fit, hardware scaler
 - `src/genlock.c` — Output VSYNC locked to the input, first copy of 30 fps games, two-speed read, latency switch
 - `src/video_int.h` — What these five share
+- `src/video_common.c` / `.h` — What they share with the MS2130S driver `src/video_s.c`: test pattern and blank, JPEG tables
 - `src/nosig.c` / `.h` — Pre-rendered DWC3 SRAM **`NO SIGNAL`** / **`OUT OF RANGE`** screen (YUY2 rows and composed MJPEG) with animated live indicator & clean EOF handover to hardware DMA
 - `tools/nosig_jpeg.py` — Byte-exact reference model of the MJPEG `NO SIGNAL` encoder (`python3 tools/nosig_jpeg.py 1920 1080 0 out.jpg [1]`, `1` = OUT OF RANGE)
 - `src/audio.c` / `.h` — HDMI RX audio extraction, ACR sample-rate detection, `0xF84x` hardware ASRC & `0xF10x` Isoch IN audio packetizer
@@ -250,10 +251,11 @@ If a write is interrupted, the card has no header page and starts the ROM loader
 - `src/edid.c` / `.h` — Live EDID upload (HID `0xA3`) and the saved boot EDID in SPI flash
 - `src/ms2130_regs.h` — MS2130 SFR & XDATA register definitions and access macros
 - `tools/open_ms2130_ctl.c` — Host telemetry CLI (`make ctl`: libusb-1.0 on Linux, the Windows HID driver on Windows)
+- `tools/host_common.h` — What the control tool and the flash tool share
 - `tools/pack_fw.py` — Packs Intel HEX into MS2130 `3C C3` flash image and verifies checksums
 - `docs/registers.md` — Hardware-verified MS2130 register map and architecture notes
 - `docs/COLOUR.md` — Exact RGB → YCbCr pipeline (measured per code, for LUTs), HDR behaviour, ambilight/HyperHDR and splitter notes
-- `docs/DEVELOPMENT.md` — Contributor workflow: building, safe flashing, live HID register debugging, and V4L2/FFmpeg/ALSA verification recipes
+- `docs/DEVELOPMENT.md` — Contributor workflow: [coding guidelines](docs/DEVELOPMENT.md#coding-guidelines) (also for coding agents), building, safe flashing, live HID register debugging, and V4L2/FFmpeg/ALSA verification recipes
 - `ROADMAP.md` — Planned features, compatibility goals, and future improvements
 
 ## Disclaimer & License

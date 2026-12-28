@@ -53,8 +53,8 @@ PACK_CHECK = --pin F20B=F000000000000080FE --pin F6E3=90FFFF7401F080FE --code-le
 endif
 # The flash is nearly full, so each file gets the optimizations that make it smallest, as far as the
 # direct-addressed internal RAM allows: SDCC's spill locations (sloc) for gcse / loop invariants go in DSEG
-# (0x08..0x7F, ~110 B left after bits/overlay), which the linker must fit. Picked by trying all 16 combinations
-# of these four flags per file; functions that would need too much RAM have a "#pragma nogcse".
+# (0x08..0x7F, ~110 B left after bits/overlay), which the linker must fit. Picked by trying all combinations
+# of --noinvariant, --noinduction and --nogcse per file; functions that would need too much RAM have a "#pragma nogcse".
 # Exception: --noinduction would save 80 B in spi_flash, but every byte read or written takes over 20 % longer with it.
 # Check: the link (DSEG must fit) and tools/stack_depth.py vs. the stack space in build/open_ms2130.mem.
 NOOPT_codec        = --noinvariant

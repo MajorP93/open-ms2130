@@ -7,7 +7,7 @@ This guide documents the complete workflow, tools, live-register debugging techn
 ## 1. Prerequisites & Tools
 
 ### Required Toolchain
-- **SDCC 4.2.0 or newer** — 8051 C compiler (`--model-large`); the build also runs its `sdas8051` assembler directly (`SDAS=` to override). Code size of the MS2130 / MS2131 build: 57,121 / 61,047 B with 4.6.0 and 58,210 / 62,284 B with 4.2.0, of the 64,512-byte limit; releases are built with 4.6.0.
+- **SDCC 4.2.0 or newer** — 8051 C compiler (`--model-large`); the build also runs its `sdas8051` assembler directly (`SDAS=` to override). Code size of the MS2130 / MS2131 / MS2130S build: 56,559 / 60,467 / 52,698 B with 4.6.0 and 57,574 / 61,630 / 53,869 B with 4.2.0, of the 64,512-byte limit; releases are built with 4.6.0.
 - **Python 3** — used by `tools/pack_fw.py` and test scripts
 - **libusb-1.0** development files, for our flasher (`make flash-tool`) and `open-ms2130-ctl` (not for their Windows builds, `make flash-tool-win` and `make ctl-win`, which need mingw-w64)
 - **[`ms213x_flash`](https://github.com/steve-m/ms213x_flash)** — USB HID SPI NOR flasher (`ms213x_flash -r` / `-w`), an alternative without a board check
@@ -33,11 +33,14 @@ This compiles all `src/*.c` modules with SDCC to `build/raw/*.asm`, assembles th
 GitHub Actions runs **Firmware and host tests** for pull requests and pushes to `main`. To reproduce the checks in a clean checkout with SDCC, Python 3, Clang, pkg-config and the libusb-1.0 development files installed, run
 
 ```bash
-make CC=clang ctl test
+make CC=clang ctl flash-tool test flash-test ctl-test
 make BOARD=ms2130 verify
 python3 tools/stack_depth.py build --summary MS2130
 make BOARD=ms2131 verify
 python3 tools/stack_depth.py build-ms2131 --summary MS2131
+make BOARD=ms2130s build-ms2130s/open_ms2130.ihx
+python3 tools/stack_depth.py build-ms2130s --summary MS2130S
+make BOARD=ms2130s test-boot
 ```
 
 CI runs both boards in parallel compiler jobs. Ubuntu 24.04 supplies SDCC 4.2.0 for minimum-version compatibility. The release job uses the checksum-verified upstream SDCC 4.6.0 archive. Run the firmware commands above with each version on `PATH` to reproduce both reports. The **Firmware and host tests** check requires both jobs to pass.
@@ -48,13 +51,89 @@ The HDMI transmitter and codec simulations run once in the compatibility job. Ea
 
 The Actions run summary groups reports by SDCC version and shows the packed image size and each board's memory budget. Code flash excludes the image header and checksums. Internal RAM includes the allocated bytes in the linker map plus the estimated peak stack, so the stack row is already counted. Free internal RAM can be fragmented or outside the direct address range. Compare results from the same SDCC version because compiler versions produce different layouts.
 
+### Coding Guidelines
+These rules are for everyone who changes this code, people and coding agents alike. Read them before the first edit, and go through the [checklist](#checklist-for-a-change) before you call a change done. "Must" and "never" have no exceptions other than the ones named here. If you need another one, say so in the pull request, with the reason and the measured numbers.
+
+The order of priorities is: **it works on the stick, the main loop stays fast, the code is easy to maintain, the image is small.** Flash is scarce (the MS2131 build with SDCC 4.2.0 has the least left), but never trade one of the first three for a few bytes.
+
+#### 1. Look for what is there before you write something new
+- **Never write a second version of something.** Search first, for the register address, the constant and the task: `grep -rn "0xEF80\|InfoFrame" src/`. If a function does nearly what you need, extend it or give it a parameter.
+- Use these helpers. Don't write your own version of them:
+
+| Task | Use | In |
+| :--- | :--- | :--- |
+| Registers, little-endian values in buffers | `XREG()`, `XREG16()`, `XREG32()`, `LE16()`, `LE32()` | `ms2130_regs.h` |
+| A fixed register sequence | a `regop_t` table and `run_table()` | `hw.h` |
+| Wait for status bits, wait a time, start a PLL | `reg_wait()`, `delay_10us()`, `delay_ms()`, `pll_start()` | `hw.h` |
+| Wait and keep USB served | `delay_ms_approx()` | `hdmirx.h` |
+| Difference of two 32-bit values | `u32_abs_diff()` | `hw.h` |
+| Measure time | `dwc3_uframe()` | `dwc3.h` |
+| 32-bit registers of the HDMI receiver | `dwc_hdmi_read32()`, `dwc_hdmi_write32()`, `dwc_hdmi_mod32()` | `hdmirx.h` |
+| "Has an AVI InfoFrame arrived?" (not MS2130S) | `gl_avi_event()` | `video.h` |
+| Test pattern, blank, JPEG tables on every board | `video_common.c` | `video_common.h` |
+| Data stage of a control request | `ep0_begin()`, `ep0_put*()`, `ep0_end()` | `usb_hid.c` |
+| CRC-16, "is this flash area erased?" | `settings_crc16()`, `spi_flash_is_filled()` | `settings.h`, `spi_flash.h` |
+| What both host tools need | `tools/host_common.h` | |
+
+- **Three reasons allow a copy,** and a comment next to it must name the one that applies: the code runs on every main loop pass and a call was measured to be too slow (`OUTLINE_KEEP`), the hardware of two boards really differs, or the shared version was measured to be larger *and* the copy is only a few lines.
+
+#### 2. Put it in the right place
+- Each module owns its registers and its state. Another module calls a function of it and doesn't touch either. State is `static`; what others need is declared in the module's header, with a comment that says what it does.
+- `video.h` is for the rest of the firmware, `video_int.h` only for the parts of the MS2130 / MS2131 video pipeline, `video_common.h` for what those share with the MS2130S driver `video_s.c`.
+- A new file is right when it has a task of its own that one sentence can describe. Add it to `SRCS` in the Makefile and to the file list in the README.
+- **Boards:** keep `#ifdef BOARD_*` blocks as small as possible, around the lines that differ and not around a second copy of the function. A function that only one board calls must only be compiled for that board: the linker doesn't remove unused functions.
+
+#### 3. Write C that is safe with SDCC on the 8051
+- C99, types from `stdint.h`, a `u` / `uL` suffix on unsigned constants, `(uint8_t)~x` when a complement goes into 8 bits. No new compiler warnings, from SDCC or from the host builds.
+- **Never** use recursion, function pointers, `malloc`, floating point, `printf` or struct assignment in the firmware. (SDCC calls `___memcpy()` for a struct assignment, and `tools/stack_depth.py` can't follow function pointers.)
+- Functions are not reentrant: parameters and locals are static. A function that runs inside `usb_hid_poll()` must not also be on the way of a caller that waits with `usb_hid_poll()`.
+- Never block the main loop for more than ~1 ms while something streams. Every loop that waits for hardware must have a limit, and every loop that subtracts or divides must end for *any* value, also 0. (A step of 0 in the genlock once stopped the main loop, and USB with it, until a replug.)
+- A constant with a meaning gets a name. A register or value found on hardware gets a comment that says what was measured, on which chip.
+- Names start with the module (`uvc_`, `gl_`, `hdmi_`). Variables that are read or written over HID have `_dbg_` in the name, are not `static`, and are described under [Watchdog Counters](#debug-tool-ms2130_reg-in-llmon--watchdog-counters).
+- Comments say *why*, in plain and short sentences. Don't describe what the next line does.
+
+#### 4. Keep it small, and measure
+The next two sections explain what makes code small here. The rules:
+- **Measure every change that is meant to save space, on its own, on the finished image** (`ROM/EPROM/FLASH` in `build/open_ms2130.mem`). Keep it only if it helps. Guesses are often wrong, because `tools/outline.py` already shares equal instructions between all files. Measured on this code:
+
+| Change | MS2130 |
+| :--- | ---: |
+| Frequently used flags from XDATA to `__bit` | −270 B |
+| Audio clock servo: one version for all boards, math in smaller steps | −240 B |
+| One `switch` case per saved setting into a table | −65 B |
+| EDID store: two checksum loops into one, and the header from a table | −71 B |
+| A parameter that was 0 in every call removed | −24 B |
+| Six `x ? a : b` on the same condition into one `if` | −53 B |
+| Five equal 12-byte copy loops into a function with two pointers | **+64 B** |
+| Eight 32-bit accesses to USB core registers into a table | **+180 B** (MS2130S; the MS2130 no longer linked) |
+
+- So remove duplicates to make the code easier to maintain, and look for space in code that is *wasteful*: 32-bit math that fits in 16 bits, a condition tested again and again, parameters that never change, variables and functions nobody uses.
+- After larger changes to a file, try the `NOOPT_<file>` flags again. `video_s.c` had none for a while, which cost 1.7 KB.
+
+#### Checklist for a change
+Run all of this in the root of the repository. Each command must succeed.
+```bash
+make CC=clang ctl flash-tool test flash-test ctl-test       # host tools and all simulations; CC=gcc works too
+make BOARD=ms2130 verify  && python3 tools/stack_depth.py build --check
+make BOARD=ms2131 verify  && python3 tools/stack_depth.py build-ms2131 --check
+make BOARD=ms2130s build-ms2130s/open_ms2130.ihx && python3 tools/stack_depth.py build-ms2130s --check
+make BOARD=ms2130s test-boot
+```
+1. All three boards build with **both** SDCC 4.6.0 and 4.2.0. 4.2.0 needs more flash and more internal RAM, so a change can link with one and not with the other. Without 4.2.0 at hand, let CI check it and wait for the result.
+2. New behaviour has a test in `tests/`, and a fixed bug has one that failed before, where the simulations reach it.
+3. A refactoring changes no behaviour. A bug found on the way gets a commit of its own.
+4. The code size of each board before and after is in the pull request, from the same SDCC version.
+5. Changes to video, audio, USB or timing ran on a stick, or the pull request says that they did not, and on which boards. Changes on the main loop's path were checked for late genlock events (see "The 10 Hz poll has a time budget" below).
+6. Documentation matches: `docs/registers.md` for registers and the HID protocol (raise `HID_STATUS_PROTO_VER` when hosts need to know), this file for debug variables, the README for features and files.
+7. Nothing is left over: no commented-out code, unused functions, unused macros or debug output.
+
 ### Code Size
-- **Per-file optimization flags** (`NOOPT_<file>` in the Makefile): each file gets the combination of `--nolospre --noinvariant --noinduction --nogcse` that makes it smallest, as far as the internal RAM allows (below). Re-check after big changes to a file.
-- **`tools/outline.py`** works on the assembly of the whole firmware at once (55.1 -> 45.8 KB of code). It runs after SDCC's own optimizer and checks its result against SDCC's output before writing.
+- **Per-file optimization flags** (`NOOPT_<file>` in the Makefile): each file gets the combination of `--noinvariant --noinduction --nogcse` (`--nolospre` changes nothing) that makes it smallest, as far as the internal RAM allows (below). Re-check after big changes to a file.
+- **`tools/outline.py`** works on the assembly of the whole firmware at once (64.2 -> 53.3 KB of code). It runs after SDCC's own optimizer and checks its result against SDCC's output before writing.
   - *Sharing:* runs of plain instructions (moves, arithmetic, XDATA loads/stores and calls of functions by name: no jumps, labels, stack or `@r0/@r1`) that occur often enough move into helpers ending in `ret`, with an `lcall` in each place, or an `ljmp` if the run ends with the function. The copies can be in different files, so splitting a file costs nothing. Three passes, so a helper can call an earlier one (up to 6 B of stack for such a chain; a helper can also call an ordinary function that uses helpers again; `tools/stack_depth.py` counts the whole path). An SDCC `--peep-file` rule doing the same was wrong, because the peephole liveness assumes a call reads no `r0`–`r7` and dropped the register moves feeding the shared code.
   - *Jumps:* a branch around an `ljmp` becomes one short branch, and `ljmp` becomes `sjmp`, where the target is near. Jump tables stay as they are.
   - *`OUTLINE_KEEP`* (Makefile) lists the functions that keep their inline code, because each call adds an `lcall`/`ret`: the main loop's steady-state path while streaming, the register accessors, and the loops that run for every byte of a firmware update (`spi_xfer()` to `ep0_flush()`: shared, they made writing the flash 1.6 times as slow). With that path shared too, the 2560×1440 genlock saw 2–4× as many late events (`gl_dbg_late_in`/`_out`, passes over 250 us) and tore 3 frames in a row about once per 2,000 frames. Add a function there when it joins that path.
-- **Internal RAM for speed:** `match_tmp`, `gl_now` and `gl_e` are in direct RAM. Boolean flags use bit-addressable RAM.
+- **Internal RAM for speed:** `match_tmp`, `gl_now` and `gl_e` are in direct RAM. Boolean flags that are read often are `__bit` variables: a test takes 3 B instead of 6, and is faster. Not for debug variables: HID can only read XDATA.
 - **USB configuration descriptors** are generated at run time from the size and rate tables in `uvc.c` (`uvc_put_config()` through `ep0_put*()`), and frame lookups (`uvc_frame()`) read the same tables.
 
 ### Writing Small and Fast 8051 C
@@ -65,6 +144,10 @@ SDCC optimizes little across statements, so how the C is written decides much of
 - **No `static inline` in headers:** SDCC emits the function in every module that includes it, used or not. Use a macro or a normal function.
 - **Direct access beats a pointer:** a static XDATA buffer is cheaper to index than one passed in, and needs no spill locations in internal RAM.
 - **The smallest type that holds the value:** the genlock's times are 16 bits in 1/64 uframe (they wrap after 128 ms, a period is at most 50). Moving from 32 bits, and sharing the phase math of the two genlocks, saved 1.4 KB and shortened the passes.
+- **One `if` for one condition:** SDCC tests the condition again for each `x = wide ? a : b;`. Put assignments that depend on the same thing into one `if` / `else`.
+- **Tables for mappings:** a `switch` with one assignment per case takes ~10 B per case, a `__code` table 1 B, as `saved_field[]` in `src/usb_hid.c`.
+- **Division and modulo call the library**, and the first use of a routine links it (a 32-bit `%`: ~320 B). After `q = a / b`, use `a - q * b`.
+- **No spills in long 32-bit math:** SDCC keeps temporaries in direct RAM, which is nearly full. Do one operation per statement on a `static __xdata` variable, as `aclk_filter()` in `src/audio.c` does.
 - **No `= 0` on XDATA variables:** SDCC's start-up clears XDATA, an initializer costs a byte of flash for each byte.
 - **`__xdata` pointers** in parameters. A plain pointer is 3 bytes, and each access through it calls a library function.
 - **Waits:** `delay_10us()` and `delay_ms()` (`src/hw.c`) wait at least that long. Poll a status bit where there is one, and use `dwc3_uframe()` to measure time. Don't write new `while (n--)` loops, also not for a timeout around a status bit that is polled for every byte (`spi_xfer()`): with `n` in XDATA, SDCC writes it back on every pass, so the length depends on the compiler, its flags and what `tools/outline.py` shares. The counters in `delay_10us()` are 8-bit locals in `__data`, which gives the same three instructions (`nop`, `djnz`, `djnz`) with SDCC 4.2.0 and 4.6.0 and any of the flags used here. `LOOPS_10US` was measured on an MS2130.
