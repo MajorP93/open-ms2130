@@ -65,8 +65,10 @@ void dwc3_ep_bulk_in_start(uint16_t buf_addr, uint16_t len) {
 void usb_hid_poll(void) {}
 static uint8_t superspeed = 1;
 uint16_t uvc_max_payload(void) { return superspeed ? 30720u : 15360u; }
+#ifndef BOARD_MS2130S   /* macros there */
 void video_idle_power_down(void) {}
 void video_pkt_flush_end(void) {}
+#endif
 
 /* Complete payloads and pace frames until the handover (returns 1) or stop_at frames were sent */
 static int run_until(int stop_at, int request_at) {

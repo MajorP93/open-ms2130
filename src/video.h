@@ -109,12 +109,20 @@ uint8_t  video_get_input_state(void); /* last computed VID_IN_* (NO_SIGNAL while
 void     video_set_fit(uint8_t enabled); /* 1 = fit over-budget inputs (default), 0 = OUT OF RANGE */
 
 #ifdef BOARD_MS2130S
-uint8_t  video_get_pclk_div(void);
 uint16_t video_get_htot(void);
 uint16_t video_get_vtot(void);
 uint16_t video_get_mem_w(void);
-uint16_t video_get_sdram_load(void);
-uint8_t  video_get_fit(void);
+/* What its video driver doesn't have */
+#define video_get_pclk_div()    0u
+#define video_get_sdram_load()  0u
+#define video_get_sdram_clock() 3u              /* unknown */
+#define video_get_fit()         1u
+#define video_get_low_latency() 0u
+#define video_get_jpeg_last()   0uL
+#define video_get_jpeg_avg()    0uL
+#define video_get_jpeg_peak()   0uL
+#define video_idle_power_down() ((void)0)
+#define video_pkt_flush_end()   ((void)0)
 #else
 /*
  * Values the rest of the firmware only reads. Macros: a function for each costs more code than the access

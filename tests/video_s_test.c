@@ -18,6 +18,7 @@ static uint8_t *simreg(unsigned addr);
 #define __endasm
 #define nop pace++                  /* counts the delay loops */
 static unsigned pace;
+#include "../src/hw.c"
 #include "../src/video_common.c"
 #include "../src/video_s.c"
 
@@ -78,7 +79,7 @@ uint32_t dwc_hdmi_read32(uint16_t a) {
 uint16_t hdmirx_get_input_vtot(void) { return in_vtot; }
 uint8_t hdmirx_is_locked(void) { return locked; }
 uint8_t hdmirx_get_input_size(uint16_t *w, uint16_t *h) { *w = in_w; *h = in_h; return locked && in_w >= 320; }
-uint8_t usb_hid_is_superspeed(void) { return ss; }
+uint16_t uvc_max_payload(void) { return ss ? 0x7400 : 0x3C00; }
 void dwc3_mem_write32(uint16_t a, uint32_t v) { CHECK(a < 0xE800); (void)v; }
 void dwc3_ep_bulk_in_prepare_hw_ring(void) { CHECK(regs[0xF720] == 0x80 && flushed == 2 && !regs[0xF72A]); }
 void dwc3_ep_bulk_in_kick_hw_ring(void) { kicked++; }

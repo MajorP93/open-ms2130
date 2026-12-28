@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "ms2130_regs.h"
+#include "hw.h"
 #include "video.h"
 #include "video_common.h"
 #include "uvc.h"
@@ -37,6 +38,11 @@ __xdata uint8_t  sdram_dbg_pass[4];
 
 static __bit video_streaming;
 static __xdata uint8_t  in_state = VID_IN_NO_SIGNAL;
+/* Input encoding as 0xF130 wants it (HDMI_CS_* counts differently) */
+#define IN_RGB    0u
+#define IN_YUV444 1u
+#define IN_YUV422 2u
+#define IN_YUV420 3u
 static __xdata uint8_t  in_encoding;
 static __xdata uint8_t  pic_contrast = 128u;
 static __xdata uint8_t  pic_brightness;
@@ -89,6 +95,7 @@ static void put16(uint16_t a, uint16_t v) {
     XREG(a + 1u) = (uint8_t)(v >> 8);
 }
 
+/* Not delay_ms(): the length of these waits was tried on a card, and they serve USB */
 static void wait_ms(uint8_t ms) {
     while (ms--) {
         for (uint16_t i = 0u; i < 2000u; i++) {
@@ -142,33 +149,41 @@ static uint8_t clock_set(uint8_t ch, uint32_t rate) {
 
 /* --- SDRAM --- */
 
+/* Only the low 5 bits of tap count */
 static void sdram_tap_load(uint8_t tap) {
-    mod8(0xF5C1u, 0x1Fu, tap);
+    mod8(0xF5C1u, 0x1Fu, tap & 0x1Fu);
     set8(0xF5CFu, 0x80u);
     clr8(0xF5CFu, 0x80u);
 }
 
+static const __code regop_t sdram_start_table[] = {
+    REG_CLR(0xF015, 0x01),
+    REG_WR (0xF014, 0x33),
+    REG_SET(0xF003, 0x40),
+    REG_SET(0xF00B, 0x40),
+    REG_WR (0xF014, 0x23),
+    REG_CLR(0xF5EA, 0x06),
+    REG_WR (0xF5E5, 0x51),
+    REG_CLR(0xF508, 0x70),
+    REG_SET(0xF507, 0x04),
+    REG_MOD(0xF513, 0x3F, 0x30),
+    REG_MOD(0xF510, 0x07, 0x01),
+    REG_SET(0xF510, 0x08),
+    REG_CLR(0xF514, 0x02),
+    REG_SET(0xF5ED, 0x01),
+    REG_END
+};
+
 static void sdram_start(void) {
     vid_dbg_clk2 = clock_set(CLK_SDRAM, SDRAM_RATE);
-    clr8(0xF015u, 0x01u);
-    XREG(0xF014) = 0x33u;
-    set8(0xF003u, 0x40u);
-    set8(0xF00Bu, 0x40u);
-    XREG(0xF014) = 0x23u;
-    clr8(0xF5EAu, 0x06u);
-    XREG(0xF5E5) = 0x51u;
-    clr8(0xF508u, 0x70u);
-    set8(0xF507u, 0x04u);
-    mod8(0xF513u, 0x3Fu, 0x30u);
-    mod8(0xF510u, 0x07u, 0x01u);
-    set8(0xF510u, 0x08u);
-    clr8(0xF514u, 0x02u);
-    set8(0xF5EDu, 0x01u);
+    run_table(sdram_start_table);
     wait_ms(2u);
     clr8(0xF5CFu, 0x20u);
 }
 
-/* Bit 0 of 0xF5C0 starts a test and reads 1 after it when the phase works. Every phase fails
+/* video_sdram_calibrate() of the other boards does the same, but for several clocks and with stock's fallback, which
+ * this chip doesn't have.
+ * Bit 0 of 0xF5C0 starts a test and reads 1 after it when the phase works. Every phase fails
  * while the pixel clock (channel 3) is stopped.
  * Pick the middle of the longest run of passing read phases (31 wraps to 0) */
 static void sdram_train(void) {
@@ -210,15 +225,16 @@ static void frame_buffer_init(void) {
     XREG(0xF5A8) = 0xFFu; XREG(0xF5A9) = 0xFFu; XREG(0xF5AA) = 0x1Fu;
 }
 
-static void processing_init(void) {
-    set8(0xF632u, 0x80u);          /* scaler takes sizes, not steps */
-    set8(0xF633u, 0x80u);
-    mod8(0xF636u, 0x06u, 0x02u);
-    XREG(0xFC84) = 0x7Au;
-    clr8(0xFC8Eu, 0x11u);
-    clr8(0xFC8Fu, 0x11u);
-    clr8(0xFCBAu, 0x1Fu);
-}
+static const __code regop_t processing_table[] = {
+    REG_SET(0xF632, 0x80),         /* scaler takes sizes, not steps */
+    REG_SET(0xF633, 0x80),
+    REG_MOD(0xF636, 0x06, 0x02),
+    REG_WR (0xFC84, 0x7A),
+    REG_CLR(0xFC8E, 0x11),
+    REG_CLR(0xFC8F, 0x11),
+    REG_CLR(0xFCBA, 0x1F),
+    REG_END
+};
 
 /* 0xFCB9 bit 0 puts the pattern generator in place of the picture, 0xFCBA bits 4:0 select what it shows:
  * the MS2130's 0xF6E9 and 0xF6EA with the same codes (0 to 4 = black, blue, green, red, white). A blank goes
@@ -242,31 +258,40 @@ void video_pattern_update(void) {
 }
 
 /* Stock 0xAD93: stop input and output, then reset the video blocks */
-static void pipeline_stop(void) {
-    clr8(0xFCBAu, 0x1Fu);
-    set8(0xFCB9u, 0x01u);
-    XREG(0xF007) &= 0x0Cu;
-    clr8(0xF04Cu, 0x07u);
-    set8(0xF050u, 0x01u);
-    clr8(0xF06Cu, 0x01u);
-    set8(0xF06Cu, 0x06u);
-    set8(0xF06Du, 0x20u);
-    clr8(0xF06Eu, 0x07u);
-    clr8(0xF06Fu, 0x0Fu);
-    clr8(0xF008u, 0x04u);
-    clr8(0xF065u, 0x01u);
-    clr8(0xF136u, 0x0Cu);
-    clr8(0xF660u, 0x01u);
+static const __code regop_t stop_table[] = {
+    REG_CLR(0xFCBA, 0x1F),
+    REG_SET(0xFCB9, 0x01),
+    REG_CLR(0xF007, 0xF3),
+    REG_CLR(0xF04C, 0x07),
+    REG_SET(0xF050, 0x01),
+    REG_CLR(0xF06C, 0x01),
+    REG_SET(0xF06C, 0x06),
+    REG_SET(0xF06D, 0x20),
+    REG_CLR(0xF06E, 0x07),
+    REG_CLR(0xF06F, 0x0F),
+    REG_CLR(0xF008, 0x04),
+    REG_CLR(0xF065, 0x01),
+    REG_CLR(0xF136, 0x0C),
+    REG_CLR(0xF660, 0x01),
     /* The SDRAM is powered down as well: without its restart no frame reached the output */
-    XREG(0xF014) = 0x32u;
-    set8(0xF015u, 0x01u);
+    REG_WR (0xF014, 0x32),
+    REG_SET(0xF015, 0x01),
+    REG_END
+};
+static const __code regop_t reset_table[] = {
+    REG_SET(0xF5CF, 0x20),
+    REG_CLR(0xF5ED, 0x01),
+    REG_CLR(0xF00B, 0xF8),
+    REG_CLR(0xF003, 0xF8),
+    REG_CLR(0xF00C, 0x7F),
+    REG_CLR(0xF004, 0x7F),
+    REG_END
+};
+
+static void pipeline_stop(void) {
+    run_table(stop_table);
     wait_ms(1u);
-    set8(0xF5CFu, 0x20u);
-    clr8(0xF5EDu, 0x01u);
-    REG_CLK_USB1 &= 0x07u;
-    XREG(0xF003) &= 0x07u;
-    XREG(0xF00C) &= 0x80u;
-    XREG(0xF004) &= 0x80u;
+    run_table(reset_table);
 }
 
 static uint16_t min16(uint16_t a, uint16_t b) { return (a < b) ? a : b; }
@@ -363,12 +388,24 @@ static void put32(uint16_t a, uint32_t v) {
     put16(a + 2u, (uint16_t)(v >> 16));
 }
 
-/* First word and end of a buffer's two parts (n = 5: offset 4..9 and 0x11..0x16) */
+/* The buffers' registers start at 0xF580 (picture), 0xF860 (encoded frames) and 0xFE80 (chroma of NV12) */
+static void buffer_run(uint16_t base, uint8_t on) {
+    mod8(base + 1u, 0x01u, on ? 0x01u : 0u);
+    mod8(base + 0x0Bu, 0x80u, on ? 0x80u : 0u);
+}
+
+/* First word and end of a buffer's two parts, at the offsets 4..9 and 0x11..0x16 */
 static void buffer_ranges(uint16_t base, const __code uint8_t *v) {
     for (uint8_t i = 0u; i < 6u; i++) {
         XREG(base + 4u + i) = v[i];
         XREG(base + 0x11u + i) = v[6u + i];
     }
+}
+
+static void buffer_pitch(uint16_t base, uint16_t words) {
+    words = (words + 1u) >> 1;
+    put16(base + 0x17u, words);
+    put16(base + 0x19u, words);
 }
 
 /* Encoded frames in the SDRAM (stock 0x884F, bank 1). They leave at an even pace, counted with the
@@ -377,8 +414,7 @@ static void jpeg_buffer_setup(uint8_t fps) {
     static const __code uint8_t two[12] = { 0xFFu, 0xFFu, 0x0Fu, 0xFFu, 0xFFu, 0x1Fu, 0u, 0u, 0u, 0u, 0u, 0x10u };
     static const __code uint8_t one[12] = { 0xFFu, 0xFFu, 0x1Fu, 0xFFu, 0xFFu, 0x1Fu, 0u, 0u, 0u, 0u, 0u, 0x10u };
     static __xdata uint32_t period;
-    clr8(0xF581u, 0x01u);
-    clr8(0xF58Bu, 0x80u);
+    buffer_run(0xF580u, 0u);
     period = 1000000uL / fps * 150uL;
     put32(0xF141u, period);
     put32(0xF145u, 62500uL);
@@ -402,8 +438,7 @@ static void jpeg_buffer_setup(uint8_t fps) {
     XREG(0xF86C) = 0x25u;
     set8(0xF861u, 0x20u);
     set8(0xF04Cu, 0x04u);
-    set8(0xF861u, 0x01u);
-    set8(0xF86Bu, 0x80u);
+    buffer_run(0xF860u, 1u);
     set8(0xF004u, 0x10u);
     set8(0xF00Cu, 0x04u);
 }
@@ -425,8 +460,7 @@ static void nv12_buffer_setup(void) {
     XREG(0xFE83) = 0x0Du;
     XREG(0xFE8C) = 0x25u;
     set8(0xFEBDu, 0x10u);
-    set8(0xFE81u, 0x01u);
-    set8(0xFE8Bu, 0x80u);
+    buffer_run(0xFE80u, 1u);
 }
 
 static uint8_t same_rate(uint8_t fps) {
@@ -441,10 +475,8 @@ static void pipeline_configure(uint16_t out_w, uint16_t out_h, uint8_t fps) {
     static __xdata uint8_t  q, enough, same, extra;
     uint8_t bpp = (out_fmt == VID_FMT_RGB24) ? 3u : 2u;
 
-    clr8(0xF861u, 0x01u);
-    clr8(0xF86Bu, 0x80u);
-    clr8(0xFE81u, 0x01u);
-    clr8(0xFE8Bu, 0x80u);
+    buffer_run(0xF860u, 0u);
+    buffer_run(0xFE80u, 0u);
     XREG(0xF5BF) = 0u;
     frame_buffer_init();
     vid_dbg_src_rate = input_rate();
@@ -460,9 +492,9 @@ static void pipeline_configure(uint16_t out_w, uint16_t out_h, uint8_t fps) {
     }
     /* Above 65 Hz the input is stored at half width, unless the output is identical; and above
      * 297 MHz (4:2:0 at 4K60) */
-    if (((vid_dbg_src_rate >= 6500u && src_h >= 720u && out_w >= 1280u) || in_encoding == 3u)
+    if (((vid_dbg_src_rate >= 6500u && src_h >= 720u && out_w >= 1280u) || in_encoding == IN_YUV420)
         && !(same && out_fmt != VID_FMT_NV12
-             && (same_rate(fps) || (out_fmt != VID_FMT_MJPEG && in_encoding != 3u && fps > 60u
+             && (same_rate(fps) || (out_fmt != VID_FMT_MJPEG && in_encoding != IN_YUV420 && fps > 60u
                      && vid_dbg_src_rate / 100u + fps <= SDRAM_720P_RATES)))) {
         clr8(0xF06Cu, 0x02u);
         set8(0xF007u, 0x20u);
@@ -497,8 +529,7 @@ static void pipeline_configure(uint16_t out_w, uint16_t out_h, uint8_t fps) {
 
     base = 0xF580u;
     if (vid_dbg_mode == PIPE_DIRECT) {
-        clr8(0xF581u, 0x01u);
-        clr8(0xF58Bu, 0x80u);
+        buffer_run(0xF580u, 0u);
     } else if (vid_dbg_mode & PIPE_JBUF) {
         base = 0xF860u;
         jpeg_buffer_setup(fps);
@@ -520,7 +551,7 @@ static void pipeline_configure(uint16_t out_w, uint16_t out_h, uint8_t fps) {
         set8(0xF581u, 0x20u);
         set8(0xF007u, 0x01u);
     }
-    processing_init();
+    run_table(processing_table);
 
     mem_w = min16(src_w, disp_w);
     /* PIPE_JBUF scales on the way in, with the input's lines: no line is left for a bar */
@@ -575,8 +606,21 @@ static void pipeline_configure(uint16_t out_w, uint16_t out_h, uint8_t fps) {
     /* Bits 0 and 1 (as left by reset and by stock) make the step in / (stored - 1): the picture
      * ended one column and one line early, with a dark last line. 1:1 needs them set. */
     mod8(0xF607u, 0x03u, ((src_w > mem_w) ? 0u : 0x01u) | ((src_h > mem_h) ? 0u : 0x02u));
-    mod8(0xF636u, 0x78u, (out_fmt == VID_FMT_NV12) ? 0x40u : (bpp == 3u) ? 0x08u : 0x10u);
-    mod8(0xF637u, 0x07u, (out_fmt == VID_FMT_NV12) ? 0u : (bpp == 3u) ? 0x04u : 0x01u);
+    pitch = mem_w;                          /* of a line in the buffer, in 16-bit words */
+    if (out_fmt == VID_FMT_NV12) {
+        q = 0x40u;
+        extra = 0u;
+        pitch >>= 1;
+    } else if (bpp == 3u) {
+        q = 0x08u;
+        extra = 0x04u;
+        pitch = (pitch >> 1) * 3u;
+    } else {
+        q = 0x10u;
+        extra = 0x01u;
+    }
+    mod8(0xF636u, 0x78u, q);
+    mod8(0xF637u, 0x07u, extra);
 
     put16(0xF622u, mem_w);
     put16(0xF624u, disp_w + h_extra);
@@ -594,16 +638,11 @@ static void pipeline_configure(uint16_t out_w, uint16_t out_h, uint8_t fps) {
          || (!(vid_dbg_mode & (PIPE_JBUF | PIPE_NV12)) && vid_dbg_src_rate > (uint16_t)fps * 100u)) ? 1u : 0u;
     mod8(base + 0x0Eu, 0x22u, q ? 0x22u : 0u);
     mod8(base + 0x02u, 0xC0u, q ? 0x80u : 0u);
+    buffer_pitch(base, pitch);
     if (vid_dbg_mode == PIPE_NV12) {
         clr8(0xFE8Eu, 0x22u);
         clr8(0xFE82u, 0xC0u);
-    }
-    pitch = (out_fmt == VID_FMT_NV12) ? mem_w >> 1 : (bpp == 3u) ? (mem_w >> 1) * 3u : mem_w;
-    put16(base + 0x17u, (pitch + 1u) >> 1);
-    put16(base + 0x19u, (pitch + 1u) >> 1);
-    if (vid_dbg_mode == PIPE_NV12) {
-        put16(0xFE97u, (pitch + 1u) >> 1);
-        put16(0xFE99u, (pitch + 1u) >> 1);
+        buffer_pitch(0xFE80u, pitch);
     }
     if (vid_dbg_mode == PIPE_TWO) {
         XREG(0xF5BE) = (uint8_t)((pitch + 15u) >> 4);
@@ -613,8 +652,7 @@ static void pipeline_configure(uint16_t out_w, uint16_t out_h, uint8_t fps) {
         XREG(0xF586) = (uint8_t)(last >> 16) & 0x1Fu;
     }
     if (vid_dbg_mode & (PIPE_ONE | PIPE_TWO | PIPE_NV12)) {
-        set8(0xF581u, 0x01u);
-        set8(0xF58Bu, 0x80u);
+        buffer_run(0xF580u, 1u);
     }
     set8(0xF600u, 0x01u);
     set8(0xF620u, 0x01u);
@@ -741,7 +779,7 @@ static void timing_configure(const __code vmode_t *m, uint8_t fps) {
     if (rate > 600000uL) rate = 600000uL;
     vid_dbg_clk3 = clock_set(CLK_PIXEL, rate);
     if (out_fmt == VID_FMT_MJPEG
-        && (rate >= 300000uL || (vid_dbg_mode == PIPE_DIRECT && in_encoding == 3u))) set8(0xF008u, 0x04u);
+        && (rate >= 300000uL || (vid_dbg_mode == PIPE_DIRECT && in_encoding == IN_YUV420))) set8(0xF008u, 0x04u);
     t[0] = cur_htot >> out_half;
     t[1] = cur_vtot;
     t[2] = m->hs;
@@ -790,7 +828,7 @@ static void pipeline_start(const __code vmode_t *m, uint8_t fps) {
     if (out_fmt == VID_FMT_MJPEG) jpeg_configure(m->w, m->h);
     if (vid_dbg_mode == PIPE_TWO) set8(0xF007u, 0x83u);
     else if (vid_dbg_mode == PIPE_ONE || vid_dbg_mode == PIPE_NV12) set8(0xF007u, 0x03u);
-    if (in_encoding == 3u) {                /* 4:2:0 input: line buffer for its chroma (stock's values) */
+    if (in_encoding == IN_YUV420) {                /* 4:2:0 input: line buffer for its chroma (stock's values) */
         set8(0xF007u, 0x10u);
         set8(0xF006u, 0x04u);
         for (uint8_t i = 0u; i < sizeof(yuv420); i++) XREG(0xD240u + i) = yuv420[i];
@@ -804,37 +842,33 @@ static void pipeline_start(const __code vmode_t *m, uint8_t fps) {
     }
     if (XREG(0xF620) & 0x01u) vid_dbg_latch = 0xFFFFu;
     set8(0xF04Cu, 0x01u);
-    clr8(base + 1u, 0x01u);
-    clr8(base + 0x0Bu, 0x80u);
+    buffer_run(base, 0u);
     sdram_start();
     if (sdram_dbg_tap == 0xFFu) sdram_train();
-    sdram_tap_load(sdram_dbg_tap & 0x1Fu);
+    sdram_tap_load(sdram_dbg_tap);
     set8(0xF500u, 0x01u);
-    if (buffered) {
-        set8(base + 1u, 0x01u);
-        set8(base + 0x0Bu, 0x80u);
-    }
+    if (buffered) buffer_run(base, 1u);
     wait_ms(40u);                           /* black until the buffer holds a picture */
     pic_hidden = 0u;
     pic_apply();
 }
 
-/* 0xF130: 1:0 input encoding, 4 = BT.709 instead of BT.601 for RGB (as the MS2130 driver, BT.601).
- * 0xF131: 4 = full-range RGB in, limited-range YCbCr out. Measured with exact patches. */
 static uint8_t full_scale(uint8_t v, uint8_t k) {
     uint16_t r = ((uint16_t)v * k) >> 7;
     return (r > 255u) ? 255u : (uint8_t)r;
 }
 
+/* 0xF130: 1:0 input encoding, 4 = BT.709 instead of BT.601 for RGB (as the MS2130 driver, BT.601).
+ * 0xF131: 4 = full-range RGB in, limited-range YCbCr out. Measured with exact patches. */
 static void input_format(void) {
-    mod8(0xF131u, 0x20u, (in_encoding == 3u) ? 0x20u : 0u);
+    mod8(0xF131u, 0x20u, (in_encoding == IN_YUV420) ? 0x20u : 0u);
     mod8(0xF130u, 0x13u, in_encoding);
-    mod8(0xF131u, 0x10u, (!in_encoding && in_rgb_full) ? 0x10u : 0u);
+    mod8(0xF131u, 0x10u, (in_encoding == IN_RGB && in_rgb_full) ? 0x10u : 0u);
     /* The full-range conversion rounds down (white came out as 233 to 234): one step of contrast
      * brings it to 235 */
     if (out_fmt != VID_FMT_RGB24) {
         XREG(0xFC90) = pic_brightness;
-        XREG(0xFC91) = (!in_encoding && in_rgb_full && pic_contrast != 0xFFu) ? pic_contrast + 1u : pic_contrast;
+        XREG(0xFC91) = (in_encoding == IN_RGB && in_rgb_full && pic_contrast != 0xFFu) ? pic_contrast + 1u : pic_contrast;
         XREG(0xFC92) = pic_saturation;
         return;
     }
@@ -848,32 +882,35 @@ static void input_format(void) {
     }
 }
 
+static const __code regop_t video_init_table[] = {
+    REG_WR (0xF151, 0xFF),
+    REG_WR (0xF150, 0x40),
+    REG_SET(0xF005, 0x20),
+    REG_SET(0xF00E, 0x3F),
+    REG_SET(0xF131, 0x08),
+    REG_SET(0xF135, 0x08),
+    REG_END
+};
+
 void video_init(void) {
-    XREG(0xF151) = 0xFFu;
-    XREG(0xF150) = 0x40u;
-    set8(0xF005u, 0x20u);
-    set8(0xF00Eu, 0x3Fu);
-    set8(0xF131u, 0x08u);
-    set8(0xF135u, 0x08u);
+    run_table(video_init_table);
     clock_set(CLK_PIXEL, 160000uL);     /* the training needs it; hdmirx_init() sets its own rate */
     sdram_start();
     sdram_train();
-    sdram_tap_load(sdram_dbg_tap & 0x1Fu);
+    sdram_tap_load(sdram_dbg_tap);
     frame_buffer_init();
     set8(0xF056u, 0x01u);
-    processing_init();
+    run_table(processing_table);
     set8(0xFCB9u, 0x01u);
     video_set_bcsh(0, 0x80u, 0x80u, 0);
     pipeline_stop();
 }
 
 static void packetizer_setup(void) {
-    uint8_t half = usb_hid_is_superspeed() ? (uint8_t)(DWC3_DMA_VID_BUF1 >> 8) : 0x3Cu;
-    XREG(REG_PKT_EVT_BASE_L) = (uint8_t)(DWC3_DMA_EVT_BUF & 0xFFu);
-    XREG(REG_PKT_EVT_BASE_H) = (uint8_t)(DWC3_DMA_EVT_BUF >> 8);
+    put16(REG_PKT_EVT_BASE_L, DWC3_DMA_EVT_BUF);
     put16(REG_VID_PKT_BASE_L, DWC3_DMA_VID_BUF0);
-    put16(REG_VID_PKT_TOTAL_L, (uint16_t)half << 9);
-    put16(REG_VID_PKT_HALF_L, (uint16_t)half << 8);
+    put16(REG_VID_PKT_TOTAL_L, uvc_max_payload() << 1);
+    put16(REG_VID_PKT_HALF_L, uvc_max_payload());
     put16(REG_VID_PKT_TRB_L, DWC3_DMA_BULK_TRB);
     /* The packetizer keeps its place in the two halves over a stop, while the USB ring starts at
      * the first one: every other stream stalled. Held in reset while it runs, it starts over. */
@@ -958,7 +995,8 @@ void video_set_bcsh(int8_t brightness, uint8_t contrast, uint8_t saturation, int
 
 void video_set_input_colorspace(uint8_t cs, uint8_t rgb_full_range) {
     in_rgb_full = rgb_full_range;
-    in_encoding = (cs == HDMI_CS_YCBCR422) ? 2u : (cs == HDMI_CS_YCBCR444) ? 1u : (cs == HDMI_CS_RGB) ? 0u : 3u;
+    in_encoding = (cs == HDMI_CS_YCBCR422) ? IN_YUV422 : (cs == HDMI_CS_YCBCR444) ? IN_YUV444
+                  : (cs == HDMI_CS_RGB) ? IN_RGB : IN_YUV420;
     input_format();
 }
 
@@ -977,14 +1015,8 @@ void video_blank(uint8_t on) {
 uint8_t  video_is_live(void)         { return video_streaming; }
 uint8_t  video_get_input_state(void) { return hdmirx_is_locked() ? in_state : VID_IN_NO_SIGNAL; }
 uint16_t video_get_mem_w(void)       { return mem_w - h_extra; }
-uint16_t video_get_sdram_load(void)  { return 0u; }
 uint16_t video_get_htot(void)        { return cur_htot; }
 uint16_t video_get_vtot(void)        { return cur_vtot; }
-uint8_t  video_get_pclk_div(void)    { return 0u; }
-uint32_t video_get_jpeg_last(void)   { return 0uL; }
-uint32_t video_get_jpeg_avg(void)    { return 0uL; }
-uint32_t video_get_jpeg_peak(void)   { return 0uL; }
-uint8_t  video_get_fit(void)         { return 1u; }
 void     video_set_pillarbox(uint8_t enabled) { aspect_on = enabled; }
 /* 1 = the running stream has to start again to show the picture as set now */
 uint8_t  video_aspect_changed(void) {
@@ -995,7 +1027,3 @@ uint8_t  video_aspect_changed(void) {
     aspect_size();
     return (w != want_w || h != want_h) ? 1u : 0u;
 }
-uint8_t  video_get_low_latency(void) { return 0u; }
-uint8_t  video_get_sdram_clock(void) { return 3u; }     /* none of the MS2130's */
-void     video_idle_power_down(void) { }
-void     video_pkt_flush_end(void)   { }
