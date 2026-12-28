@@ -4,21 +4,10 @@
  * power-down gives the bus clock back, when the boot test for 282 MHz runs (video_sdram_calibrate_fast) and the
  * test for 273 MHz at the first stream that needs it (video_sdram_tap_for_clock), against a simulated SDRAM whose
  * taps pass or fail per clock, and where the frame buffers are for each latency setting (video_frc_apply_buffers) */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#define TEST_REG_ARRAY
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
-/* SDCC's SFR declarations: nothing here uses them */
-#define __at(a)
-#define __sfr  extern volatile uint8_t
-#define __sbit extern volatile uint8_t
-#define __bit  _Bool
 #include "../src/ms2130_regs.h"
-#undef XREG
-static uint8_t xreg[0x10000];
-#define XREG(addr) (xreg[(uint16_t)(addr)])
 
 #include "../src/video.h"
 #include "../src/video_int.h"

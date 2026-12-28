@@ -1,26 +1,20 @@
 /* SPDX-License-Identifier: MIT */
 /* Runs src/video_s.c against plain registers and checks the setup that worked live on the
  * test card (docs/MS2130S.md), the start order and the clock arithmetic. */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#define TEST_SFRS
+#define nop pace++                  /* counts the delay loops */
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
 
 static uint8_t regs[0x10000];
 static uint8_t *simreg(unsigned addr);
 #define XREG(addr) (*simreg(addr))
-#define __sfr extern unsigned char
-#define __sbit extern unsigned char
-#define __at(x)
-#define __asm
-#define __endasm
-#define nop pace++                  /* counts the delay loops */
 static unsigned pace;
+#include "../src/hw.c"
+#include "../src/video_common.c"
 #include "../src/video_s.c"
 
-unsigned char EA = 1;
+__sbit EA = 1;
 static uint8_t qt[128];
 static unsigned qn, jpeg_on;
 static unsigned collects;
@@ -56,7 +50,7 @@ static void hardware(void) {
 }
 static uint8_t *simreg(unsigned addr) {
     CHECK(addr >= 0xD180 && addr < 0x10000 && (addr < 0xD240 || addr > 0xD25E || in_encoding == 3));          /* never the USB clock channel */
-    CHECK(addr < 0xF120 || addr >= 0xF130 || addr == 0xF11B); /* the MS2130's packetizer */
+    CHECK(addr < 0xF120 || addr >= 0xF130); /* the MS2130's packetizer */
     hardware();
     if (addr == 0xF620 && (regs[0xF04C] | regs[0xF007])) regs[0xF620] &= 0xFE;
     if (addr >= 0xFE00 && addr < 0xFE70) {            /* the encoder loses writes that come too fast */
@@ -78,7 +72,7 @@ uint32_t dwc_hdmi_read32(uint16_t a) {
 uint16_t hdmirx_get_input_vtot(void) { return in_vtot; }
 uint8_t hdmirx_is_locked(void) { return locked; }
 uint8_t hdmirx_get_input_size(uint16_t *w, uint16_t *h) { *w = in_w; *h = in_h; return locked && in_w >= 320; }
-uint8_t usb_hid_is_superspeed(void) { return ss; }
+uint16_t uvc_max_payload(void) { return ss ? 0x7400 : 0x3C00; }
 void dwc3_mem_write32(uint16_t a, uint32_t v) { CHECK(a < 0xE800); (void)v; }
 void dwc3_ep_bulk_in_prepare_hw_ring(void) { CHECK(regs[0xF720] == 0x80 && flushed == 2 && !regs[0xF72A]); }
 void dwc3_ep_bulk_in_kick_hw_ring(void) { kicked++; }
@@ -353,7 +347,7 @@ int main(void) {
         unsigned w = in_w = wide[i][0], h = in_h = wide[i][1];
         start(w, h, 166666);
         CHECK(vid_dbg_mode == PIPE_TWO && r16(0xF614) == w && r16(0xF616) == h && r16(0xF624) == w && r16(0xF628) == h);
-        CHECK(r16(0xF642) - r16(0xF640) == w && r16(0xF646) - r16(0xF644) == h && r16(0xF65C) > 5);
+        CHECK(r16(0xF642) == r16(0xF640) + w && r16(0xF646) == r16(0xF644) + h && r16(0xF65C) > 5);
         video_stream_stop();
     }
     /* 720p at 144 fps: whole from 144 Hz, half width from 240 Hz. NV12 at most at twice the input's rate */

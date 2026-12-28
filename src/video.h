@@ -35,11 +35,12 @@ void video_update_scaler(void);
 /* Recompute output htot/vtot/divider to match live HDMI input frame period */
 void video_update_framerate(void);
 
-/* Main loop, every pass: keeps the one-buffer (> 1080p) modes phase-locked to the input */
+/* Main loop, every pass: keeps the output phase-locked to the input */
 #ifdef BOARD_MS2130S
 #define video_genlock_poll() ((void)0)   /* its video driver has no genlock */
 #else
 void video_genlock_poll(void);
+uint8_t gl_avi_event(void);                    /* 1 = an AVI InfoFrame arrived since the last call; sets hdmi_avi_seen */
 extern __xdata uint8_t gl_leave_60;            /* 1 = call video_leave_60() every pass */
 void video_leave_60(void);
 #endif
@@ -60,10 +61,10 @@ void video_set_bcsh(int8_t brightness, uint8_t contrast, uint8_t saturation, int
 void video_set_pillarbox(uint8_t mode);   /* VID_ASPECT_*, at most VID_ASPECT_MAX */
 #ifdef BOARD_MS2130S
 uint8_t video_aspect_changed(void);     /* 1 = needs a new stream start */
+void    video_blank(uint8_t on);        /* 1 = output black until the next start or video_blank(0) */
 #endif
 
-/* FRC buffer mode: 1 = single-buffer low-latency (can tear), 0 = double-buffer tear-free (default) */
-void    video_set_low_latency(uint8_t enabled);
+/* 1 = single-buffer low-latency (can tear), 0 = double-buffer tear-free (default) */
 uint8_t video_get_low_latency(void);
 /* The latency setting: VID_LAT_*. Extreme = low, and the first-copy search, the 282 MHz SDRAM clock and the 320 MHz
  * USB bus clock are on whatever their own settings say. The clocks change at the next stream start */
@@ -95,8 +96,6 @@ void     video_stats_poll(void);
 uint32_t video_get_jpeg_last(void);  /* last sampled encoded frame size (bytes), 0 if not live MJPEG */
 uint32_t video_get_jpeg_avg(void);   /* mean of the last ~1 s of samples */
 uint32_t video_get_jpeg_peak(void);  /* largest sample in the last ~1 s window */
-/* MS2130S: 1 = output black until the next start or video_blank(0) */
-void     video_blank(uint8_t on);
 uint8_t  video_is_live(void);        /* 1 while the hardware 0xF120 path is streaming */
 
 /* Input state for an output mode (see video_calc_geometry in video_timing.c) */
@@ -110,15 +109,20 @@ uint8_t  video_get_input_state(void); /* last computed VID_IN_* (NO_SIGNAL while
 void     video_set_fit(uint8_t enabled); /* 1 = fit over-budget inputs (default), 0 = OUT OF RANGE */
 
 #ifdef BOARD_MS2130S
-uint8_t  video_get_pclk_div(void);
 uint16_t video_get_htot(void);
 uint16_t video_get_vtot(void);
 uint16_t video_get_mem_w(void);
-uint16_t video_get_sdram_load(void);
-uint8_t  video_get_fit(void);
-uint8_t  video_get_first_copy(void);
-uint8_t  video_get_fast_sdram(void);
-uint8_t  video_is_gated(void);
+/* What its video driver doesn't have */
+#define video_get_pclk_div()    0u
+#define video_get_sdram_load()  0u
+#define video_get_sdram_clock() 3u              /* unknown */
+#define video_get_fit()         1u
+#define video_get_low_latency() 0u
+#define video_get_jpeg_last()   0uL
+#define video_get_jpeg_avg()    0uL
+#define video_get_jpeg_peak()   0uL
+#define video_idle_power_down() ((void)0)
+#define video_pkt_flush_end()   ((void)0)
 #else
 /*
  * Values the rest of the firmware only reads. Macros: a function for each costs more code than the access
@@ -127,6 +131,7 @@ extern __xdata uint8_t  cur_f006, vid_dbg_fit, vid_dbg_pwr_gated, par_dbg_on, sd
 extern __xdata uint16_t cur_htot, cur_vtot, vid_dbg_mem_w, vid_dbg_load;
 extern __xdata uint8_t  usb_level;                  /* USB bus clock of the stream: 0 = 250, 1 = 320, 2 = 309 MHz */
 extern __xdata uint8_t  big_60_off;                 /* 1 = the USB host can't take 2560x1440 at 60 fps: 30 until it opens the next stream */
+#define video_allow_60()       (big_60_off = 0u)    /* that stream starts */
 #define video_get_pclk_div()   (cur_f006)           /* live 0xF006 (pixel clock = 480 MHz / (div + 1)) */
 #define video_get_htot()       (cur_htot)           /* live output timing totals: fps = pclk / (htot * vtot) */
 #define video_get_vtot()       (cur_vtot)
@@ -153,9 +158,7 @@ extern __xdata uint8_t  vid_dbg_layout;
 #define VIDEO_PATTERNS 17u
 void    video_set_pattern(uint8_t v);
 uint8_t video_get_pattern(void);
-#ifndef BOARD_MS2130S
-void    video_pattern_apply(uint8_t locked);
-#endif
+void    video_pattern_update(void);     /* apply it: a setting or the input's lock has changed */
 /* Blank the USB capture: a solid colour in place of a locked input, before any test pattern.
  * 0 = off, 1 black, 2 white, 3 red, 4 green, 5 blue. Live only. HDMI OUT is hdmitx_set_blank(). */
 void    video_set_blank(uint8_t colour);

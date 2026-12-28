@@ -6,10 +6,9 @@
  * nothing.
  */
 #include <libusb.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#define TEST_TOOL
+#define TEST_GOES_ON
+#include "test_common.h"
 #include <time.h>
 #include <unistd.h>
 
@@ -141,7 +140,12 @@ static int sim_string(libusb_device_handle *h, uint8_t i, unsigned char *b, int 
     return snprintf((char *)b, (size_t)n, "SIM%d", (int)(intptr_t)h - 1);
 }
 
-static int sim_sleep(const struct timespec *t, struct timespec *left) { (void)t; (void)left; return 0; }
+/* The real one refuses a second or more in tv_nsec, and then doesn't wait at all */
+static int sim_sleep(const struct timespec *t, struct timespec *left) {
+    (void)left;
+    if (t->tv_nsec < 0 || t->tv_nsec > 999999999L) { fprintf(stderr, "FAILED: a sleep that would not wait\n"); exit(1); }
+    return 0;
+}
 #define nanosleep sim_sleep
 #define libusb_control_transfer sim_transfer
 #define libusb_get_device_list sim_list
@@ -162,9 +166,6 @@ static int sim_sleep(const struct timespec *t, struct timespec *left) { (void)t;
 #include "../tools/open_ms2130_ctl.c"
 #undef main
 
-static int failed;
-static FILE *report;
-#define CHECK(x) do { if (!(x)) { fprintf(report, "FAILED line %d: %s\n", __LINE__, #x); failed = 1; } } while (0)
 static char name[160];
 
 /* Run one command line (words separated by single spaces); returns the exit code */
@@ -400,6 +401,7 @@ static void test_edid_arguments(void) {
     snprintf(line, sizeof line, "edid get %s more", name);
     CHECK(run(line) == 1 && n_sent == 0);
     /* The forms of the usage text */
+    if (access("/dev/full", W_OK) == 0) CHECK(run("edid export 1080p /dev/full") == 1);     /* a full disk is a failure */
     CHECK(run("edid set 1080p") == 0 && count(0, 0xA3, 0x03) == 1 && last(0xA3, 0x03)[2] == 0);
     CHECK(run("edid set 1080p --save") == 0 && count(0, 0xA3, 0x03) == 1 && last(0xA3, 0x03)[2] == EDID_APPLY_SAVE);
     CHECK(run("edid") == 0 && run("edid info") == 0 && count(0, 0xA3, 0x01) + count(0, 0xA3, 0x03) == 0);
@@ -631,18 +633,8 @@ static void test_extreme_override(void) {
 
 /* What only some boards have: the MS2130S answers these settings as unknown, and has neither clock in its status */
 static int prints(const char *line, const char *text) {
-    int found, fd = dup(1), code;
-    char buf[8192];
-    FILE *f;
-    fflush(stdout);
-    if (!freopen(name, "w", stdout)) return -1;
-    code = run(line);
-    fflush(stdout);
-    dup2(fd, 1); close(fd); clearerr(stdout);
-    buf[(f = fopen(name, "rb")) ? fread(buf, 1, sizeof buf - 1, f) : 0] = '\0';
-    if (f) fclose(f);
-    found = strstr(buf, text) != NULL;
-    return code ? -1 : found;
+    int code, found = output(line, text, &code);
+    return code ? -1 : found != 0;
 }
 static void test_board_settings(void) {
     int code;

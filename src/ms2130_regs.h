@@ -8,22 +8,18 @@
 __sfr  __at(0x81) SP;
 __sfr  __at(0x82) DPL;
 __sfr  __at(0x83) DPH;
-__sfr  __at(0x87) PCON;
 __sfr  __at(0x88) TCON;
-__sfr  __at(0x89) TMOD;
 __sbit __at(0x8C) TR0;      /* TCON.4 Timer0 run */
 __sfr  __at(0x80) P0;
 __sfr  __at(0xA0) P2;
 __sbit __at(0xA0) P2_0;
 __sbit __at(0xA2) SPI_CS;   /* P2.2 = external SPI NOR flash CS# (active low) */
 __sfr  __at(0xA8) IE;
-__sbit __at(0xA8) EX0;      /* External Interrupt 0 = DWC3 USB3 IRQ */
 __sbit __at(0xA9) ET0;      /* Timer0 interrupt enable */
 __sbit __at(0xAF) EA;       /* Global Interrupt Enable */
 __sfr  __at(0xB0) P3;
 __sbit __at(0xB0) P3_0;
 __sfr  __at(0xB1) P3_DIR;
-__sbit __at(0xB1) P3_1;
 __sfr  __at(0xD0) PSW;
 
 /* Hardware SPI Controller SFRs */
@@ -56,6 +52,7 @@ __sfr  __at(0xDE) DWC3_MEM_ADDR_H;
 
 /* Top-level Clocks, PLL1 (USB3 250MHz), USB PHY & SPI Pin Mux */
 __xdata __at(0xF005) volatile uint8_t REG_CLK_USB0;
+#define REG_PCLK_DIV            0xF006u  /* output pixel clock = 480 MHz / (this + 1) */
 __xdata __at(0xF008) volatile uint8_t REG_CLK_SYS0;
 __xdata __at(0xF00B) volatile uint8_t REG_CLK_USB1;
 __xdata __at(0xF00E) volatile uint8_t REG_PLL_GATE;
@@ -63,7 +60,6 @@ __xdata __at(0xF01F) volatile uint8_t REG_SPI_MUX;
 __xdata __at(0xF026) volatile uint8_t REG_PLL_PWR0;
 __xdata __at(0xF027) volatile uint8_t REG_PLL_PWR1;
 __xdata __at(0xF028) volatile uint8_t REG_PLL_RST;
-__xdata __at(0xF030) volatile uint8_t REG_VID_ROUTE0;
 __xdata __at(0xF038) volatile uint8_t REG_VID_IN_FMT;  /* bit 1 = YCbCr input enable */
 __xdata __at(0xF039) volatile uint8_t REG_VID_ROUTE9;  /* bits 3:0 = 0x04 | CSC mode */
 __xdata __at(0xF082) volatile uint8_t REG_USB_MISC;
@@ -75,23 +71,14 @@ __xdata __at(0xF215) volatile uint8_t REG_USBPHY_15;
 __xdata __at(0xF221) volatile uint8_t REG_USBPHY_21;
 
 /* SDRAM & FRC (0xF5xx) */
-__xdata __at(0xF581) volatile uint8_t REG_SDRAM_CTRL;
 __xdata __at(0xF582) volatile uint8_t REG_FRC_MODE;
+#define FRC_MODE_FREEZE         0x08u    /* keeps input frames out of the SDRAM buffer, from the next one on */
 __xdata __at(0xF589) volatile uint8_t REG_SDRAM_BUF1_END_HI;
 __xdata __at(0xF58E) volatile uint8_t REG_FRC_SYNC;
+#define FRC_SYNC_DROP           0x02u    /* the FRC drops input frames (video_apply_frc_drop) */
 __xdata __at(0xF596) volatile uint8_t REG_SDRAM_BUF1_START_HI;
 
 /* Output Timing Generator & Video Processing (0xF6xx) */
-__xdata __at(0xF620) volatile uint8_t REG_TG_LATCH;
-__xdata __at(0xF622) volatile uint8_t REG_TG_HTOT_L;
-__xdata __at(0xF623) volatile uint8_t REG_TG_HTOT_H;
-__xdata __at(0xF624) volatile uint8_t REG_TG_VTOT_L;
-__xdata __at(0xF625) volatile uint8_t REG_TG_VTOT_H;
-__xdata __at(0xF630) volatile uint8_t REG_TG_HDE_END_L;
-__xdata __at(0xF631) volatile uint8_t REG_TG_HDE_END_H;
-__xdata __at(0xF634) volatile uint8_t REG_TG_VDE_END_L;
-__xdata __at(0xF635) volatile uint8_t REG_TG_VDE_END_H;
-__xdata __at(0xF6B0) volatile uint8_t REG_SHARPEN_CTRL;
 __xdata __at(0xF6BE) volatile uint8_t REG_LUMA_PROC;
 __xdata __at(0xF6BF) volatile uint8_t REG_CHROMA_PROC;
 
@@ -122,7 +109,9 @@ __xdata __at(0xF6BF) volatile uint8_t REG_CHROMA_PROC;
 #define HDMI_PHY_I2C_DATAI      0xE2CCu
 #define HDMI_PHY_I2C_DATAO      0xE2D0u
 #define HDMI_PHY_I2C_OP         0xE2D4u  /* 1 = WR_OPERATION, 2 = RD_OPERATION */
-#define HDMI_ISTS               0xEFE0u  /* interrupt status; byte 3 & HDMI_ISTS3_I2CMP: PHY I2C transfer over */
+#define HDMI_PDEC_ISTS          0xEF80u  /* packet decoder interrupt status: bit 18 = AVI InfoFrame, bit 30 = DRM (HDR) InfoFrame */
+#define HDMI_PDEC_ICLR          0xEF88u  /* write 1 to clear bits of HDMI_PDEC_ISTS */
+#define HDMI_ISTS               0xEFE0u  /* interrupt status; byte 3 & HDMI_ISTS3_I2CMP: PHY I2C transfer over (1 = done), cleared through ICLR */
 #define HDMI_ICLR               0xEFE8u  /* write 1 to clear bits of HDMI_ISTS */
 #define HDMI_ISTS3_I2CMP        0x70u    /* bits 30:28 = arbitration lost, no ACK, done */
 #define HDMI_MD_HCTRL1          0xE330u
@@ -135,8 +124,6 @@ __xdata __at(0xF6BF) volatile uint8_t REG_CHROMA_PROC;
 #define HDMI_ERROR_PROTECT      0xE084u
 #define HDMI_MD_STS             0xE180u  /* mode detector: ready when (value & 0x1107) == 0x1107 */
 #define HDMI_PHY_FS_HCNT        0xE2E4u
-#define HDMI_ISTS               0xEFE0u  /* bits 30:28 = PHY I2C result (1 = done), cleared through ICLR */
-#define HDMI_ICLR               0xEFE8u
 #define HDMI_CORE_SW_RST        0xEFF0u
 #define HDMI_MISC_CTRL          0xE400u  /* bit 31 must remain 0 for live video */
 
@@ -168,26 +155,19 @@ __xdata __at(0xF6BF) volatile uint8_t REG_CHROMA_PROC;
 #endif
 #define REG_AUD_PKT_CTRL        (PKT_REG_BASE + 0x00u)  /* 0x00 = stop, 0x05 = run Isoch IN */
 #define REG_AUD_PKT_BASE_L      (PKT_REG_BASE + 0x02u)
-#define REG_AUD_PKT_BASE_H      (PKT_REG_BASE + 0x03u)
 #define REG_AUD_PKT_SIZE_L      (PKT_REG_BASE + 0x04u)
-#define REG_AUD_PKT_SIZE_H      (PKT_REG_BASE + 0x05u)
 #define REG_AUD_PKT_LEN_L       (PKT_REG_BASE + 0x06u)
-#define REG_AUD_PKT_LEN_H       (PKT_REG_BASE + 0x07u)
 #define REG_AUD_PKT_TRB_L       (PKT_REG_BASE + 0x08u)
-#define REG_AUD_PKT_TRB_H       (PKT_REG_BASE + 0x09u)
 #define REG_PKT_EVT_BASE_L      (PKT_REG_BASE + 0x0Cu)
 #define REG_PKT_EVT_BASE_H      (PKT_REG_BASE + 0x0Du)
 
 #define REG_VID_PKT_CTRL        (PKT_REG_BASE + 0x20u)  /* 0x80 = stop, 0x89 = run Bulk IN */
 #define REG_VID_PKT_BASE_L      (PKT_REG_BASE + 0x22u)
-#define REG_VID_PKT_BASE_H      (PKT_REG_BASE + 0x23u)
 #define REG_VID_PKT_TOTAL_L     (PKT_REG_BASE + 0x24u)
-#define REG_VID_PKT_TOTAL_H     (PKT_REG_BASE + 0x25u)
 #define REG_VID_PKT_HALF_L      (PKT_REG_BASE + 0x26u)
-#define REG_VID_PKT_HALF_H      (PKT_REG_BASE + 0x27u)
 #define REG_VID_PKT_TRB_L       (PKT_REG_BASE + 0x28u)
-#define REG_VID_PKT_TRB_H       (PKT_REG_BASE + 0x29u)
 #define REG_VID_PKT_MODE        (PKT_REG_BASE + 0x2Au)
+#define REG_USB_FRAME           0xF1ACu  /* steps when a USB frame ends (MS2130, MS2131) */
 
 #define AUD_PKT_STOP            0x00u
 #define AUD_PKT_RUN             0x05u
@@ -240,6 +220,8 @@ __xdata __at(0xF6BF) volatile uint8_t REG_CHROMA_PROC;
 #define REG_ASRC_IN_RATE        0xF842u  /* 24-bit LE input rate in Hz */
 #define REG_ASRC_OUT_RATE       0xF845u  /* 24-bit LE output rate (192000 = 48 kHz * 4 B) */
 #define REG_EDID_RAM_BASE       0xF900u  /* 256-byte DDC EDID RAM */
+#define REG_EDID_RAM_CTRL       0xF062u
+#define EDID_RAM_CPU            0x80u    /* 1 = the CPU has it, 0 = the DDC slave */
 
 /*
  * Register access by address. Macros, not inline functions: SDCC emits an unused static inline

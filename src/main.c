@@ -22,7 +22,7 @@
 #endif
 
 /*
- * open-ms2130 open-source MS2130 USB 3.0 HDMI capture firmware.
+ * open-ms2130: open-source firmware for the MS2130, MS2131 and MS2130S HDMI capture chips.
  *
  * Safe-boot architecture:
  *   1. Initialize hardware SPI & Synopsys DWC3 USB HID flasher FIRST so
@@ -107,8 +107,8 @@ void main(void) {
 #ifdef BOARD_MS2130S
     /* Until USB has worked for a while, the next power-up enters the ROM loader (flash_update.c).
      * USB first, then video, audio and HDMI input. */
-    *(volatile __xdata uint8_t *)REG_AUD_PKT_CTRL = AUD_PKT_STOP;   /* still running after a restart */
-    *(volatile __xdata uint8_t *)REG_VID_PKT_CTRL = VID_PKT_STOP;
+    XREG(REG_AUD_PKT_CTRL) = AUD_PKT_STOP;   /* still running after a restart */
+    XREG(REG_VID_PKT_CTRL) = VID_PKT_STOP;
     spi_flash_init();
     if (restart_init() != RESTART_COLD) {
         /* As after a replug: the source sees the card go, and so does the host (200 ms) */
@@ -182,9 +182,7 @@ void main(void) {
         uvc_poll();
         nosig_poll();
         video_genlock_poll();
-#ifndef BOARD_MS2130S
         if (gl_leave_60) video_leave_60();
-#endif
     }
 #endif
 }

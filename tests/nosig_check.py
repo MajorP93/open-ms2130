@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Compares the frames tests/nosig_test.c got from src/nosig.c with tools/nosig_jpeg.py:
 per frame size and message, screen, screen, reset frame, screen, screen.
 

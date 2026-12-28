@@ -1,15 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* Host test for src/settings.c: a simulated SPI flash that can refuse to program or erase,
    or read back wrong */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
-#define MS2130_REGS_H /* SFR declarations only SDCC understands */
-struct __attribute__((packed)) le16 { uint16_t v; };
-#define LE16(p) (((struct le16 *)(p))->v)
 
 #include "../src/settings.h"
 

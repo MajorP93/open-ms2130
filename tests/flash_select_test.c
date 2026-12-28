@@ -4,9 +4,9 @@
  * devices, for the cases that need two cards or a card that does not answer.
  */
 #include <libusb.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
+#define TEST_TOOL
+#define TEST_GOES_ON
+#include "test_common.h"
 #include <unistd.h>
 
 struct sim_dev {
@@ -22,9 +22,11 @@ static struct libusb_interface_descriptor sim_if = { .bInterfaceClass = LIBUSB_C
 static struct libusb_interface sim_ifs = { &sim_if, 1 };
 static struct libusb_config_descriptor sim_cfg = { .bNumInterfaces = 1, .interface = &sim_ifs };
 static int sim_config(libusb_device *d, struct libusb_config_descriptor **c) { (void)d; *c = &sim_cfg; return 0; }
+static int sim_list_error;
 static ssize_t sim_list(libusb_context *c, libusb_device ***l) {
     static libusb_device *list[5];
     (void)c;
+    if (sim_list_error) return LIBUSB_ERROR_IO;
     for (int i = 0; i < ndevs; i++) list[i] = (libusb_device *)&devs[i];
     list[ndevs] = NULL;
     *l = list;
@@ -84,9 +86,6 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
 #include "../tools/open_ms2130_flash.c"
 #undef main
 
-static FILE *report;
-static int failures;
-#define CHECK(x) do { if (!(x)) { fprintf(report, "FAILED line %d: %s\n", __LINE__, #x); failures++; } } while (0)
 
 static char said[2048];
 static const char *errname = "flash_select_test.err";
@@ -131,6 +130,11 @@ int main(void) {
     int r;
     report = fdopen(dup(1), "w");
     if (!report) return 1;
+
+    /* a listing that fails is not "no card" */
+    sim_list_error = 1;
+    r = try_open(NULL); CHECK(r == -1 && SAID("Cannot list USB devices") && !SAID("No matching")); done();
+    sim_list_error = 0;
 
     /* one card, with and without a serial number, with and without -s */
     a = add(0x2131, "AAAA");
@@ -199,7 +203,7 @@ int main(void) {
     r = try_open("AAAA"); CHECK(OPENED(a)); done();
 
     remove(errname);
-    if (failures) { fprintf(report, "flash tool, card selection: %d checks FAILED\n", failures); return 1; }
+    if (failed) return 1;
     fprintf(report, "flash tool, card selection: all tests passed\n");
     return 0;
 }

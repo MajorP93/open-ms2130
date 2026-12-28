@@ -1,21 +1,11 @@
 /* SPDX-License-Identifier: MIT */
 /* Host test for the video endpoint's event enables and the USB bus clock in src/dwc3.c: a simulated core
  * that notes every endpoint command with its parameters, in order */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#define TEST_REG_ARRAY
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
-/* SDCC's SFR declarations: only the assembly, which is left out here, uses them */
-#define __at(a)
-#define __sfr  extern volatile uint8_t
-#define __sbit extern volatile uint8_t
 #define DWC3_TEST
 #include "../src/ms2130_regs.h"
-#undef XREG
-static uint8_t xreg[0x10000];
-#define XREG(addr) (xreg[(uint16_t)(addr)])
 
 /* --- the simulated core: a command is the write of DEPCMD with CmdAct, after its three parameters --- */
 static uint32_t core[0x1000];                  /* registers 0xC000..0xFFFF, one word each */

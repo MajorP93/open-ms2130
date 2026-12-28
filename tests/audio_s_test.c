@@ -1,31 +1,21 @@
 /* SPDX-License-Identifier: MIT */
 /* Runs the MS2130S parts of src/audio.c against simulated registers. The register values are
  * those that gave a healthy receiver FIFO on the test card (docs/MS2130S.md). */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#define TEST_SFRS
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
 
 static uint8_t regs[0x10000];
 static uint8_t *simreg(unsigned addr);
 #define XREG(addr) (*simreg(addr))
 #define XREG16(addr) (*(uint16_t *)(void *)simreg(addr))
-#define __sfr extern unsigned char
-#define __sbit extern unsigned char
-#define __at(x)
-#define __asm
-#define __endasm
-#define __reentrant
-#define nop
 static uint8_t rec[64];
 #include "../src/watchdog.h"
 #undef wd_rec
 #define wd_rec rec
+#include "../src/hw.c"
 #include "../src/audio.c"
 
-unsigned char EA, TR0, ET0;
 static uint32_t cts, n, clk = 11093, fill = 0x100;
 static int fifo_reset, resets, ring, kicks, stops, active, ending, clearstalls;
 static uint8_t alt;
@@ -50,7 +40,6 @@ void dwc_hdmi_mod32(uint16_t a, uint32_t mask, uint32_t v) {
     }
     fifo_reset = (int)v;
 }
-void usb_hid_poll(void) {}
 void delay_ms_approx(uint8_t ms) { (void)ms; }
 uint8_t usb_hid_audio_alt(void) { return alt; }
 static uint32_t uframes;
@@ -151,7 +140,7 @@ int main(void) {
     audio_set_mute(0); CHECK(regs[0xD2A3] == 127 && audio_get_volume() == -6 * 256);
     audio_set_volume(0); CHECK(regs[0xD2A3] == 0);
     /* blank --mute, apart from the host's mute */
-    audio_set_blank_mute(1); CHECK(regs[0xD2A3] == 0xFF && !audio_get_mute());
+    audio_set_blank_mute(1); CHECK(audio_get_gain() == 0 && regs[0xD2A3] == 0xFF && !audio_get_mute());
     audio_set_mute(1); audio_set_blank_mute(0); CHECK(regs[0xD2A3] == 0xFF);
     audio_set_mute(0); CHECK(regs[0xD2A3] == 0);
     for (int m = 0; m < 6; m++) {   /* MS2131S: the mix with the mic and line-in is muted too, the format bits stay */

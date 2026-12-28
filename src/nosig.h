@@ -7,7 +7,7 @@
 /*
  * Pre-rendered DWC3 SRAM "NO SIGNAL" screen with subtle animated live indicator.
  *
- * Pre-populates DWC3 SRAM (0x0000..0xEFFF) once (~25 ms) with:
+ * Pre-populates DWC3 SRAM (0x0000..0xE1BF) once (~25 ms) with:
  *   - Deep slate background chunk (4 rows, reused via TRBs)
  *   - 7 unique bitmap-font rows for centered "NO SIGNAL"
  *   - 4 animated indicator bar phases (traveling cyan pill on muted slate)

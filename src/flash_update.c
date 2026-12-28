@@ -8,20 +8,22 @@
  * written back when USB has proven to work, or when a whole new image with matching checksums
  * has been programmed.
  */
-#define HEADER_LEN   0x30u
-#define MAGIC0       0x3Cu
-#define MAGIC1       0xC3u
 #define LAST_PAGE    0x0180u     /* 0x18000: last 48 code bytes, then the checksums */
 #define ERASE_END    0x019000uL
 #define NO_UPDATE    0xFFFFu
 
 /* 1 = this boot cleared the flash header */
-__xdata uint8_t trial_dbg_cleared = 0u;
+__xdata uint8_t trial_dbg_cleared;
 /* How far writing the header back has got, see flash_trial_poll() */
 __xdata uint8_t trial_dbg_state = TRIAL_OFF;
 static __xdata uint8_t trial_buf[SPI_PAGE_SIZE];
-static __xdata uint8_t trial_hdr[HEADER_LEN];
-static __xdata uint8_t trial_ticks = 0u, trial_page;
+static __xdata uint8_t trial_hdr[FLASH_HEADER_LEN];
+static __xdata uint8_t trial_ticks, trial_page;
+
+/* Is this the start of an image that the ROM boots? */
+static uint8_t magic_ok(const __xdata uint8_t *p) {
+    return p[0] == FLASH_MAGIC0 && p[1] == FLASH_MAGIC1;
+}
 
 /*
  * Trial boot: the image runs from RAM, so clear its own header magic in flash before touching
@@ -37,7 +39,7 @@ void flash_trial_clear_header(uint8_t restart) {
     uint8_t seen = restart, failed = 0u;
     for (uint8_t n = 0; n < 8u; n++) {
         spi_flash_read(0uL, trial_buf, 2u);
-        if (trial_buf[0] == MAGIC0 && trial_buf[1] == MAGIC1) {
+        if (magic_ok(trial_buf)) {
             if (restart || failed == 2u) return;
             seen = 1u;
             trial_buf[0] = 0u;
@@ -74,9 +76,18 @@ void flash_trial_tick(uint8_t configured) {
     }
 }
 
+/* The header's checksum: all of it but the magic and bytes 0x0C to 0x0F */
+static uint16_t header_checksum(const __xdata uint8_t *p) {
+    uint16_t sum = 0u;
+    for (uint8_t i = 2u; i < FLASH_HEADER_LEN; i++) {
+        if (i < 0x0Cu || i > 0x0Fu) sum += p[i];
+    }
+    return sum;
+}
+
 static uint8_t trial_byte(uint8_t i) {
-    if (trial_page == 0u && i < HEADER_LEN) return trial_hdr[i];
-    return CODE_BYTE((((uint16_t)trial_page << 8) | i) - HEADER_LEN);
+    if (trial_page == 0u && i < FLASH_HEADER_LEN) return trial_hdr[i];
+    return CODE_BYTE((((uint16_t)trial_page << 8) | i) - FLASH_HEADER_LEN);
 }
 
 static uint8_t trial_page_matches(void) {
@@ -91,14 +102,11 @@ static uint8_t trial_page_matches(void) {
 
 /* The header has no copy in RAM: take it from flash if its checksum is right */
 static uint8_t trial_load_header(void) {
-    uint16_t sum = 0u;
-    uint8_t i;
-    spi_flash_read(0uL, trial_hdr, HEADER_LEN);
+    uint16_t sum;
+    spi_flash_read(0uL, trial_hdr, FLASH_HEADER_LEN);
     if (spi_flash_error) return 0u;
-    for (i = 2u; i < HEADER_LEN; i++) {
-        if (i < 0x0Cu || i > 0x0Fu) sum += trial_hdr[i];
-    }
-    spi_flash_read(((uint32_t)LAST_PAGE << 8) + HEADER_LEN, trial_buf, 2u);
+    sum = header_checksum(trial_hdr);
+    spi_flash_read(((uint32_t)LAST_PAGE << 8) + FLASH_HEADER_LEN, trial_buf, 2u);
     return !spi_flash_error && trial_hdr[0] == 0u && trial_hdr[1] == 0u
         && trial_buf[0] == (uint8_t)(sum >> 8) && trial_buf[1] == (uint8_t)sum;
 }
@@ -129,8 +137,8 @@ void flash_trial_poll(void) {
         if (spi_flash_error || !trial_page_matches()) {
             trial_dbg_state = TRIAL_FAILED;
         } else if (++trial_page == 16u) {
-            trial_buf[0] = MAGIC0;
-            trial_buf[1] = MAGIC1;
+            trial_buf[0] = FLASH_MAGIC0;
+            trial_buf[1] = FLASH_MAGIC1;
             spi_flash_write_page(0uL, trial_buf, 2u);
             trial_dbg_state = spi_flash_error ? TRIAL_FAILED : TRIAL_DONE;
         }
@@ -154,7 +162,6 @@ void flash_update_abort(void) {
 void flash_update_begin(void) {
     trial_dbg_state = TRIAL_OFF;        /* the header is the new image's business now */
     flash_update_next = NO_UPDATE;
-    header_sum = 0u;
     code_sum = 0u;
     flash_update_state = FLASH_UPDATE_FAILED;
     spi_flash_sector_erase(0uL);
@@ -167,15 +174,14 @@ void flash_update_begin(void) {
 static uint8_t page_check(uint16_t page, const __xdata uint8_t *buf) {
     uint16_t i = 0u;
     if (page == 0u) {
-        if (buf[0] != MAGIC0 || buf[1] != MAGIC1) return 0u;
-        for (i = 2u; i < HEADER_LEN; i++) {
-            if (i < 0x0Cu || i > 0x0Fu) header_sum += buf[i];
-        }
+        if (!magic_ok(buf)) return 0u;
+        header_sum = header_checksum(buf);
+        i = FLASH_HEADER_LEN;
     }
     for (; i < SPI_PAGE_SIZE; i++) {
-        if (page == LAST_PAGE && i == HEADER_LEN) {
-            return buf[0x30] == (uint8_t)(header_sum >> 8) && buf[0x31] == (uint8_t)header_sum
-                && buf[0x32] == (uint8_t)(code_sum >> 8) && buf[0x33] == (uint8_t)code_sum;
+        if (page == LAST_PAGE && i == FLASH_HEADER_LEN) {
+            return buf[FLASH_HEADER_LEN] == (uint8_t)(header_sum >> 8) && buf[FLASH_HEADER_LEN + 1u] == (uint8_t)header_sum
+                && buf[FLASH_HEADER_LEN + 2u] == (uint8_t)(code_sum >> 8) && buf[FLASH_HEADER_LEN + 3u] == (uint8_t)code_sum;
         }
         code_sum += buf[i];
     }
@@ -206,8 +212,8 @@ void flash_update_page(uint32_t addr, __xdata uint8_t *buf, uint16_t len, uint8_
     else      spi_flash_write_page(addr, buf, SPI_PAGE_SIZE);
     if (spi_flash_error) return;
     if (page == LAST_PAGE) {
-        buf[0] = MAGIC0;
-        buf[1] = MAGIC1;
+        buf[0] = FLASH_MAGIC0;
+        buf[1] = FLASH_MAGIC1;
         spi_flash_write_page(0uL, buf, 2u);
         if (!spi_flash_error) flash_update_state = FLASH_UPDATE_DONE;
         return;

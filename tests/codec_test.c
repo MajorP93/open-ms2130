@@ -1,15 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 /* Host test for src/codec.c: a simulated I2C codec decodes the pin changes bit by bit */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#define TEST_REG_ARRAY
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
-#define MS2130_REGS_H /* SFR declarations only SDCC understands */
 
-static uint8_t regs[0x10000];
-#define XREG(addr) (regs[(addr)])
+#include "../src/ms2130_regs.h"
 
 /* --- the simulated bus and codec --- */
 static uint8_t SDA = 1, SCL = 1, slave_low, taken, MIC_JACK, MIC_OPEN = 1, fitted = 1;
@@ -43,7 +38,6 @@ static uint8_t sda_in(void) { half_bit_sim(); return line(); }
 
 /* --- stand-ins for audio.c --- */
 static uint8_t muted; static int16_t volume;
-uint8_t audio_get_mute(void) { return muted; }
 uint8_t audio_is_silent(void) { return muted; }
 int16_t audio_get_volume(void) { return volume; }
 
@@ -63,15 +57,15 @@ int16_t audio_get_volume(void) { return volume; }
 int main(void) {
     int n;
     memset(codec, 0xFF, sizeof codec);
-    regs[0xF018] = 0xF3; regs[0xF01A] = 0x0F; regs[0xF015] = 0x15; regs[0xD28E] = 0x02; regs[0xD090] = 0x01; regs[0xD096] = 0xD2;
+    xreg[0xF018] = 0xF3; xreg[0xF01A] = 0x0F; xreg[0xF015] = 0x15; xreg[0xD28E] = 0x02; xreg[0xD090] = 0x01; xreg[0xD096] = 0xD2;
     codec_init();
     CHECK(codec_dbg_present && errors == 0 && codec[2] == 0x17F && codec[21] == 0x100 && codec[26] == 0x1F8);
-    CHECK(regs[0xF018] == 0x03 && regs[0xF01A] == 0x00 && regs[0xF015] == 0x05 && regs[0xD090] == 0x02);
-    CHECK((regs[0xD28E] & 3) == 2);                                 /* the USB audio's source stays */
-#define ROUTE(line, usb) (regs[0xD284] == 0x09 && regs[0xD286] == 0x09 && (regs[0xD28D] & 0x18) == (line) && (regs[0xD28E] & 3) == (usb))
+    CHECK(xreg[0xF018] == 0x03 && xreg[0xF01A] == 0x00 && xreg[0xF015] == 0x05 && xreg[0xD090] == 0x02);
+    CHECK((xreg[0xD28E] & 3) == 2);                                 /* the USB audio's source stays */
+#define ROUTE(line, usb) (xreg[0xD284] == 0x09 && xreg[0xD286] == 0x09 && (xreg[0xD28D] & 0x18) == (line) && (xreg[0xD28E] & 3) == (usb))
     n = writes; for (int i = 0; i < 20; i++) codec_tick();
-    CHECK(writes == n && !codec_dbg_inputs && !codec_get_line_in() && (regs[0xD28E] & 3) == 2);
-    regs[0xD28D] |= 0x46;                                           /* other bits of the register stay */
+    CHECK(writes == n && !codec_dbg_inputs && !codec_get_line_in() && (xreg[0xD28E] & 3) == 2);
+    xreg[0xD28D] |= 0x46;                                           /* other bits of the register stay */
     codec_set_line_in(1); codec_tick(); CHECK(ROUTE(0x08, 1) && writes == n && codec_get_line_in() && codec_dbg_inputs == 1);
     MIC_OPEN = 0; for (int i = 0; i < 4; i++) codec_tick();         /* a contact that bounces isn't a plug */
     MIC_OPEN = 1; codec_tick(); MIC_OPEN = 0; for (int i = 0; i < 4; i++) codec_tick();
@@ -83,14 +77,14 @@ int main(void) {
     codec_set_line_in(0); codec_tick(); CHECK(ROUTE(0x10, 1) && codec[21] == 0x1C3 && writes == n);
     deaf = 1; MIC_OPEN = 1; codec_tick(); CHECK(codec_dbg_inputs == 2 && ROUTE(0x10, 1));   /* a missed write is sent again */
     codec_tick(); CHECK(!deaf && codec[21] == 0x100 && codec[22] == 0x100 && ROUTE(0x10, 2) && !codec_dbg_inputs);
-    CHECK((regs[0xD28D] & 0x46) == 0x46 && (regs[0xD28E] & 0x3C) == 0x20 && errors == 0);
+    CHECK((xreg[0xD28D] & 0x46) == 0x46 && (xreg[0xD28E] & 0x3C) == 0x20 && errors == 0);
     MIC_OPEN = 0; for (int i = 0; i < 5; i++) codec_tick(); CHECK(codec_dbg_inputs == 2);
     codec_set_line_in(1); codec_init(); CHECK(codec[21] == 0x100 && !codec_dbg_inputs);     /* started with both there */
     codec_tick(); CHECK(codec_dbg_inputs == 1); for (int i = 0; i < 4; i++) codec_tick(); CHECK(codec_dbg_inputs == 3 && codec[21] == 0x1C3);
     codec_set_line_in(0); MIC_OPEN = 1; codec_tick();
     codec_set_out_level(0x50); codec_tick(); CHECK(codec[2] == 0x1D0 && codec[3] == 0x1D0 && errors == 0);
     fitted = 0; n = writes; codec_init(); codec_set_out_level(0x40); codec_set_line_in(1); MIC_OPEN = 0; for (int i = 0; i < 9; i++) codec_tick();
-    CHECK(!codec_dbg_inputs && (regs[0xD28E] & 3) == 2);
+    CHECK(!codec_dbg_inputs && (xreg[0xD28E] & 3) == 2);
     CHECK(!codec_dbg_present && writes == n);
     puts("codec, MS2131S: all tests passed"); return 0;
 }
@@ -100,26 +94,26 @@ int main(void) {
     /* Read from an MS2131 with stock firmware */
     static const uint8_t d090[] = { 0x02,0x00,0x3C,0x20 }, d096[] = { 0x11,0x10,0x50,0x10,0x50,0xFF,0x08 };
     int n;
-    memset(codec, 0xFF, sizeof codec); regs[0xD090] = 1; regs[0xF015] = 0x17; regs[0xF0A6] = 1; regs[0xF0A4] = 8; regs[0xD0A7] = 0x42;
+    memset(codec, 0xFF, sizeof codec); xreg[0xD090] = 1; xreg[0xF015] = 0x17; xreg[0xF0A6] = 1; xreg[0xF0A4] = 8; xreg[0xD0A7] = 0x42;
     codec_init();
     CHECK(codec_dbg_present && errors == 0 && writes == (int)(sizeof want / sizeof *want));
     for (unsigned i = 0; i < sizeof want / sizeof *want; i++) if (codec[want[i].r] != want[i].v) { printf("R%d = %03x\n", want[i].r, codec[want[i].r]); CHECK(0); }
-    CHECK(!memcmp(&regs[0xD090], d090, 4) && !memcmp(&regs[0xD096], d096, 7) && regs[0xD0A7] == 0xB2);
-    CHECK((regs[0xF00C] & 0x20) && (regs[0xF004] & 0x20) && (regs[0xF005] & 0x18) == 0x18 && regs[0xF015] == 0x07 && regs[0xF0A4] == 0 && regs[0xF0A6] == 0);
+    CHECK(!memcmp(&xreg[0xD090], d090, 4) && !memcmp(&xreg[0xD096], d096, 7) && xreg[0xD0A7] == 0xB2);
+    CHECK((xreg[0xF00C] & 0x20) && (xreg[0xF004] & 0x20) && (xreg[0xF005] & 0x18) == 0x18 && xreg[0xF015] == 0x07 && xreg[0xF0A4] == 0 && xreg[0xF0A6] == 0);
 
     n = writes; muted = 1; codec_tick(); muted = 0; codec_tick();              /* HDMI: the mic stays silent */
-    CHECK(writes == n && regs[0xF0A2] == 8);
+    CHECK(writes == n && xreg[0xF0A2] == 8);
     MIC_JACK = 1; codec_tick(); codec_tick();
-    CHECK(writes == n + 2 && regs[0xF0A2] == 9 && codec[21] == 0x1C3 && codec[22] == 0x1C3);
+    CHECK(writes == n + 2 && xreg[0xF0A2] == 9 && codec[21] == 0x1C3 && codec[22] == 0x1C3);
     for (int db = 0; db <= 40; db++) { volume = (int16_t)(-db * 256); codec_tick(); CHECK(codec[21] == 0x1C3 - 2 * db && codec[22] == codec[21]); }
-    muted = 1; codec_tick(); CHECK(codec[21] == 0x100 && codec[22] == 0x100 && regs[0xF0A2] == 9);
+    muted = 1; codec_tick(); CHECK(codec[21] == 0x100 && codec[22] == 0x100 && xreg[0xF0A2] == 9);
     muted = 0; volume = 0; codec_tick(); CHECK(codec[21] == 0x1C3);
-    MIC_JACK = 0; codec_tick(); CHECK(codec[21] == 0x100 && regs[0xF0A2] == 8 && errors == 0);
+    MIC_JACK = 0; codec_tick(); CHECK(codec[21] == 0x100 && xreg[0xF0A2] == 8 && errors == 0);
 
     n = writes; codec_tick(); CHECK(writes == n && codec_get_out_level() == CODEC_OUT_MAX);          /* output jack level */
-    for (int l = 0; l <= CODEC_OUT_MAX; l++) { codec_set_out_level((uint8_t)l); codec_tick(); CHECK(codec[2] == (0x180 | l) && codec[3] == codec[2]); }
+    for (unsigned l = 0; l <= CODEC_OUT_MAX; l++) { codec_set_out_level((uint8_t)l); codec_tick(); CHECK(codec[2] == (0x180 | l) && codec[3] == codec[2]); }
     codec_set_out_level(0xFF); n = writes; codec_tick(); CHECK(writes == n && codec_get_out_level() == CODEC_OUT_MAX && codec[2] == 0x1FF);
-    CHECK(codec[21] == 0x100 && codec[10] == 0x1E8 && regs[0xF0A2] == 8 && errors == 0);
+    CHECK(codec[21] == 0x100 && codec[10] == 0x1E8 && xreg[0xF0A2] == 8 && errors == 0);
     codec_set_out_level(0x60); memset(codec, 0xFF, sizeof codec); codec_init(); CHECK(codec[2] == 0x1E0 && codec[3] == 0x1E0);  /* saved level: set before init */
     n = writes; codec_tick(); CHECK(writes == n);
     codec_set_out_level(CODEC_OUT_MAX); codec_tick(); CHECK(codec[2] == 0x1FF && errors == 0);
@@ -130,8 +124,8 @@ int main(void) {
     }
     codec_set_out_level(CODEC_OUT_MAX); codec_tick(); CHECK(codec[2] == 0x1FF && errors == 0);
 
-    fitted = 0; regs[0xF0A2] = 8; codec_init(); n = writes; MIC_JACK = 1; codec_tick(); /* board without a codec */
-    CHECK(!codec_dbg_present && writes == n && regs[0xF0A2] == 8);
+    fitted = 0; xreg[0xF0A2] = 8; codec_init(); n = writes; MIC_JACK = 1; codec_tick(); /* board without a codec */
+    CHECK(!codec_dbg_present && writes == n && xreg[0xF0A2] == 8);
     codec_set_out_level(0x50); codec_init(); codec_tick(); CHECK(writes == n && out_written == CODEC_OUT_MAX);
     puts("codec: all tests passed"); return 0;
 }

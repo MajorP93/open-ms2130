@@ -35,7 +35,6 @@ uint8_t hdmitx_get_hdr(void);
 /* Blank HDMI OUT: colour 0 = off, 1 black, 2 white, 3 red, 4 green, 5 blue; mute = no audio on it
  * either (not checked on hardware). Not saved. The USB capture is video_set_blank(). */
 void    hdmitx_set_blank(uint8_t colour, uint8_t mute);
-uint8_t hdmitx_get_blank(void);
 
 /*
  * Turn a monitor's EDID (256 bytes, changed in place) into one for the source: only modes and

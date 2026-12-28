@@ -1,12 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* Runs the MS2130S receiver code of src/hdmirx.c against simulated registers. The simulated
  * link follows what the test card did live (docs/MS2130S.md). */
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "test_common.h"
 
-#define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
 
 static uint8_t regs[0x10000];
 static uint8_t *simreg(unsigned addr);
@@ -14,18 +10,18 @@ static uint8_t *simreg(unsigned addr);
 static uint8_t *simreg32(unsigned addr);
 #define XREG16(addr) (*(uint16_t *)(void *)simreg(addr))
 #define XREG32(addr) (*(uint32_t *)(void *)simreg32(addr))
-#define __sfr extern unsigned char
-#define __sbit extern unsigned char
-#define __at(x)
-#define __asm
-#define __endasm
-#define nop
+#include "../src/ms2130_regs.h"
+/* variables at an address for SDCC, here the simulated registers */
+#define REG_CLK_USB0 XREG(0xF005)
+#define REG_CLK_USB1 XREG(0xF00B)
+#define REG_PLL_GATE XREG(0xF00E)
+#include "../src/hw.c"
 #include "../src/hdmirx.c"
 
 /* --- the rest of the firmware --- */
 static uint32_t frames;
 static int usb_polls;
-uint32_t dwc3_reg_read(uint16_t a) { (void)a; return (frames & 0x3FFFu) << 3; }
+uint16_t dwc3_uframe(void) { return (uint16_t)(frames & 0x3FFFu); }
 void usb_hid_poll(void) { usb_polls++; }
 uint8_t uvc_is_streaming(void) { return 0; }
 static int told_locked = 0;  /* what the video stream was told last */

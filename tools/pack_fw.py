@@ -9,6 +9,9 @@ from pathlib import Path
 HEADER_LEN = 0x30
 MAX_CODE_LEN = 0x10000 - HEADER_LEN - 4
 MS2130S_CODE_LEN = 0x18000
+MS2130S_IMAGE_LEN = HEADER_LEN + MS2130S_CODE_LEN + 4
+MS2130S_ERASE_END = 0x19000       # end of the last sector that an update erases (src/flash_update.c)
+MS2130S_LINK_MAX = 0xFC00
 
 
 def parse_ihex(text: str) -> bytes:
@@ -76,13 +79,13 @@ def pack_image(code: bytes) -> bytes:
 
 def pack_ms2130s(code: bytes, template: bytes) -> bytes:
     """Use one flat link and make the upper CODE window identical in both banks."""
-    if not 0 < len(code) <= 0xFC00:
-        raise ValueError("MS2130S flat link must fit in 0xFC00 bytes")
+    if not 0 < len(code) <= MS2130S_LINK_MAX:
+        raise ValueError(f"MS2130S flat link must fit in {MS2130S_LINK_MAX:#x} bytes")
     if not verify_image(template, ms2130s=True):
         raise ValueError("Invalid MS2130S template")
     if template[2:4] != b"\x80\x00":
         raise ValueError("Unknown MS2130S header layout")
-    if any(byte != 0xff for byte in template[0x18034:0x19000]):
+    if any(byte != 0xff for byte in template[MS2130S_IMAGE_LEN:MS2130S_ERASE_END]):
         raise ValueError("Template has data in the final firmware erase sector")
     header = template[:HEADER_LEN]
     flat = code.ljust(0x10000, b"\xff")
