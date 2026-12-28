@@ -63,6 +63,7 @@ for fmt, (w, h), fps in modes:
             except Exception: pass
             off += s
         if dec != got: note += f' {got - dec} undecodable'
+    if r.returncode: note += f' v4l2-ctl exit {r.returncode}'    # all frames came, and it still failed
     ok = got == n and not errs and not note and abs(meas - fps) / fps < 0.03
     bad += not ok
     print(f"{'OK ' if ok else 'BAD'} {fmt} {w}x{h} @{fps:g}: {got}/{n} frames, {meas:.2f} fps, {errs} err{note}", flush=True)

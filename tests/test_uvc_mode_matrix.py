@@ -15,16 +15,17 @@ if 'width=640' in a and HANG: time.sleep(600)
 w, h = (640, 480) if 'width=640' in a else (320, 240)
 n = int(a.split('--stream-count=')[1].split()[0])
 for i in range(n): print(f"cap dqbuf: 0 seq: {i} bytesused: {w * h * 2} ts: {100 + i / 30:.6f}")
+if 'width=320' in a and EXIT1: sys.exit(1)
 '''
 
 MJPG_MODE = "\n\t[1]: 'MJPG' (Motion-JPEG, compressed)\n\t\tSize: Discrete 640x480\n\t\t\tInterval: Discrete 0.033s (30.000 fps)"
 
 class ModeMatrix(unittest.TestCase):
-    def run_tool(self, hang, *args, mjpg=False):
+    def run_tool(self, hang, *args, mjpg=False, exit1=False):
         with tempfile.TemporaryDirectory() as d:
             fake = os.path.join(d, 'v4l2-ctl')
             more = MJPG_MODE if mjpg else ''
-            with open(fake, 'w') as f: f.write(FAKE.replace('HANG', str(bool(hang))).replace('MJPG', repr(more)))
+            with open(fake, 'w') as f: f.write(FAKE.replace('HANG', str(bool(hang))).replace('MJPG', repr(more)).replace('EXIT1', str(exit1)))
             os.chmod(fake, os.stat(fake).st_mode | stat.S_IXUSR)
             env = dict(os.environ, PATH=d + os.pathsep + os.environ['PATH'], TMPDIR=d, UVC_MODE_TIMEOUT='1')
             if mjpg:        # a PC without Pillow
@@ -57,6 +58,14 @@ class ModeMatrix(unittest.TestCase):
         r = self.run_tool(False, '/dev/fake', 'YUYV', mjpg=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(r.stdout.count('OK '), 2)
+
+    def test_a_failed_v4l2_ctl_is_bad_even_with_all_frames(self):
+        r = self.run_tool(False, '/dev/fake', exit1=True)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('OK  YUYV 640x480 @30', r.stdout)
+        self.assertIn('BAD YUYV 320x240 @30: 90/90 frames', r.stdout)
+        self.assertIn('v4l2-ctl exit 1', r.stdout)
+        self.assertIn('BAD total 1', r.stdout)
 
     def test_no_argument(self):
         r = self.run_tool(False)
