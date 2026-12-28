@@ -546,7 +546,7 @@ static void nsj_color(uint8_t kind, uint16_t x) {
         if (x >= nsj_text_x0) {
             uint16_t col = (uint16_t)((x - nsj_text_x0) >> nsj_gp_shift);
             uint8_t ci = (uint8_t)(col / 6u);
-            uint8_t cc = (uint8_t)(col % 6u);
+            uint8_t cc = (uint8_t)((uint8_t)col - (uint8_t)(ci * 6u));  /* col % 6, without the library's modulo */
             if (ci < msg_len[ns_msg] && cc < 5u &&
                 (font5x7[msg_glyphs[ns_msg][ci]][kind - NSJ_KIND_FONT0] & (uint8_t)(0x10u >> cc))) {
                 nsj_set(220u, 128u, 128u);                      /* text */
@@ -555,8 +555,9 @@ static void nsj_color(uint8_t kind, uint16_t x) {
     } else if (kind >= NSJ_KIND_IND0) {
         if (x >= nsj_ind_x0) {
             uint16_t rel = x - nsj_ind_x0;
-            uint8_t s = (uint8_t)(rel / nsj_seg_pitch);
-            if (s < 4u && (rel % nsj_seg_pitch) < nsj_seg_w) {
+            uint16_t q = rel / nsj_seg_pitch;
+            uint8_t s = (uint8_t)q;
+            if (s < 4u && (uint16_t)(rel - q * nsj_seg_pitch) < nsj_seg_w) {   /* rel % nsj_seg_pitch */
                 if (s != (uint8_t)(kind - NSJ_KIND_IND0)) nsj_set(48u, 132u, 124u);  /* dim */
                 else if (ns_msg == NOSIG_MSG_OUT_OF_RANGE) nsj_set(160u, 72u, 164u); /* amber */
                 else                                       nsj_set(160u, 160u, 100u); /* lit */

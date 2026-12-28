@@ -185,7 +185,7 @@ build/open-ms2130-ctl list       # all sticks with their serials;  -s <serial> s
 build/open-ms2130-ctl flash      # live JEDEC ID + 0x4B Unique ID over the read-only 0xDA SPI op
 build/open-ms2130-ctl version    # git build ID of the flashed firmware (status page 11)
 build/open-ms2130-ctl latency [low|tearfree|extreme] [--save]   # show/set the FRC buffer mode; --save = boot default in flash
-build/open-ms2130-ctl pillarbox [on|off] [--save]       # same for pillarbox/letterbox vs stretch
+build/open-ms2130-ctl pillarbox [on|off|native] [--save]   # same for pillarbox/letterbox, stretch or native 1:1 top-left
 build/open-ms2130-ctl usb2 [on|off]         # force USB 2.0 High-Speed at the next boot (test the HS path on a USB 3.0 port)
 build/open-ms2130-ctl settings [reset]  # saved boot defaults (status page 12) / clear them (also the saved EDID)
 build/open-ms2130-ctl restart           # restart the firmware without a replug (the image in code RAM, not a new flash)

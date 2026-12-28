@@ -240,9 +240,10 @@ static __xdata uint8_t setup_pkt[8];
  * 18: 88.2 / 96 kHz HDMI audio (page 14 d3 b1 is set above 96 kHz only)
  * 19: HID_OP_RELOAD; page 4 d4 b2 = this build can restart through the ROM's flash loader (hosts test the bit)
  * 20: fast USB bus clock (HID_CFG_FAST_USB; page 9 d4), HID_CFG_LOW_LATENCY = 2 (page 4 d3 b1)
- * 21: 2560x1440 at 60 fps: 273 MHz SDRAM clock (page 9 d3 b2..0 = 4), 309 MHz USB bus clock (d4 = 2) */
-#define HID_STATUS_PROTO_VER    21u
-#define HID_STATUS_NUM_PAGES    18u
+ * 21: 2560x1440 at 60 fps: 273 MHz SDRAM clock (page 9 d3 b2..0 = 4), 309 MHz USB bus clock (d4 = 2)
+ * 22: HID_CFG_PILLARBOX = 2 native (MS2130/MS2131), page 18 (where the picture is in the UVC frame) */
+#define HID_STATUS_PROTO_VER    22u
+#define HID_STATUS_NUM_PAGES    19u
 #define HID_BUILD_RELOAD        0x04u  /* page 4 d4 b2 */
 
 /*
@@ -251,7 +252,8 @@ static __xdata uint8_t setup_pkt[8];
  */
 #define HID_CFG_LOW_LATENCY     0x01u  /* 1 = single-buffer FRC (low latency, can tear), 0 = double-buffer (tear-free),
                                         * 2 = extreme: 1, and keys 0x06, 0x09 and 0x0C count as on */
-#define HID_CFG_PILLARBOX       0x02u  /* 1 = pillarbox/letterbox, 0 = stretch (= UVC Backlight Compensation) */
+#define HID_CFG_PILLARBOX       0x02u  /* 1 = pillarbox/letterbox, 0 = stretch, 2 = native: 1:1 in the top-left corner
+                                        * (MS2130/MS2131, protocol >= 22) (= UVC Backlight Compensation, VID_ASPECT_*) */
 #define HID_CFG_FORCE_USB2      0x03u  /* 1 = High-Speed forced at boot (DCFG), 0 = SuperSpeed capable.
                                         * Live value is read-only (what this boot used); the saved
                                         * key 0x83 takes effect at the next replug. */
@@ -279,7 +281,7 @@ static void put_le24(__xdata uint8_t *p, uint32_t v) {
  * Live signal telemetry, one 6-byte page per SET/GET_REPORT pair (all values LE):
  *   0 signal : d0 flags (b0 HDMI locked, b1 +5V, b2 TMDS clk stable, b3 UVC streaming,
  *              b4 NO SIGNAL screen active, b5 USB SuperSpeed, b6 UAC streaming,
- *              b7 aspect pillarbox), d1..2 input width, d3..4 input height, d5 AVI colorspace
+ *              b7 aspect kept: pillarbox or native), d1..2 input width, d3..4 input height, d5 AVI colorspace
  *   1 timing : d0..3 input frame period (24 MHz ticks, 0 = unknown), d4..5 raw CKM TMDS rate
  *   2 audio  : d0..3 detected HDMI sample rate (Hz), d4 UAC mute, d5 UAC alt setting
  *   3 output : d0 UVC format index (1 YUY2, 2 MJPEG, MS2130S also 3 NV12, 4 RGB24), d1 frame size
@@ -296,7 +298,7 @@ static void put_le24(__xdata uint8_t *p, uint32_t v) {
  *   9 mjpeg  : d0..2 largest encoded frame size in the last ~1 s
  *  11 build  : d0..3 first 8 hex digits of the git commit (LE u32), d4..5 git commit count
  *  12 store  : d0 settings store state (0 disabled, 1 empty, 2 loaded), d1..2 slots used (of 256),
- *              d3 saved low-latency, d4 saved pillarbox (0xFF = not saved), d5 flash JEDEC capacity byte
+ *              d3 saved low-latency, d4 saved pillarbox (VID_ASPECT_*, 0xFF = not saved), d5 flash JEDEC capacity byte
  *  13 range  : (protocol >= 7) d0 AVI RGB quantization Q1:Q0 (0 default, 1 limited, 2 full, 0xFF = DVI),
  *              d1 AVI VIC, d2 b0 = RGB input treated as full range (CSC scales it to limited),
  *              (protocol >= 13) d3 input bits per component (8, 10, 12, 16: HDMI deep colour)
@@ -310,6 +312,10 @@ static void put_le24(__xdata uint8_t *p, uint32_t v) {
  *              SDRAM load (Mpx/s, 0 = unknown). Computed when the input or stream changes.
  *  16 rawin  : (protocol >= 11) d0..1 / d2..3 raw detected active width / height (also when
  *              unsupported), d4..5 input htot (protocol >= 13: in pixels with deep colour too)
+ *  17 links  : (protocol >= 17) TMDS errors per channel
+ *  18 layout : (protocol >= 22) d0..1 / d2..3 width / height of the picture in the UVC frame, d4 b0 it sits
+ *              at (0, 0) (else centred), b1 1:1 (every input pixel is one output pixel), d5 layout setting
+ *              (VID_ASPECT_*). As last programmed; all 0 on the MS2130S.
  * Firmware without this op never writes 0xA1 into the response, so hosts detect support by
  * checking resp[0] == 0xA1 && resp[1] == page.
  */
@@ -431,6 +437,14 @@ static void hid_fill_status(uint8_t page) {
             break;
         case 17u:
             hdmirx_get_link_errors((__xdata uint16_t *)d);
+            break;
+        case 18u:
+#ifndef BOARD_MS2130S
+            LE16(&d[0]) = vid_dbg_disp_w;
+            LE16(&d[2]) = vid_dbg_disp_h;
+            d[4] = vid_dbg_layout;
+            d[5] = uvc_get_pillarbox();
+#endif
             break;
         default:
             break;
