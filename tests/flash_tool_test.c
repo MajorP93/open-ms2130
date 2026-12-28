@@ -189,6 +189,8 @@ static int sim_sleep(const struct timespec *t, struct timespec *left) { (void)t;
 #define nanosleep sim_sleep
 #define clock_gettime sim_clock
 #define libusb_control_transfer sim_transfer
+#define libusb_get_device(h) ((void)(h), (libusb_device *)0)
+#define libusb_get_bus_number(d) ((void)(d), 0)   /* host_awake(): no such bus, nothing is opened */
 #define libusb_get_active_config_descriptor sim_config
 #define libusb_free_config_descriptor(c) (void)(c)
 #define libusb_get_device_list sim_list
@@ -220,6 +222,7 @@ static int sim_open, sim_open_at_list;
 static int usb_init(void) { return 0; }
 static void close_card(void) { sim_open = 0; }
 static void release_card(void) { sim_open = 0; }
+static void host_awake(void) {}
 static const char *usb_strerror(int r) { (void)r; return "simulated"; }
 static int card_gone(int r) { return r == LIBUSB_ERROR_NO_DEVICE; }
 

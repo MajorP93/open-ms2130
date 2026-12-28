@@ -6,7 +6,7 @@
  * works while UVC video / UAC audio are streaming. Build: `make ctl`.
  *
  *   open-ms2130-ctl [-s SERIAL | -i INDEX] [status|watch [ms]|json|list|flash|version|
- *                   latency [low|tearfree|extreme] [--save]|pillarbox [on|off] [--save]|settings [reset]|
+ *                   latency [low|tearfree|extreme] [--save]|pillarbox [on|off|native] [--save]|settings [reset]|
  *                   usb2 [on|off]|hpd [always|on-stream] [--save]|fit [on|off] [--save]|
  *                   first-copy [on|off] [--save]|fast-sdram [on|off] [--save]|
  *                   fast-usb [on|off] [--save]|
@@ -33,6 +33,10 @@
 #include <wctype.h>
 #else
 #include <libusb.h>
+#ifdef __linux__
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #endif
 #include <stdint.h>
 #include <stdio.h>
@@ -126,10 +130,15 @@ typedef struct {
      * stored SDRAM width, unfitted SDRAM load (Mpx/s), raw input size and htot */
     uint8_t in_state, fit_flags;
     uint16_t mem_w, sdram_load, raw_w, raw_h, in_htot;
+    /* protocol >= 22: the picture in the UVC frame (MS2130/MS2131): size, b0 at (0, 0) / b1 1:1, layout setting */
+    uint16_t disp_w, disp_h;
+    uint8_t layout_flags, layout;
 } status_t;
 
 static const char *edid_src_name(uint8_t src);
 
+/* What the firmware reports for a flash without a unique ID: the one serial that several sticks can share */
+#define SERIAL_FALLBACK "00000001"
 static char dev_serial[64]; /* iSerial of the opened stick: how `restart --reload` knows it again */
 static uint16_t dev_pid;    /* its product ID: which board to name when it comes back as the ROM loader */
 
@@ -383,8 +392,10 @@ static int open_path(const wchar_t *path, const char *sn, int exclusive) {
 }
 
 /* Open the stick whose iSerial matches `serial` (if given), else the index-th stick; index < 0:
-   the only stick, and none (-2) when several are connected. All from one listing, and a listing
-   that fails opens nothing. exclusive: no other program may open the interface meanwhile (fails
+   the only stick, and none (-2) when several are connected. A serial that several sticks have
+   (the fallback serial of flash chips without a UID) opens none either (-3), and nor does that serial
+   while another stick cannot be read: it could be a second one (-4). All from one listing,
+   and a listing that fails opens nothing. exclusive: no other program may open the interface meanwhile (fails
    if one has it open already). list_only: print the sticks instead. */
 static int open_device(const char *serial, int index, int list_only, int exclusive) {
     GUID guid;
@@ -398,8 +409,8 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
     ifd.cbSize = sizeof(ifd);
     SP_DEVICE_INTERFACE_DETAIL_DATA_W *pick = NULL;
     char pick_sn[64] = "";
-    int seen = 0, ret = -1, err = 0, only = !serial && index < 0 && !list_only;
-    for (DWORD i = 0; !pick || only; i++) {
+    int seen = 0, ret = -1, err = 0, twins = 0, unread = 0, only = !serial && index < 0 && !list_only;
+    for (DWORD i = 0; !pick || only || serial; i++) {
         if (!SetupDiEnumDeviceInterfaces(set, NULL, &guid, i, &ifd)) {
             if (GetLastError() != ERROR_NO_MORE_ITEMS) err = last_error();
             break;
@@ -446,6 +457,7 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
                     err = -(int)ERROR_INVALID_DATA;
                     break;
                 }
+                unread++;
                 continue;
             }
             if (wcscmp(w, L"open-ms2130") != 0) {
@@ -455,13 +467,18 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
             }
         }
         if (HidD_GetSerialNumberString(h, w, sizeof(w))) utf8_of(w, sn, sizeof(sn));
+        else unread++;
         CloseHandle(h);
         if (list_only) {
             printf("%d: serial %s\n", seen, sn);
-        } else if (!pick && (serial ? strcmp(sn, serial) == 0 : seen == (only ? 0 : index))) {
-            pick = d;   /* opened below, once the listing is complete */
-            dev_pid = a.ProductID;
-            memcpy(pick_sn, sn, sizeof(pick_sn));
+        } else if (serial ? strcmp(sn, serial) == 0 : !pick && seen == (only ? 0 : index)) {
+            if (pick) {
+                twins = 1;  /* a second stick with this serial: -s does not say which one */
+            } else {
+                pick = d;   /* opened below, once the listing is complete */
+                dev_pid = a.ProductID;
+                memcpy(pick_sn, sn, sizeof(pick_sn));
+            }
         }
         seen++;
         if (d != pick) free(d);
@@ -473,6 +490,10 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         ret = seen ? 0 : -1;
     else if (only && seen > 1)
         ret = -2;
+    else if (twins)
+        ret = -3;
+    else if (pick && unread && serial && strcmp(serial, SERIAL_FALLBACK) == 0)
+        ret = -4;
     else if (pick)
         ret = open_path(pick->DevicePath, pick_sn, exclusive);
     else
@@ -531,6 +552,8 @@ static void hid_close(void) {
     devh = INVALID_HANDLE_VALUE;
 }
 
+static void host_awake(void) {}  /* see the libusb one */
+
 #else /* libusb */
 
 static libusb_device_handle *devh;
@@ -547,6 +570,23 @@ static const char *hid_strerror(int r) { return libusb_strerror(r); }
 static void sleep_ms(long ms) {
     struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
     nanosleep(&ts, NULL);
+}
+
+/*
+ * Linux: keep the USB controller of the opened card awake until this program ends. With nothing
+ * else on it, a controller powers down the moment a restarting card leaves, and some then miss its
+ * return: the card runs, but the PC does not list it until a replug (seen on a laptop's USB-C
+ * port, about 1 restart in 10; never behind a hub). An open file on the bus's root hub is enough
+ * to keep it awake, and reading it needs no rights. Without it the restart works as before.
+ */
+static void host_awake(void) {
+#ifdef __linux__
+    static int fd = -1;
+    char path[32];
+    if (fd >= 0 || !devh) return;
+    snprintf(path, sizeof(path), "/dev/bus/usb/%03u/001", (unsigned)libusb_get_bus_number(libusb_get_device(devh)));
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+#endif
 }
 
 /* One 8-byte feature report SET (cmd) + GET (resp) pair on the HID interface. */
@@ -566,19 +606,21 @@ static int hid_xfer(const uint8_t cmd[8], uint8_t resp[8], unsigned timeout_ms) 
 
 /* Open the stick whose iSerial matches `serial` (if given), else the index-th stick; index < 0:
    the only stick, and none (-2) when several are connected, with the ones that cannot be
-   opened. All from one listing, and a listing that fails opens nothing. The claim is always
+   opened. A serial that several sticks have (the fallback serial of flash chips without a UID)
+   opens none either (-3), and nor does that serial while another stick cannot be opened or read: it
+   could be a second one (-4). All from one listing, and a listing that fails opens nothing. The claim is always
    exclusive among libusb programs, so `exclusive` changes nothing here.
    list_only: print the sticks instead. */
 static int open_device(const char *serial, int index, int list_only, int exclusive) {
     (void)exclusive;
     libusb_device **list, *locked = NULL;
     ssize_t n = libusb_get_device_list(NULL, &list);
-    int seen = 0, n_locked = 0, ret = -1, only = !serial && index < 0 && !list_only;
+    int seen = 0, n_locked = 0, ret = -1, twins = 0, unread = 0, only = !serial && index < 0 && !list_only;
     if (n < 0) {
         fprintf(stderr, "Cannot list USB devices: %s\n", libusb_strerror((int)n));
         return -1;
     }
-    for (ssize_t i = 0; i < n && (ret != 0 || only); i++) {
+    for (ssize_t i = 0; i < n && (ret != 0 || only || serial); i++) {
         struct libusb_device_descriptor dd;
         libusb_device_handle *h;
         char sn[64] = "";
@@ -593,6 +635,7 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
             } else {
                 fprintf(stderr, "bus %u addr %u: cannot open (permissions?)\n",
                         libusb_get_bus_number(list[i]), libusb_get_device_address(list[i]));
+                unread++;
             }
             continue;
         }
@@ -602,7 +645,10 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
                 ? libusb_get_string_descriptor_ascii(h, dd.iManufacturer, (unsigned char *)mf, sizeof(mf)) : 0;
             if (len <= 0 || !mf[0]) {
                 libusb_close(h);
-                if (!only) continue;
+                if (!only) {
+                    unread++;
+                    continue;
+                }
                 fprintf(stderr, "Cannot read a card's manufacturer. Choose a stick with -s or -i.\n");
                 if (ret == 0) libusb_close(devh);
                 libusb_free_device_list(list, 1);
@@ -613,11 +659,17 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
                 continue;
             }
         }
-        if (dd.iSerialNumber)
-            libusb_get_string_descriptor_ascii(h, dd.iSerialNumber, (unsigned char *)sn, sizeof(sn));
+        if (dd.iSerialNumber
+            && libusb_get_string_descriptor_ascii(h, dd.iSerialNumber, (unsigned char *)sn, sizeof(sn)) < 0) {
+            sn[0] = 0;
+            unread++;
+        }
         if (list_only) {
             printf("%d: bus %u addr %u serial %s\n", seen, libusb_get_bus_number(list[i]),
                    libusb_get_device_address(list[i]), sn);
+            libusb_close(h);
+        } else if (ret == 0 && serial && strcmp(sn, serial) == 0) {
+            twins = 1;      /* a second stick with this serial: -s does not say which one */
             libusb_close(h);
         } else if (ret != 0 && (serial ? strcmp(sn, serial) == 0 : seen == (only ? 0 : index))) {
             devh = h;
@@ -629,10 +681,15 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         }
         seen++;
     }
-    if (only && seen + n_locked > 1) {
+    if (twins || (only && seen + n_locked > 1)) {
         if (ret == 0) libusb_close(devh);
         libusb_free_device_list(list, 1);
-        return -2;
+        return twins ? -3 : -2;
+    }
+    if (ret == 0 && unread && serial && strcmp(serial, SERIAL_FALLBACK) == 0) {
+        libusb_close(devh);
+        libusb_free_device_list(list, 1);
+        return -4;
     }
     if (locked)
         fprintf(stderr, "bus %u addr %u: cannot open (permissions?)\n", libusb_get_bus_number(locked),
@@ -729,6 +786,12 @@ static const char *saved_name(uint8_t v, const char *on, const char *off) {
     return v == SAVED_UNSET ? "not saved (built-in default)" : v ? on : off;
 }
 
+#define PB_ON_DESC "on (pillarbox/letterbox)"
+#define PB_OFF_DESC "off (stretch)"
+#define PB_NATIVE_DESC "native (1:1 in the top-left corner; larger inputs fitted there)"
+static const char *layout_name(uint8_t v) {
+    return v == 2 ? "native" : v ? "pillarbox" : "stretch";
+}
 #define LAT_LOW_DESC "low (single-buffer, can tear)"
 #define LAT_TF_DESC "tearfree (double-buffer)"
 #define LAT_EX_DESC "extreme (low, with first-copy, fast-sdram and fast-usb on)"
@@ -974,6 +1037,48 @@ static int latency_cmd(int argc, char **argv, int argi) {
     return 0;
 }
 
+/* pillarbox [on|off|native] [--save]: the picture's layout in the UVC frame (native: protocol >= 22) */
+static int pillarbox_cmd(int argc, char **argv, int argi) {
+    static const char *const words[3] = { "off", "on", "native" };
+    status_t s;
+    int save = 0, val = -1, r;
+    uint8_t v = 0, sv = SAVED_UNSET;
+    for (int i = argi; i < argc; i++) {
+        int k = 0;
+        if (strcmp(argv[i], "--save") == 0) { save = 1; continue; }
+        while (k < 3 && strcmp(argv[i], words[k]) != 0) k++;
+        if (k == 3 || val >= 0) return 2;
+        val = k;
+    }
+    if (val == 2) {
+        if (is_s_pid(dev_pid)) {
+            fprintf(stderr, "The MS2130S and MS2131S do not support native layout\n");
+            return 3;
+        }
+        if ((r = read_status(&s)) != 0) return r;
+        if (s.proto < 22) {
+            fprintf(stderr, "Firmware status protocol %u has no native layout (needs >= 22)\n", s.proto);
+            return 3;
+        }
+    }
+    r = config_op(CFG_PILLARBOX, val >= 0, (uint8_t)(val > 0 ? val : 0), &v);
+    if (r != 0) return r == 1 ? no_setting(CFG_PILLARBOX) : r;
+    if (val == 2 && v != 2) {
+        fprintf(stderr, "This board has no native layout (MS2130/MS2131 only); now: %s\n", layout_name(v));
+        return 3;
+    }
+    if (save) {
+        if ((r = config_op(CFG_PILLARBOX | CFG_SAVED, 1, v, &sv)) != 0) return r;
+    } else if ((r = config_op(CFG_PILLARBOX | CFG_SAVED, 0, 0, &sv)) == 1) {
+        sv = SAVED_UNSET; /* firmware predates the settings store */
+    } else if (r != 0) {
+        return r;
+    }
+    printf("live : %s\n", v == 2 ? PB_NATIVE_DESC : v ? PB_ON_DESC : PB_OFF_DESC);
+    printf("saved: %s\n", sv == 2 ? PB_NATIVE_DESC : saved_name(sv, PB_ON_DESC, PB_OFF_DESC));
+    return 0;
+}
+
 /*
  * usb2: force the stick to connect at USB 2.0 High-Speed (for testing the High-Speed path on
  * a USB 3.0 port). Saved in flash, applied at the next replug; "settings reset" clears it.
@@ -1009,10 +1114,13 @@ static int usb2_cmd(int argc, char **argv, int argi) {
  * as a timeout or another program holding the device, is reported as it is: it says nothing
  * about a restart.
  */
+#define RESTART_BACK_STEPS 50   /* 5 s */
 static int restart_cmd(void) {
     uint8_t cmd[8] = { 0xB6, 0xFF, 0xFF, 0x01 }, resp[8], d[6];
     int r;
+    int roms;
     if ((r = read_page(0, d)) != 0) return r; /* also no reset after a reply that isn't ours */
+    host_awake();
     (void)hid_xfer(cmd, resp, 500); /* the card leaves USB: the answer never comes */
     /* An MS2130S finishes the request first and leaves up to 0.8 s later. Ask only once: with a request
      * in progress when it leaves, the PC takes 5 s to notice */
@@ -1028,6 +1136,13 @@ static int restart_cmd(void) {
     printf("Restarting: the card is back in a few seconds, with its saved settings.\n"
            "It runs the firmware it already had in memory: after a flash, use restart --reload\n"
            "or replug it.\n");
+    fflush(stdout);
+#ifdef __linux__
+    /* host_awake() only lasts as long as this program: stay until the card is listed again */
+    for (r = 0; r < RESTART_BACK_STEPS && scan_cards(dev_serial, &roms) < 1; r++) sleep_ms(100);
+#else
+    (void)roms;
+#endif
     return 0;
 }
 
@@ -1066,6 +1181,7 @@ static int reload_cmd(void) {
         fprintf(stderr, "Cannot locate the selected card before reload. Nothing was restarted.\n");
         return 3;
     }
+    host_awake();
     /* An MS2130S refuses with 5 until it has written its flash header back, about 5 s after a start */
     for (i = 0; i < RELOAD_READY_TRIES; i++) {
         if ((r = hid_xfer(cmd, resp, 1000)) < 0) return r;
@@ -1157,7 +1273,7 @@ static int settings_cmd(int argc, char **argv, int argi) {
     printf("Store      : %s, %u/256 records used, flash 2^%u bytes\n",
            d[0] < 3 ? st[d[0]] : "?", le16(d + 1), d[5]);
     printf("latency    : %s\n", latency_saved(d[3]));
-    printf("pillarbox  : %s\n", saved_name(d[4], "on (pillarbox/letterbox)", "off (stretch)"));
+    printf("pillarbox  : %s\n", d[4] == 2 ? PB_NATIVE_DESC : saved_name(d[4], PB_ON_DESC, PB_OFF_DESC));
     if ((r = config_op((uint8_t)(CFG_FORCE_USB2 | CFG_SAVED), 0, 0, &v)) == 0)
         printf("usb2       : %s\n", saved_name(v, "on (force USB 2.0 High-Speed)", "off (SuperSpeed capable)"));
     else if (r < 0) return r;
@@ -1320,8 +1436,14 @@ static int read_status(status_t *s) {
         if ((r = read_page(17, d)) != 0) return r;
         for (int i = 0; i < 3; i++) s->link_err[i] = le16(d + 2 * i);
     }
+    s->layout = (s->flags & 0x80) ? 1 : 0;
+    if (s->proto >= 22 && !is_s_pid(dev_pid)) {
+        if ((r = read_page(18, d)) != 0) return r;
+        s->disp_w = le16(d); s->disp_h = le16(d + 2); s->layout_flags = d[4]; s->layout = d[5];
+    }
     return 0;
 }
+
 
 static const char *cs_name(uint8_t cs) {
     static const char *n[] = { "RGB", "YCbCr 4:2:2", "YCbCr 4:4:4", "YCbCr 4:2:0" };
@@ -1475,7 +1597,11 @@ static void print_status(const status_t *s) {
            (s->flags & 0x08) ? ((s->flags & 0x10) ? ((s->fit_flags & 2) ? "streaming OUT OF RANGE screen"
                                                                          : "streaming NO SIGNAL screen")
                                                   : "streaming live") : "idle",
-           (s->flags & 0x80) ? ", pillarbox" : ", stretch");
+           s->layout == 2 ? ", native" : s->layout ? ", pillarbox" : ", stretch");
+    if (s->proto >= 22 && (s->flags & 0x01) && s->disp_w)
+        printf("Picture    : %ux%u %s, %s\n", s->disp_w, s->disp_h,
+               (s->layout_flags & 1) ? "at (0, 0)" : "centred",
+               (s->layout_flags & 2) ? "1:1 (pixel-exact)" : "scaled");
     if (s->proto >= 11 && (s->flags & 0x01) && !(s->fit_flags & 4)) {
         char load[48] = "";
         if (s->sdram_load) snprintf(load, sizeof load, ", SDRAM load %u Mpx/s", s->sdram_load);
@@ -1554,7 +1680,7 @@ static void print_json(const status_t *s) {
            "\"volume_db\":%.2f,\"gain\":%u,\"rate_unsupported\":%s,\"fifo_stuck\":%s,\"fifo_recoveries\":%u,"
            "\"fifo_sts\":%u},"
            "\"output\":{\"format\":\"%s\",\"width\":%u,\"height\":%u,\"fps\":%.3f,"
-           "\"streaming\":%s,\"nosignal_screen\":%s,\"pillarbox\":%s},"
+           "\"streaming\":%s,\"nosignal_screen\":%s,\"pillarbox\":%s,\"layout\":\"%s\"},"
            "\"usb_superspeed\":%s,",
            s->proto, (s->flags & 1) ? "true" : "false", (s->flags & 2) ? "true" : "false",
            (s->flags & 4) ? "true" : "false", s->in_w, s->in_h, in_fps(s), s->frame_ticks,
@@ -1569,7 +1695,10 @@ static void print_json(const status_t *s) {
            fmt_name(s), ow, oh,
            s->interval_100ns ? 1e7 / s->interval_100ns : 0.0,
            (s->flags & 0x08) ? "true" : "false", (s->flags & 0x10) ? "true" : "false",
-           (s->flags & 0x80) ? "true" : "false", (s->flags & 0x20) ? "true" : "false");
+           (s->flags & 0x80) ? "true" : "false", layout_name(s->layout), (s->flags & 0x20) ? "true" : "false");
+    if (s->proto >= 22 && s->disp_w)
+        printf("\"picture\":{\"width\":%u,\"height\":%u,\"top_left\":%s,\"one_to_one\":%s},",
+               s->disp_w, s->disp_h, (s->layout_flags & 1) ? "true" : "false", (s->layout_flags & 2) ? "true" : "false");
     bw_t b = bandwidth(s);
     if (b.valid)
         printf("\"bandwidth\":{\"video_mb_s\":%.3f,\"video_peak_mb_s\":%.3f,\"link_mb_s\":%.3f,"
@@ -2001,6 +2130,7 @@ static void usage(const char *p) {
         "  status        Print live HDMI input / UVC output / audio telemetry (default)\n"
         "  json          Same as status, as one JSON object\n"
         "  watch [ms]    Re-print status every ms milliseconds (default 1000, min 100)\n"
+        "                -s and -i go before the command\n"
         "  list          List connected sticks with their serial numbers\n"
         "                With several sticks, only status, json, watch, flash and version work\n"
         "                without -s or -i (on the first stick)\n"
@@ -2017,8 +2147,9 @@ static void usage(const char *p) {
         "                other latency option on (first-copy, fast-sdram, fast-usb), whatever their own\n"
         "                settings say. It overclocks the stick, see there. Use --save and restart the\n"
         "                stick once: fast-sdram needs its test at boot\n"
-        "  pillarbox [on|off] [--save]\n"
-        "                Show or set aspect-preserving pillarbox/letterbox (built-in default: on)\n"
+        "  pillarbox [on|off|native] [--save]\n"
+        "                Show or set aspect-preserving pillarbox/letterbox (built-in default: on);\n"
+        "                native puts the input 1:1 in the top-left corner (MS2130/MS2131)\n"
         "                --save also stores the (new or current) value in SPI flash as the boot default\n"
         "  usb2 [on|off]  Show or save forcing USB 2.0 High-Speed at boot (testing; needs a replug)\n"
         "  fit [on|off] [--save]\n"
@@ -2094,7 +2225,7 @@ int main(int argc, char **argv) {
         } else { usage(argv[0]); return 1; }
         argi += 2;
     }
-    if (serial && index >= 0) { usage(argv[0]); return 1; }
+    if (serial && (!*serial || index >= 0)) { usage(argv[0]); return 1; }
     const char *cmd = argi < argc ? argv[argi] : "status";
     if (strcmp(cmd, "status") && strcmp(cmd, "json") && strcmp(cmd, "watch") && strcmp(cmd, "list")
         && strcmp(cmd, "flash") && strcmp(cmd, "version") && strcmp(cmd, "latency")
@@ -2103,6 +2234,21 @@ int main(int argc, char **argv) {
         && strcmp(cmd, "first-copy") && strcmp(cmd, "fast-sdram") && strcmp(cmd, "fast-usb")
         && strcmp(cmd, "hdr") && strcmp(cmd, "jack-level") && strcmp(cmd, "line-in")
         && strcmp(cmd, "restart") && strcmp(cmd, "pattern") && strcmp(cmd, "blank")) {
+        usage(argv[0]);
+        return 1;
+    }
+    /* These take no argument. Without this check "status -s SERIAL" would ignore the choice and
+       show the first stick. watch takes its interval only. */
+    long watch_ms = 1000;
+    if (strcmp(cmd, "watch") == 0 && argi + 1 < argc) {
+        char *end;
+        watch_ms = strtol(argv[argi + 1], &end, 10);
+        if (argi + 2 != argc || end == argv[argi + 1] || *end != '\0' || watch_ms < 0 || watch_ms > 3600000L) {
+            usage(argv[0]);
+            return 1;
+        }
+    } else if (argi + 1 < argc && !(strcmp(cmd, "status") && strcmp(cmd, "json") && strcmp(cmd, "list")
+                                    && strcmp(cmd, "flash") && strcmp(cmd, "version"))) {
         usage(argv[0]);
         return 1;
     }
@@ -2140,6 +2286,11 @@ int main(int argc, char **argv) {
     if ((ret = open_device(serial, index, 0, strcmp(cmd, "flashread") == 0)) < 0) {
         if (ret == -2)
             fprintf(stderr, "Several sticks are connected. Choose one with -s SERIAL or -i INDEX (see 'list').\n");
+        if (ret == -3)
+            fprintf(stderr, "Several sticks have the serial number %s. Choose one with -i INDEX (see 'list').\n", serial);
+        if (ret == -4)
+            fprintf(stderr, "Another stick could not be read, and it may have the serial number %s too.\n"
+                            "Choose one with -i INDEX (see 'list').\n", serial);
         hid_exit();
         return 1;
     }
@@ -2155,8 +2306,7 @@ int main(int argc, char **argv) {
     } else if (strcmp(cmd, "latency") == 0) {
         r = latency_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "pillarbox") == 0) {
-        r = setting_cmd(CFG_PILLARBOX, "on", "off", "on (pillarbox/letterbox)", "off (stretch)",
-                        argc, argv, argi + 1);
+        r = pillarbox_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "settings") == 0) {
         r = settings_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "hpd") == 0) {
@@ -2216,7 +2366,7 @@ int main(int argc, char **argv) {
     } else if (strcmp(cmd, "edid") == 0) {
         r = edid_cmd(argc, argv, argi + 1);
     } else if (strcmp(cmd, "watch") == 0) {
-        long ms = argi + 1 < argc ? atol(argv[argi + 1]) : 1000;
+        long ms = watch_ms;
         if (ms < 100) ms = 100; /* never hammer EP0/HID */
 #ifdef _WIN32
         /* conhost/cmd need this for the clear-screen escape below (Windows 10 and later) */

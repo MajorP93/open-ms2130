@@ -47,8 +47,17 @@ void video_leave_60(void);
 /* Apply hardware BCSH (Brightness, Contrast, Saturation, Hue) registers */
 void video_set_bcsh(int8_t brightness, uint8_t contrast, uint8_t saturation, int8_t hue);
 
-/* Toggle aspect-ratio-preserving pillarbox/letterbox (1) vs stretch-to-fill (0) */
-void video_set_pillarbox(uint8_t enabled);
+/* Picture layout in the UVC frame (UVC Backlight Compensation, HID_CFG_PILLARBOX) */
+#define VID_ASPECT_STRETCH 0u   /* fill the frame */
+#define VID_ASPECT_FIT     1u   /* keep the shape: centred, black bars (pillarbox / letterbox) */
+#define VID_ASPECT_NATIVE  2u   /* MS2130/MS2131: 1:1 in the top-left corner if the input fits, else as
+                                 * FIT but in the top-left corner too; black to the right and below */
+#ifdef BOARD_MS2130S
+#define VID_ASPECT_MAX     VID_ASPECT_FIT
+#else
+#define VID_ASPECT_MAX     VID_ASPECT_NATIVE
+#endif
+void video_set_pillarbox(uint8_t mode);   /* VID_ASPECT_*, at most VID_ASPECT_MAX */
 #ifdef BOARD_MS2130S
 uint8_t video_aspect_changed(void);     /* 1 = needs a new stream start */
 #endif
@@ -123,6 +132,11 @@ extern __xdata uint8_t  big_60_off;                 /* 1 = the USB host can't ta
 #define video_get_vtot()       (cur_vtot)
 #define video_get_mem_w()      (vid_dbg_mem_w)      /* stored SDRAM width of the last video_check_input() */
 #define video_get_sdram_load() (vid_dbg_load)       /* its unfitted SDRAM load, Mpx/s (0 = unknown) */
+/* The picture as the scaler last placed it: its size in the UVC frame, and VID_LAYOUT_* */
+extern __xdata uint16_t vid_dbg_disp_w, vid_dbg_disp_h;
+extern __xdata uint8_t  vid_dbg_layout;
+#define VID_LAYOUT_TOP_LEFT 0x01u                   /* at (0, 0), else centred */
+#define VID_LAYOUT_1TO1     0x02u                   /* every input pixel is one output pixel */
 #define video_get_fit()        (vid_dbg_fit)
 #define video_get_first_copy() (par_dbg_on)
 #define video_get_fast_sdram() (sdram_turbo)

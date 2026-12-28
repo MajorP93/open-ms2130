@@ -74,6 +74,8 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
 #define libusb_claim_interface(h, i) 0
 #define libusb_release_interface(h, i) (void)(h)
 #define libusb_control_transfer sim_transfer
+#define libusb_get_device(h) ((void)(h), (libusb_device *)0)
+#define libusb_get_bus_number(d) ((void)(d), 0)   /* host_awake(): no such bus, nothing is opened */
 #define libusb_init(c) 0
 #define libusb_exit(c) (void)0
 #define libusb_strerror(e) ((void)(e), "simulated")

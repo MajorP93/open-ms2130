@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* Host test for the event queue in src/usb_hid.c (usb_hid_poll() and the two drains): a simulated DWC3
  * event buffer that fails the test when an event that isn't there is read or acknowledged.
- * Also the blank setting and the reload command (HID_OP_RELOAD) against a simulated flash. */
+ * Also the blank setting and the reload command (HID_OP_RELOAD) against a simulated flash, the latency bits of
+ * status page 4, the clocks of page 9, the layout of page 18 and the settings keys (HID_OP_CONFIG). */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -324,7 +325,181 @@ static void test_reload(void) {
     CHECK(reload_state == RELOAD_IDLE);
     /* "not in this build" is a number hosts know, and nothing here answers it */
     CHECK(RELOAD_ERR_BOARD == 1u);
-    CHECK(HID_STATUS_PROTO_VER == 21u);
+    CHECK(HID_STATUS_PROTO_VER == 22u);
+}
+
+/* --- status pages and settings keys (hid_fill_status(), hid_handle_config()) --- */
+/* What a status page reads from the other modules. All 0 or idle unless named below */
+uvc_state_t uvc_state;
+uint8_t aud_dbg_recovers, codec_dbg_present, dwc3_forced_hs, hdmi_dbg_avi_q, hdmi_dbg_avi_vic, hdmi_dbg_no_frames;
+uint8_t cur_f006, vid_dbg_fit, vid_dbg_pwr_gated, par_dbg_on, sdram_turbo, usb_turbo, usb_level, lat_extreme;
+uint8_t vid_dbg_layout;
+uint16_t vid_dbg_disp_w, vid_dbg_disp_h;
+uint16_t cur_htot, cur_vtot, vid_dbg_mem_w, vid_dbg_load;
+uint8_t audio_get_fifo_sts(void) { return 0; }
+uint8_t audio_get_gain(void) { return 0; }
+uint8_t audio_get_health(void) { return 0; }
+uint8_t audio_get_mute(void) { return 0; }
+uint32_t audio_get_rate(void) { return 0; }
+int16_t audio_get_volume(void) { return 0; }
+uint8_t audio_is_streaming(void) { return 0; }
+uint8_t edid_clear_saved(void) { return 0; }
+uint8_t edid_has_saved(void) { return 0; }
+uint8_t edid_live_source(void) { return 0; }
+uint8_t hdmirx_clk_is_stable(void) { return 0; }
+uint8_t hdmirx_get_bpc(void) { return 0; }
+uint16_t hdmirx_get_clk_raw(void) { return 0; }
+uint8_t hdmirx_get_colorspace(void) { return 0; }
+uint32_t hdmirx_get_frame_ticks(void) { return 0; }
+uint8_t hdmirx_get_hpd_level(void) { return 0; }
+uint8_t hdmirx_get_hpd_policy(void) { return 0; }
+uint16_t hdmirx_get_input_htot(void) { return 0; }
+uint8_t hdmirx_get_input_size(__xdata uint16_t *w, __xdata uint16_t *h) { (void)w; (void)h; return 0; }
+void hdmirx_get_link_errors(__xdata uint16_t *e) { (void)e; }
+void hdmirx_get_raw_size(__xdata uint16_t *w, __xdata uint16_t *h) { (void)w; (void)h; }
+uint8_t hdmirx_get_rgb_full_range(void) { return 0; }
+uint8_t hdmirx_has_5v(void) { return 0; }
+uint8_t hdmirx_hpd_pending(void) { return 0; }
+uint8_t hdmirx_is_locked(void) { return 0; }
+uint8_t nosig_is_active(void) { return 0; }
+uint8_t nosig_shown_message(void) { return 0; }
+static uint8_t layout;
+uint8_t uvc_get_pillarbox(void) { return layout; }
+uint8_t uvc_get_size_id(void) { return 0; }
+uint8_t video_get_input_state(void) { return 0; }
+uint32_t video_get_jpeg_avg(void) { return 0; }
+uint32_t video_get_jpeg_last(void) { return 0; }
+uint32_t video_get_jpeg_peak(void) { return 0; }
+uint8_t video_get_pattern(void) { return 0; }
+static uint8_t sdram_clock;
+uint8_t video_get_sdram_clock(void) { return sdram_clock; }
+uint8_t video_is_live(void) { return 0; }
+uint8_t codec_get_out_level(void) { return 0; }
+uint8_t hdmitx_get_hdr(void) { return 0; }
+static uint8_t low_latency;
+uint8_t video_get_low_latency(void) { return low_latency; }
+uint8_t video_get_latency(void) { return lat_extreme ? 2u : low_latency; }
+/* The live setters: which one was called last, and with what */
+enum { NONE, LATENCY, PILLARBOX, HPD, FIT, FIRST_COPY, FAST_SDRAM, FAST_USB, PATTERN, HDR, LEVEL };
+static uint8_t live_set = NONE, live_val;
+static void live(uint8_t which, uint8_t v) { live_set = which; live_val = v; }
+void video_set_latency(uint8_t v) { live(LATENCY, v); low_latency = v ? 1u : 0u; lat_extreme = (v == 2u); }
+void uvc_set_pillarbox(uint8_t v) { live(PILLARBOX, v); layout = v; }
+void hdmirx_set_hpd_policy(uint8_t v) { live(HPD, v); }
+void video_set_fit(uint8_t v) { live(FIT, v); }
+void video_set_first_copy(uint8_t v) { live(FIRST_COPY, v); }
+void video_set_fast_sdram(uint8_t v) { live(FAST_SDRAM, v); }
+void video_set_fast_usb(uint8_t v) { live(FAST_USB, v); usb_turbo = v; }
+void video_set_pattern(uint8_t v) { live(PATTERN, v); }
+void hdmitx_set_hdr(uint8_t v) { live(HDR, v); }
+void codec_set_out_level(uint8_t v) { live(LEVEL, v); }
+/* The settings store: the fields as src/settings.h numbers them, the on-flash layout */
+static uint8_t store[SETTINGS_NUM_FIELDS];
+static unsigned store_sets;
+uint8_t settings_get(uint8_t field) { CHECK(field < SETTINGS_NUM_FIELDS); return store[field]; }
+uint8_t settings_set(uint8_t field, uint8_t val) { CHECK(field < SETTINGS_NUM_FIELDS); store[field] = val; store_sets++; return SETTINGS_OK; }
+uint8_t settings_reset(void) { memset(store, SETTINGS_UNSET, sizeof store); return SETTINGS_OK; }
+uint8_t settings_state(void) { return SETTINGS_ST_LOADED; }
+uint16_t settings_slots_used(void) { return 1; }
+uint8_t settings_flash_capacity(void) { return 0x14; }
+
+/* Status page 4, d3: bit 0 = low latency, and since protocol 20 bit 1 = the setting is extreme (low as well) */
+static void test_status_latency(void) {
+    const uint8_t *d = &hid_resp_buf[2];
+    CHECK(HID_STATUS_PROTO_VER >= 20u);
+    video_set_latency(0u);
+    hid_fill_status(4u);
+    CHECK(hid_resp_buf[0] == HID_OP_STATUS && hid_resp_buf[1] == 4u && d[0] == HID_STATUS_PROTO_VER && d[3] == 0u);
+    video_set_latency(1u);
+    hid_fill_status(4u);
+    CHECK(d[3] == 1u);
+    video_set_latency(2u);
+    hid_fill_status(4u);
+    CHECK(d[3] == 3u);
+    video_set_latency(1u);
+    hid_fill_status(4u);
+    CHECK(d[3] == 1u);
+    video_set_latency(0u);
+}
+
+static void test_status_layout(void) {
+    const uint8_t *d = &hid_resp_buf[2];
+    uvc_set_pillarbox(VID_ASPECT_NATIVE);
+    vid_dbg_disp_w = 1024;
+    vid_dbg_disp_h = 768;
+    vid_dbg_layout = VID_LAYOUT_TOP_LEFT | VID_LAYOUT_1TO1;
+    hid_fill_status(18u);
+    CHECK(d[0] == 0 && d[1] == 4 && d[2] == 0 && d[3] == 3);
+    CHECK(d[4] == 3 && d[5] == 2);
+}
+
+/* Status page 9: d3 = the SDRAM clock as video_get_sdram_clock() has it (since protocol 21 also 4 = 273 MHz), d4 = the
+ * USB bus clock now: the stream's (0 = 250 MHz, 1 = 320, since 21 also 2 = 309) while the pipeline runs, and the
+ * normal one when it is powered down, which resets it */
+static void test_status_clocks(void) {
+    const uint8_t *d = &hid_resp_buf[2];
+    uint8_t level;
+    CHECK(HID_STATUS_PROTO_VER >= 21u);
+    for (level = 0u; level < 3u; level++) {
+        usb_level = level;
+        vid_dbg_pwr_gated = 0u;
+        sdram_clock = (uint8_t)(0xC0u | (4u - level));
+        hid_fill_status(9u);
+        CHECK(hid_resp_buf[0] == HID_OP_STATUS && hid_resp_buf[1] == 9u && d[3] == sdram_clock && d[4] == level);
+        vid_dbg_pwr_gated = 1u;
+        hid_fill_status(9u);
+        CHECK(d[3] == sdram_clock && d[4] == 0u);
+    }
+    usb_level = 0u; vid_dbg_pwr_gated = 0u; sdram_clock = 0u;
+}
+
+/* Key | 0x80 saves the boot default of the same setting, each in its own field of the store, and changes
+ * nothing that runs; the key alone changes what runs and saves nothing */
+static void test_config_keys(void) {
+    static const struct { uint8_t key, field, which, val; } keys[] = {
+        { 0x01, 0, LATENCY, 2 }, { 0x02, 1, PILLARBOX, 1 }, { 0x04, 3, HPD, 1 }, { 0x05, 4, FIT, 0 },
+        { 0x06, 5, FIRST_COPY, 0 }, { 0x09, 8, FAST_SDRAM, 1 }, { 0x0C, 9, FAST_USB, 1 },
+#ifdef BOARD_MS2131
+        { 0x07, 6, HDR, 1 }, { 0x08, 7, LEVEL, 0x60 },
+#endif
+    };
+    unsigned i, f;
+    codec_dbg_present = 1u;                                 /* else the level key is answered as unknown */
+    for (i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+        memset(store, SETTINGS_UNSET, sizeof store);
+        store_sets = 0; live_set = NONE;
+        hid_handle_config(keys[i].key | 0x80u, 1u, keys[i].val);
+        CHECK(hid_resp_buf[0] == HID_OP_CONFIG && hid_resp_buf[1] == (keys[i].key | 0x80u));
+        CHECK(hid_resp_buf[2] == keys[i].val && hid_resp_buf[3] == 1u && hid_resp_buf[4] == SETTINGS_OK);
+        CHECK(store_sets == 1u && live_set == NONE);
+        for (f = 0; f < SETTINGS_NUM_FIELDS; f++) CHECK(store[f] == (f == keys[i].field ? keys[i].val : SETTINGS_UNSET));
+        hid_handle_config(keys[i].key | 0x80u, 0u, 0u);     /* a read saves nothing */
+        CHECK(hid_resp_buf[2] == keys[i].val && store_sets == 1u);
+
+        hid_handle_config(keys[i].key, 1u, keys[i].val);
+        CHECK(live_set == keys[i].which && live_val == keys[i].val && store_sets == 1u && hid_resp_buf[3] == 1u);
+    }
+    /* force-usb2 is saved only (field 2): what this boot uses can't change */
+    memset(store, SETTINGS_UNSET, sizeof store);
+    live_set = NONE;
+    hid_handle_config(0x83u, 1u, 1u);
+    CHECK(store[2] == 1u && hid_resp_buf[2] == 1u);
+    hid_handle_config(0x03u, 1u, 1u);
+    CHECK(live_set == NONE && hid_resp_buf[2] == 0u);
+    /* the answers of the two keys that came with protocol 20 */
+    hid_handle_config(0x0Cu, 1u, 1u);
+    CHECK(hid_resp_buf[2] == 1u);
+    hid_handle_config(0x0Cu, 1u, 0u);
+    CHECK(hid_resp_buf[2] == 0u);
+    hid_handle_config(0x01u, 1u, 2u);
+    CHECK(hid_resp_buf[2] == 2u);
+    hid_handle_config(0x01u, 0u, 0u);
+    CHECK(hid_resp_buf[2] == 2u);
+    hid_handle_config(0x01u, 1u, 0u);
+    /* a key no firmware has: answered as unknown, nothing saved */
+    store_sets = 0;
+    hid_handle_config(0x8Du, 1u, 1u);
+    CHECK(hid_resp_buf[3] == 0u && store_sets == 0u);
 }
 
 int main(void) {
@@ -344,6 +519,10 @@ int main(void) {
     test_short();
     test_blank();
     test_reload();
-    printf("usb_hid event queue, blank, reload: ok\n");
+    test_status_latency();
+    test_status_clocks();
+    test_status_layout();
+    test_config_keys();
+    printf("usb_hid event queue, blank, reload, status, settings keys: ok\n");
     return 0;
 }

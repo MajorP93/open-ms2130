@@ -258,6 +258,8 @@ test: $(wildcard tests/*_test.c) tests/nosig_check.py tests/pack_fw_test.py tool
 	$(B)/audio_clock_test
 	$(TEST_CC) -UBOARD_MS2131 -fno-sanitize=alignment,shift tests/audio_clock_test.c -o $(B)/audio_clock_test_ms2130 -lm
 	$(B)/audio_clock_test_ms2130
+	$(TEST_CC) -UBOARD_MS2131 tests/settings_test.c -o $(B)/settings_test_ms2130
+	$(B)/settings_test_ms2130
 	mkdir -p $(B)/nosig_frames
 	$(B)/nosig_test $(B)/nosig_frames
 	$(PYTHON) tests/nosig_check.py $(B)/nosig_frames
@@ -270,6 +272,14 @@ test: $(wildcard tests/*_test.c) tests/nosig_check.py tests/pack_fw_test.py tool
 	$(B)/usb_hid_test_ms2130
 	$(TEST_CC) -UBOARD_MS2131 -DBOARD_MS2130S -I$(B) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast -fno-sanitize=alignment -no-pie -Wl,--unresolved-symbols=ignore-all tests/usb_hid_s_test.c -o $(B)/usb_hid_s_test
 	$(B)/usb_hid_s_test
+	$(TEST_CC) tests/dwc3_test.c -o $(B)/dwc3_test
+	$(B)/dwc3_test
+	$(TEST_CC) tests/video_clock_test.c -o $(B)/video_clock_test
+	$(B)/video_clock_test
+	$(TEST_CC) -UBOARD_MS2131 tests/video_clock_test.c -o $(B)/video_clock_test_ms2130
+	$(B)/video_clock_test_ms2130
+	$(TEST_CC) -Wno-sign-compare -Wno-pointer-to-int-cast tests/genlock_test.c -o $(B)/genlock_test
+	$(B)/genlock_test
 	$(PYTHON) tests/pack_fw_test.py
 test: tests/usb_hid_test.c src/usb_hid.c tests/uvc_test.c src/uvc.c $(B)/fw_version.h
 
@@ -278,7 +288,8 @@ GENERATED = raw/* outline.stamp *.rel *.asm *.lst *.rst *.sym open_ms2130.ihx op
             open_ms2130.mem open_ms2130.bin fw_version.h open-ms2130-ctl open-ms2130-ctl.exe \
             ctl_win_test.exe hdmitx_test codec_test codec_s_test audio_clock_test flash_tool_test flash_update_test restart_test hdmirx_s_test video_s_test audio_s_test audio_s31_test nosig_test nosig_s_test nosig_frames/* \
             open-ms2130-flash open-ms2130-flash.exe settings_test audio_clock_test_ms2130 usb_hid_test usb_hid_test_ms2130 usb_hid_s_test uvc_test uvc_s_test \
-            flash_tool_hid_test flash_select_test flash_win_select_test ctl_test
+            flash_tool_hid_test flash_select_test flash_win_select_test ctl_test \
+            settings_test_ms2130 dwc3_test video_clock_test video_clock_test_ms2130 genlock_test
 clean:
 	rm -f $(foreach dir,build build-ms2131 build-ms2130s build-ms2131s,$(addprefix $(dir)/,$(GENERATED)))
 

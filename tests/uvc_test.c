@@ -40,7 +40,8 @@ uint8_t video_stream_start(uint16_t w, uint16_t h, uint32_t ival, uint8_t mjpeg)
 uint8_t video_check_input(uint16_t w, uint16_t h, uint32_t i, uint8_t m) { (void)w; (void)h; (void)i; (void)m; return VID_IN_LIVE; }
 uint8_t video_is_live(void) { return 1; }
 void video_stream_stop(void) {}
-void video_set_pillarbox(uint8_t v) { (void)v; }
+static uint8_t video_layout = 0xEE;
+void video_set_pillarbox(uint8_t v) { video_layout = v; }
 void video_set_bcsh(int8_t b, uint8_t c, uint8_t s, int8_t h) { (void)b; (void)c; (void)s; (void)h; }
 uint8_t hdmirx_is_locked(void) { return 1; }
 void nosig_init(void) {}
@@ -149,9 +150,34 @@ static void test_raw_formats(void) {
 }
 #endif
 
+/* Backlight Compensation is the layout switch: 0 stretch, 1 pillarbox, 2 native (not on the MS2130S) */
+static void test_layout_control(void) {
+    static uint8_t buf[2];
+    static const struct { uint8_t lo, hi, want; } sets[] = {
+        { 0, 0, VID_ASPECT_STRETCH }, { 2, 0, VID_ASPECT_MAX }, { 1, 0, VID_ASPECT_FIT },
+        { 3, 0, VID_ASPECT_FIT }, { 0, 1, VID_ASPECT_FIT }, { 255, 0, VID_ASPECT_FIT },
+    };
+    unsigned i;
+    CHECK(uvc_pu_get(UVC_PU_BACKLIGHT_COMP, UVC_GET_MAX, buf) == 2u && buf[0] == VID_ASPECT_MAX && buf[1] == 0u);
+    CHECK(uvc_pu_get(UVC_PU_BACKLIGHT_COMP, UVC_GET_DEF, buf) == 2u && buf[0] == VID_ASPECT_FIT);
+    for (i = 0; i < sizeof sets / sizeof sets[0]; i++) {
+        buf[0] = sets[i].lo;
+        buf[1] = sets[i].hi;
+        uvc_pu_set(UVC_PU_BACKLIGHT_COMP, buf);
+        CHECK(video_layout == sets[i].want && uvc_get_pillarbox() == sets[i].want);
+        CHECK(uvc_pu_get(UVC_PU_BACKLIGHT_COMP, UVC_GET_CUR, buf) == 2u && buf[0] == sets[i].want);
+    }
+#ifdef BOARD_MS2130S
+    CHECK(VID_ASPECT_MAX == VID_ASPECT_FIT);
+#else
+    CHECK(VID_ASPECT_MAX == VID_ASPECT_NATIVE);
+#endif
+}
+
 int main(void) {
     test_probe_after_commit();
     test_defaults_and_ranges();
+    test_layout_control();
 #ifdef BOARD_MS2130S
     test_raw_formats();
 #endif

@@ -33,7 +33,7 @@
  *   - Audio:         2ch LPCM 32 / 44.1 / 48 kHz 16-bit
  *   - HDMI 1.4 VSDB: IEEE OUI 00-0C-03, Max TMDS 300 MHz, HDMI VIC 1/2/3 (4K30/25/24)
  */
-static const __code uint8_t open_ms2130_edid[256] = {
+static const __code uint8_t open_ms2130_edid[] = {
     /* --- Block 0: EDID 1.3 (128 bytes) --- */
     0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, /* Header */
     0x3D, 0xB3, 0x30, 0x21,                         /* Mfg PNP ID "OMS" (unregistered), Prod 0x2130 */
@@ -90,9 +90,7 @@ static const __code uint8_t open_ms2130_edid[256] = {
     /* DTD #5: 2560x1440 @ 30 Hz CVT-RB (120.75 MHz, 2720x1481: DTD #2 at half the clock) */
     0x2B, 0x2F, 0x00, 0xA0, 0xA0, 0xA0, 0x29, 0x50,
     0x30, 0x20, 0x35, 0x00, 0x58, 0x54, 0x21, 0x00, 0x00, 0x1A,
-    /* Padding to 127 bytes (12 bytes) + checksum */
-    0,0,0,0,0,0,0,0,0,0,0,0,
-    0x00  /* Checksum placeholder (computed on upload) */
+    /* Not stored: padding to 127 bytes (12 bytes of 0) + checksum. hdmirx_load_edid() supplies both. */
 #else
     /* --- Block 1: CEA-861 Extension (128 bytes) --- */
     0x02, 0x03, 0x2C, 0xF1, /* CEA rev 3, DTD offset 44 (0x2C), underscan, YCbCr444/422 + Basic Audio */
@@ -115,10 +113,7 @@ static const __code uint8_t open_ms2130_edid[256] = {
     /* DTD #5: 2560x1440 @ 30 Hz CVT-RB (120.75 MHz, 2720x1481: DTD #2 at half the clock) */
     0x2B, 0x2F, 0x00, 0xA0, 0xA0, 0xA0, 0x29, 0x50,
     0x30, 0x20, 0x35, 0x00, 0x58, 0x54, 0x21, 0x00, 0x00, 0x1A,
-    /* Padding to 127 bytes (29 bytes) + checksum */
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0x00  /* Checksum placeholder (computed on upload) */
+    /* Not stored: padding to 127 bytes (29 bytes of 0) + checksum. hdmirx_load_edid() supplies both. */
 #endif
 };
 
@@ -176,13 +171,12 @@ void hdmirx_set_hpd(uint8_t high) {
  * can't serve it, so callers hold HPD low around it.
  */
 static void hdmirx_load_edid(const __xdata uint8_t *src) {
-    const uint8_t *p = open_ms2130_edid;
     uint8_t i = 0u, sum = 0u, b;
 
-    if (src) p = src;
     XREG(0xF062) |= 0x80; /* CPU access to EDID RAM */
     do {
-        b = *p++;
+        if (src) b = src[i];
+        else     b = (i < sizeof(open_ms2130_edid)) ? open_ms2130_edid[i] : 0u;
         if ((i & 0x7Fu) == 0x7Fu) b = (uint8_t)(0u - sum); /* last byte of a block: its checksum */
         XREG(REG_EDID_RAM_BASE + i) = b;
         sum += b;                                          /* 0 again after the checksum */
