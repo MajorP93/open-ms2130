@@ -8,6 +8,7 @@
 #include <libusb.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <time.h>
@@ -181,7 +182,12 @@ static int sim_clock(clockid_t id, struct timespec *t) {
     seconds += 5;
     return 0;
 }
-static int sim_sleep(const struct timespec *t, struct timespec *left) { (void)t; (void)left; return 0; }
+/* The real one refuses a second or more in tv_nsec, and then doesn't wait at all */
+static int sim_sleep(const struct timespec *t, struct timespec *left) {
+    (void)left;
+    if (t->tv_nsec < 0 || t->tv_nsec > 999999999L) { fprintf(stderr, "FAILED: a sleep that would not wait\n"); exit(1); }
+    return 0;
+}
 #define nanosleep sim_sleep
 #define clock_gettime sim_clock
 #define libusb_control_transfer sim_transfer

@@ -138,7 +138,7 @@ static double now(void) {
 }
 
 static void pause_ms(unsigned ms) {
-    nanosleep(&(struct timespec){ .tv_nsec = (long)ms * 1000000 }, NULL);
+    nanosleep(&(struct timespec){ .tv_sec = (time_t)(ms / 1000), .tv_nsec = (long)(ms % 1000) * 1000000L }, NULL);
 }
 
 static FILE *create_new(const char *name) { return fopen(name, "wbx"); }
