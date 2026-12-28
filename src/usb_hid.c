@@ -291,18 +291,31 @@ static void ep0_send_str(const char *str) {
     ep0_end();
 }
 
-/* Data stage from the host; out = what to do with the data (OUT_*) */
-static void ep0_receive(uint8_t out) {
+/* The fewest bytes each OUT_* acts on. A shorter data stage would be completed with what the last
+ * transfer left in the buffer, and one of no bytes never comes at all */
+static const __code uint8_t ep0_out_min[] = {
+    1u,                     /* OUT_NONE: SET_SEL, the sample rate */
+    HID_REPORT_LEN,         /* a report without its ID */
+    UVC_PROBE_LEN_MIN, UVC_PROBE_LEN_MIN,
+    2u,                     /* a Processing Unit value */
+    1u, 2u,                 /* mute, volume */
+    1u                      /* OUT_FLASH_PAGE: hid_flash_request() takes whole pages only */
+};
+
+/* Data stage from the host; out = what to do with the data (OUT_*). Returns 0 to stall: wLength is too short */
+static uint8_t ep0_receive(uint8_t out) {
+    if (ep0_setup[7] == 0u && ep0_setup[6] < ep0_out_min[out]) return 0u;
     ep0_pending_out = out;
     ep0_state = EP0_DATA_OUT;
     ep0_wait_slot();
     /* Whole packets: a flash page is a short 512-byte packet, or four of 64 */
     dwc3_ep0_start_trb(0, DWC3_DMA_EP0_DATA, usb_is_ss ? 512u : (out == OUT_FLASH_PAGE) ? 256u : 64u,
                        DWC3_TRBCTL_CONTROL_DATA);
+    return 1u;
 }
 
 void ep0_receive_page(void) {
-    ep0_receive(OUT_FLASH_PAGE);
+    (void)ep0_receive(OUT_FLASH_PAGE);
 }
 
 void ep0_no_data(void) {
@@ -353,8 +366,7 @@ static uint8_t ep0_std_request(void) {
             ep0_send_val(0u, 2u);
             return 1u;
         case USB_REQ_SET_SEL:
-            ep0_receive(OUT_NONE);
-            return 1u;
+            return ep0_receive(OUT_NONE);
 
         /* The rest has no data stage */
         case USB_REQ_SET_ADDRESS:
@@ -441,8 +453,7 @@ static uint8_t ep0_class_request(void) {
                 return 1u;
             }
             if (bReq == HID_REQ_SET_REPORT && !in) {
-                ep0_receive(OUT_HID_SET);
-                return 1u;
+                return ep0_receive(OUT_HID_SET);
             }
             if (bReq == HID_REQ_SET_IDLE || bReq == HID_REQ_SET_PROTOCOL) {
                 ep0_no_data();
@@ -454,8 +465,7 @@ static uint8_t ep0_class_request(void) {
             if (cs != UVC_VS_PROBE_CONTROL && cs != UVC_VS_COMMIT_CONTROL) return 0u;
             if (!in) {
                 if (bReq != UVC_SET_CUR) return 0u;
-                ep0_receive((cs == UVC_VS_COMMIT_CONTROL) ? OUT_UVC_COMMIT : OUT_UVC_PROBE);
-                return 1u;
+                return ep0_receive((cs == UVC_VS_COMMIT_CONTROL) ? OUT_UVC_COMMIT : OUT_UVC_PROBE);
             }
             switch (bReq) {
                 case UVC_GET_CUR:
@@ -488,8 +498,7 @@ static uint8_t ep0_class_request(void) {
             }
             if (bReq != UVC_SET_CUR || !uvc_pu_known(cs)) return 0u;
             ep0_pu_cs = cs;
-            ep0_receive(OUT_UVC_PU);
-            return 1u;
+            return ep0_receive(OUT_UVC_PU);
 
         case USB_IF_UAC_AC: /* Feature Unit ID 2: mute, volume */
             if (cs == UAC_FU_VOLUME_CONTROL) {
@@ -515,8 +524,7 @@ static uint8_t ep0_class_request(void) {
                 return 0u;
             }
             if (bReq != UVC_SET_CUR) return 0u;
-            ep0_receive(n);
-            return 1u;
+            return ep0_receive(n);
 
         case USB_EP_AUDIO_IN: /* sample rate, fixed at 48 kHz */
             if ((ep0_setup[0] & USB_RT_RECIP_MASK) != USB_RT_RECIP_EP || unit != 0u) return 0u;
@@ -525,8 +533,7 @@ static uint8_t ep0_class_request(void) {
                 return 1u;
             }
             if (in || bReq != UVC_SET_CUR) return 0u;
-            ep0_receive(OUT_NONE);
-            return 1u;
+            return ep0_receive(OUT_NONE);
     }
     return 0u;
 }
