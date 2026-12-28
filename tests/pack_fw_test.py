@@ -55,6 +55,21 @@ def main() -> int:
     else:
         raise AssertionError("overlapping segments were accepted")
 
+    # Records the reader must refuse: a length byte that does not fit the line (too long: the checksum
+    # byte would become code; too short: data would be dropped), a line with no record in it, a segment
+    # base, which it does not apply, and a file that stops before its end record
+    for bad_text in (":080000000102F5\n" + end, ":01000000010203F9\n" + end, ":\n" + end, ":0000\n" + end,
+                     ":020000021000EC\n" + ihex(0, b"\xAA") + end, ihex(0, b"\xAA")):
+        try:
+            pack_fw.parse_ihex(bad_text)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"a malformed Intel HEX file was accepted: {bad_text!r}")
+    # Still read: a start address record (ignored) and a linear base address
+    assert pack_fw.parse_ihex(":0400000500000010E7\n" + ihex(0, b"\xAA") + end) == b"\xAA"
+    assert pack_fw.parse_ihex(":020000040001F9\n" + ihex(2, b"\xAA") + end) == b"\xff" * 0x10002 + b"\xAA"
+
     # An image without the second piece (an older release) fails the check, not the checksums
     short = pack_fw.pack_image(code[:0xE8AE])
     assert layout_ok(short, []) and not layout_ok(short, PINS)

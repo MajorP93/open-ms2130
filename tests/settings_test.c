@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Host test for src/settings.c: a simulated SPI flash that can refuse to program or erase,
-   or read back wrong */
+   or read back wrong, and lose its power in the middle of either */
+#include <setjmp.h>
 #include "test_common.h"
 
 
@@ -10,6 +11,8 @@
 static uint8_t flash[0x20000], capacity = 0x14;
 static uint8_t no_program, no_erase, bad_readback;
 static int programs, erases;
+static int power_left = -1;     /* bytes to program (an erase counts as one) until the power goes; -1 = it stays */
+static jmp_buf power_cut;
 
 void spi_flash_read(uint32_t addr, uint8_t *buf, uint16_t len) {
     memcpy(buf, flash + addr, len);
@@ -17,11 +20,16 @@ void spi_flash_read(uint32_t addr, uint8_t *buf, uint16_t len) {
 }
 void spi_flash_write_page(uint32_t addr, const uint8_t *buf, uint16_t len) {
     programs++;
-    if (!no_program) while (len--) flash[addr++] &= *buf++;
+    if (no_program) return;
+    while (len--) {
+        if (power_left >= 0 && power_left-- == 0) longjmp(power_cut, 1);
+        flash[addr++] &= *buf++;
+    }
 }
 void spi_flash_sector_erase(uint32_t addr) {
     erases++;
     if (!no_erase) memset(flash + (addr & ~0xFFFuL), 0xFF, 4096);
+    if (power_left >= 0 && power_left-- == 0) longjmp(power_cut, 1);   /* the erase itself was done */
 }
 void spi_flash_read_jedec(uint8_t *id) { id[0] = 0x5E; id[1] = 0x60; id[2] = capacity; }
 uint8_t spi_flash_is_filled(const uint8_t *buf, uint8_t len, uint8_t v) {
@@ -184,6 +192,60 @@ static void test_full_sector(void) {
     CHECK(settings_slots_used() == 1 && settings_get(SETTING_FORCE_USB2) == 1 && settings_get(SETTING_FIT) == 0);
 }
 
+/* settings_set() with the power lost after `bytes` bytes (0: before the first). Returns 1 if it was lost */
+static int set_until_cut(uint8_t field, uint8_t val, int bytes) {
+    power_left = bytes;
+    if (setjmp(power_cut)) {
+        power_left = -1;
+        settings_init();                    /* the replug */
+        return 1;
+    }
+    CHECK(settings_set(field, val) == SETTINGS_OK);
+    power_left = -1;
+    settings_init();
+    return 0;
+}
+
+/* Unplugged during a save: the card comes back with the old values or the new ones, the torn record is
+   skipped, and the next save works */
+static void test_power_cut(void) {
+    for (int bytes = 0; bytes <= 16; bytes++) {
+        blank();
+        CHECK(settings_set(SETTING_FORCE_USB2, 1) == SETTINGS_OK && settings_set(SETTING_PILLARBOX, 1) == SETTINGS_OK);
+        CHECK(set_until_cut(SETTING_PILLARBOX, 0, bytes) == (bytes < 16));
+        CHECK(settings_state() == SETTINGS_ST_LOADED && settings_get(SETTING_FORCE_USB2) == 1);
+        CHECK(settings_get(SETTING_PILLARBOX) == (bytes < 16 ? 1 : 0));
+        CHECK(settings_set(SETTING_FIT, 0) == SETTINGS_OK);
+        settings_init();
+        CHECK(settings_get(SETTING_FORCE_USB2) == 1 && settings_get(SETTING_FIT) == 0);
+        CHECK(settings_get(SETTING_PILLARBOX) == (bytes < 16 ? 1 : 0));
+    }
+}
+
+/* The one save that is not safe, known and documented (settings.c): with all 256 records used the sector
+   is erased first, and until the new record is whole the flash holds none. Unplugged then, the card
+   starts with the built-in defaults. Before the erase the old values are still there */
+static void test_power_cut_full_sector(void) {
+    for (int bytes = -1; bytes <= 17; bytes++) {   /* -1: before the erase; 0..16: erased + 0, 0..15 record bytes; 17: whole */
+        blank();
+        CHECK(settings_set(SETTING_FORCE_USB2, 1) == SETTINGS_OK);
+        for (int i = 0; i < 255; i++) CHECK(settings_set(SETTING_PILLARBOX, (uint8_t)(i & 1)) == SETTINGS_OK);
+        CHECK(settings_slots_used() == 256 && settings_get(SETTING_PILLARBOX) == 0);
+        if (bytes < 0) {
+            settings_init();
+            CHECK(settings_get(SETTING_FORCE_USB2) == 1 && settings_get(SETTING_PILLARBOX) == 0);
+            continue;
+        }
+        if (set_until_cut(SETTING_FIT, 0, bytes)) {
+            CHECK(bytes <= 16 && settings_state() == SETTINGS_ST_EMPTY);
+            for (uint8_t i = 0; i < SETTINGS_NUM_FIELDS; i++) CHECK(settings_get(i) == SETTINGS_UNSET);
+        } else {
+            CHECK(bytes == 17 && settings_state() == SETTINGS_ST_LOADED);
+            CHECK(settings_get(SETTING_FORCE_USB2) == 1 && settings_get(SETTING_PILLARBOX) == 0 && settings_get(SETTING_FIT) == 0);
+        }
+    }
+}
+
 /* A 64 KB flash has no room for the store: nothing is read, programmed or erased */
 static void test_disabled(void) {
     blank();
@@ -257,6 +319,8 @@ int main(void) {
     test_failed_reset_after_erase();
     test_reset_after_bad_readback();
     test_full_sector();
+    test_power_cut();
+    test_power_cut_full_sector();
     test_disabled();
     printf("settings: all tests passed\n");
     return 0;

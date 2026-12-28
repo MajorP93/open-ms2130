@@ -22,9 +22,11 @@
  *
  * The newest (highest slot) record with a good CRC wins. Each save programs the next
  * erased slot, so the sector is only erased once every 256 saves; a torn write just leaves
- * a bad-CRC slot that is skipped. Unset fields keep the compiled-in default, so a newer
- * firmware that adds fields still reads older records, and "reset" is just an all-unset
- * record (no erase needed).
+ * a bad-CRC slot that is skipped. Not safe against a power cut is the save that finds the
+ * sector full: it erases the only copy first, and until the new record is in (tens of ms, up
+ * to ~300) the flash holds no record, so a card unplugged then starts with the built-in defaults.
+ * Unset fields keep the compiled-in default, so a newer firmware that adds fields still reads
+ * older records, and "reset" is just an all-unset record (no erase needed).
  *
  * Reject parts too small for both data sectors to avoid wrapping onto code.
  * See settings.h for the per-board image reservation and JEDEC capacity.
