@@ -404,6 +404,8 @@ __xdata uint8_t hdmi_dbg_stalls;
 static __xdata uint8_t  hdmi_avi_ok;      /* the source has sent AVI InfoFrames since the lock */
 static __xdata uint8_t  hdmi_avi_polls;   /* polls without one */
 static __xdata uint8_t  hdmi_avi_tries;   /* relocks since the last one */
+#define HDMI_DVI_POLLS 3u
+static __xdata uint8_t  hdmi_dvi_polls;   /* polls without one in which the receiver saw DVI; HDMI_DVI_POLLS = a DVI source */
 #endif
 
 /* Clock but no frames: see hdmirx_watch_frames() */
@@ -467,6 +469,9 @@ static uint8_t hdmirx_read_avi(void) {
     uint32_t pb;
     uint32_t hb = dwc_hdmi_read32(HDMI_PDEC_AVI_HB);
     /* DVI sources transmit no AVI InfoFrames -> RGB (full range, PC convention) */
+#ifndef BOARD_MS2130S
+    if (hdmi_dvi_polls >= HDMI_DVI_POLLS) hb = 0uL;   /* the registers still hold the last HDMI source's */
+#endif
     if ((hb & 0x00001FFFuL) == 0uL) {
         hdmi_dbg_avi_q = 0xFFu;
         hdmi_dbg_avi_vic = 0u;
@@ -1208,8 +1213,13 @@ static uint8_t hdmirx_link_stalled(void) {
         hdmi_avi_ok = 1u;
         hdmi_avi_polls = 0u;
         hdmi_avi_tries = 0u;
+        hdmi_dvi_polls = 0u;
         return 0u;
     }
+    /* The bit alone says too little: it is also set for ~60 ms after an HDMI source comes back, and with a DVI
+     * source it drops for ~30 ms about once a second */
+    (void)XREG(HDMI_PDEC_STS);               /* byte 0 latches the word */
+    if ((XREG(HDMI_PDEC_STS + 3u) & 0x10u) && hdmi_dvi_polls < HDMI_DVI_POLLS) hdmi_dvi_polls++;
     if (!hdmi_avi_ok || hdmi_avi_tries >= HDMI_AVI_TRIES || ++hdmi_avi_polls < HDMI_AVI_POLLS) return 0u;
     hdmi_avi_polls = 0u;
     hdmi_avi_tries++;
@@ -1257,6 +1267,7 @@ void hdmirx_poll(void) {
             hdmirx_forget_frames();
             hdmi_avi_ok = 0u;
             hdmi_avi_polls = 0u;
+            hdmi_dvi_polls = 0u;
             hdmi_avi_tries = 0u;
             hdmi_dbg_bad_size = 0u;
             hdmirx_forget_mode();
