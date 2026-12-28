@@ -85,6 +85,7 @@ int main(void) {
     for (uint8_t i = 0; i < 2u * ACLK_CNT; i++) {     /* the servo moves the clock of the 3.5 mm output along */
         aclk_set(i % ACLK_CNT);
         CHECK(regs[0xF084] == aclk_n[i % ACLK_CNT]);
+        CHECK((regs[0xF085] | regs[0xF086] << 8) == aclk_m[i % ACLK_CNT]);   /* also where bits 9:8 aren't written */
 #ifdef BOARD_MS2131S
         CHECK(!memcmp(&regs[0xF084], &regs[0xF025], 3));
 #else

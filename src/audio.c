@@ -343,6 +343,19 @@ void aclk_t0_isr(void) __interrupt(1) __naked {
 #endif
 
 /* N, M and q = the exact offset from 64/625 (625 N / (64 M) - 1) x 2^24, ascending */
+#ifdef BOARD_MS2131S
+/* The clock of the I2S output needs small steps: between the writes of M and N its rate is wrong, and the 3.5 mm
+ * output went silent for ~0.5 ms in 21 of 132 changes with the table below (M bits 9:8 written too, up to 47 %
+ * off), and in 7 of 987 with M bits 9:8 = 2 throughout, all where M moved by 127 or more. Here it moves by 39,
+ * at most 7 % off, and aclk_poll() goes to neighbours only. */
+static const __code uint8_t  aclk_n[] = { 56, 60, 64, 68, 72 };
+static const __code uint16_t aclk_m[] = { 547, 586, 625, 664, 703 };
+static const __code int16_t  aclk_q[] = { -3834, -1789, 0, 1579, 2983 };
+/* As below, for the one state between the writes of M and N, two write times long */
+static const __code int16_t  aclk_cost[] = { 86, 79, 73, 69 };
+#define ACLK_NOM 2u
+#define ACLK_CNT 5u
+#else
 static const __code uint8_t  aclk_n[] = { 86, 73, 60, 77, 94, 64, 81, 68, 89, 72 };
 static const __code uint16_t aclk_m[] = { 840, 713, 586, 752, 918, 625, 791, 664, 869, 703 };
 static const __code int16_t  aclk_q[] = { -3121, -2574, -1789, -1046, -571, 0, 331, 1579, 2715, 2983 };
@@ -352,6 +365,7 @@ static const __code int16_t  aclk_q[] = { -3121, -2574, -1789, -1046, -571, 0, 3
 static const __code int16_t  aclk_cost[] = { 1099, 739, 1202, 833, 1308, 1175, 1271, 975, 952 };
 #define ACLK_NOM 5u
 #define ACLK_CNT 10u
+#endif
 /* Timer tick: (reload + 1) x 1024 + 1 crystal (24 MHz) clocks, measured against SOF at
  * reloads 0..23 (the +1 fits to 1.015 clocks). Reload 0 (42.7 us) loses ticks while
  * interrupts are masked (-12 ppm); 10 = 469 us = 11265 clocks. A uframe is 3000 clocks. */
@@ -402,22 +416,34 @@ static void aclk_count(uint32_t t) __reentrant {
 }
 
 static void aclk_set(uint8_t i) {
+#ifdef BOARD_MS2131S
+    static __xdata uint8_t n, ml;           /* no internal RAM left */
+    uint8_t ea = EA;
+#else
     uint8_t n = aclk_n[i], ml = (uint8_t)aclk_m[i], mh = (uint8_t)(aclk_m[i] >> 8), ea = EA;
+#endif
     if (i == aclk_cur) return;
     aclk_count(aclk_now());
     if (i == aclk_cur + 1u) aclk_adv += aclk_cost[aclk_cur];
     aclk_cur = i;
+#ifdef BOARD_MS2131S
+    n = aclk_n[i];
+    ml = (uint8_t)aclk_m[i];
+#endif
     /* Back to back, see aclk_cost[] */
     EA = 0;
+#ifdef BOARD_MS2131S
+    /* 0xF025 / 0xF026: the clock of the I2S output (codec.c). The sound for it comes at the rate of the one
+     * above: with the two apart, samples are lost or repeated and the 3.5 mm output is distorted. In turns, so
+     * that both go through the same. 0xF086 and 0xF027 (M bits 9:8) keep what audio_init() wrote. */
+    XREG(0xF085) = ml;
+    XREG(0xF026) = ml;
+    XREG(0xF084) = n;
+    XREG(0xF025) = n;
+#else
     XREG(0xF085) = ml;
     XREG(0xF086) = mh;                  /* M bits 9:8; bits 7:2 unused */
     XREG(0xF084) = n;
-#ifdef BOARD_MS2131S
-    /* The clock of the I2S output (codec.c). The sound for it comes at the rate of the one above: with the
-     * two apart, samples are lost or repeated and the 3.5 mm output is distorted. */
-    XREG(0xF026) = XREG(0xF085);        /* read back: no internal RAM left for keeping ml, mh and n */
-    XREG(0xF027) = XREG(0xF086);
-    XREG(0xF025) = XREG(0xF084);
 #endif
     EA = ea;
 }
@@ -565,6 +591,10 @@ void audio_clock_poll(uint8_t part) {
     } else if (aclk_dbg_on == 1u && aclk_dbg_per) {
         i = aclk_choose();
     }
+#ifdef BOARD_MS2131S
+    if (i > aclk_cur) i = aclk_cur + 1u;    /* small steps, see aclk_n[] */
+    else if (i < aclk_cur) i = aclk_cur - 1u;
+#endif
     if (aclk_dbg_on != 2u) aclk_dbg_idx = i;
     aclk_set(i);
 }
