@@ -1340,10 +1340,16 @@ void audio_on_xfer_not_ready(uint16_t cur_uframe) {
     }
 }
 
+/* The hardware gain that belongs to the mute, blank and volume settings: 0 = silent, 0xFF = 0 dB */
+#ifdef BOARD_MS2130S
+uint8_t audio_get_gain(void) {
+    return (audio_muted || audio_blank_mute) ? 0u : audio_vol_gain[audio_vol_db];
+}
+#endif
+
 static void audio_apply_gain(void) {
 #ifdef BOARD_MS2130S
-    /* attenuation: out = in x (256 - v) / 256, 0xFF = silent */
-    XREG(0xD2A3) = (audio_muted || audio_blank_mute) ? 0xFFu : (uint8_t)~audio_vol_gain[audio_vol_db];
+    XREG(0xD2A3) = (uint8_t)~audio_get_gain();      /* attenuation: out = in x (256 - v) / 256 */
 #else
     XREG(REG_AUD_GAIN) = (audio_muted || audio_blank_mute == 2u) ? 0u : audio_vol_gain[audio_vol_db];
 #endif
@@ -1393,13 +1399,11 @@ int16_t audio_get_volume(void) {
     return (int16_t)(-(int16_t)audio_vol_db * 256);
 }
 
+#ifndef BOARD_MS2130S
 uint8_t audio_get_gain(void) {
-#ifdef BOARD_MS2130S
-    return audio_muted ? 0u : audio_vol_gain[audio_vol_db];
-#else
     return XREG(REG_AUD_GAIN);
-#endif
 }
+#endif
 
 uint8_t audio_get_health(void) {
     return aud_health;
