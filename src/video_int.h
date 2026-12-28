@@ -16,6 +16,7 @@ extern __xdata uint8_t  cur_is_120hz;
 extern __xdata uint16_t cur_out_w, cur_out_h;
 extern __xdata uint8_t  wd_frame_ticks;     /* watchdog ticks per output frame (>= 1) */
 void video_bridge_restart(void);
+void video_bridge_hold(void);      /* in reset until video_bridge_restart() */
 extern __xdata uint8_t  wd_dbg_force;       /* 2 = start the stream again at the next watchdog tick */
 
 /* --- video_clock.c: clocks and SDRAM --------------------------------------------------- */

@@ -1312,7 +1312,7 @@ void hdmirx_poll(void) {
                 hdmirx_forget_mode();
                 hdmi_last_w = iw;
                 hdmi_last_h = ih;
-                video_update_scaler();
+                video_input_resized();
                 audio_on_hdmi_lock();
             } else if (!hdmi_dbg_no_frames) { /* the registers below are stale without frames */
                 /* 0xF618 reads 0x0001 while the pipeline is gated if no stream has run since
