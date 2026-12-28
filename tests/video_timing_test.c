@@ -48,9 +48,13 @@ static void test_120hz(void) {
         CHECK(NEAR(fps(59.94, 1280, 720, 120, 0, low), 119.88));
         CHECK(NEAR(fps(100, 1280, 720, 120, 0, low), 100) && match_n == 1);
         CHECK(NEAR(fps(120, 1280, 720, 120, 0, low), 120) && match_n == 1 && !match_frc_drop);
-        /* A faster input: never faster than the request, and the frames that are too many are dropped */
-        CHECK(NEAR(fps(144, 1280, 720, 120, 0, low), 120) && (low ? match_cad == 5 : match_frc_drop));
-        CHECK(NEAR(fps(165, 1280, 720, 120, 0, low), 120) || match_cad);
+        /* Up to 10 % faster than the request is still 1:1, so the output is faster than the request too */
+        CHECK(NEAR(fps(130, 1280, 720, 120, 0, low), 130) && match_n == 1 && !match_cad && !match_frc_drop);
+        /* Faster than that: the FRC drops the frames that are too many. With low latency the genlock does, below 1.5
+         * times the request: m of m + 1 frames, with the m that comes closest (165 Hz: 3 of 4, a bit over 120 fps) */
+        CHECK(NEAR(fps(133, 1280, 720, 120, 0, low), low ? 133 * 9 / 10.0 : 120) && match_cad == (low ? 9 : 0) && match_frc_drop == !low);
+        CHECK(NEAR(fps(144, 1280, 720, 120, 0, low), 120) && match_cad == (low ? 5 : 0) && match_frc_drop == !low);
+        CHECK(NEAR(fps(165, 1280, 720, 120, 0, low), low ? 123.75 : 120) && match_cad == (low ? 3 : 0) && match_frc_drop == !low);
         CHECK(NEAR(fps(200, 1280, 720, 120, 0, low), 120) && match_frc_drop);
         CHECK(NEAR(fps(240, 1280, 720, 120, 0, low), 120) && match_n == 2 && match_frc_drop);
         CHECK(NEAR(fps(0, 1280, 720, 120, 0, low), 120) && !match_n);
