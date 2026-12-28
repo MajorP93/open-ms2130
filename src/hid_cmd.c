@@ -537,7 +537,7 @@ static void hid_handle_edid(void) {
 
 /*
  * HID_OP_RELOAD: restart through the mask ROM's flash loader, which loads the image in the SPI
- * flash again. What a replug does, without the replug (src/reload.c). On both boards: the two
+ * flash again. What a replug does, without the replug (src/reload.c). On the MS2130 and the MS2131: the two
  * CODE addresses it needs were measured on an MS2131, and the same two work on an MS2130.
  *   A4 go 'L' 'D' -> A4 go result
  *   go = 0 only checks; go = 1 with result 0 starts the reload. The two letters keep a stray

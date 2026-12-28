@@ -844,7 +844,7 @@ static __xdata uint8_t hdmi_s_tries;    /* equalizer settings tried on this sign
 static const __code uint16_t s_eq[3] = { S_EQ_DEFAULT, 0x211Fu, 0x001Fu };
 
 /* Restart the decoder and its error counters. Toggle only the reset bit: on the S 0xE800
- * bit 4 enables the counters, and writing the MS2130's HDMI_DMI_RUN cleared it. */
+ * bit 4 enables the counters, and a value without it, as the MS2130 builds wrote it once, stops them. */
 static void hdmirx_s_decoder_reset(void) {
     dwc_hdmi_mod32(HDMI_DMI_DISABLE_IF, 0x00008000uL, 0x00008000uL);
     dwc_hdmi_mod32(HDMI_DMI_DISABLE_IF, 0x00008000uL, 0uL);
