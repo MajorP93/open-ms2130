@@ -27,6 +27,10 @@ if not modes: sys.exit(f'{dev} lists no modes')     # a metadata node: v4l2-ctl 
 only = sys.argv[2] if len(sys.argv) > 2 else ''
 modes = [(f, s, r) for f, s, r in modes if only in f'{f} {s[0]}x{s[1]}@{r:g}']
 if not modes: sys.exit(f'no mode of {dev} matches "{only}"')
+if any(f not in BYTES for f, s, r in modes):      # MJPEG frames get decoded: say so now, not after the other modes
+    try: from PIL import Image
+    except ImportError: sys.exit('the MJPEG modes need Pillow (python3 -m pip install pillow); '
+                                 'a filter such as "YUYV" tests the others without it')
 bad = 0
 for fmt, (w, h), fps in modes:
     n = max(20, int(fps * 3))
@@ -50,7 +54,6 @@ for fmt, (w, h), fps in modes:
         wrong = sum(1 for s in sizes if s != w * h * BYTES[fmt])
         if wrong: note += f' {wrong} wrong-size'
     else:
-        from PIL import Image               # only MJPEG modes need Pillow
         data = open(fn, 'rb').read(); off = 0; dec = 0
         for s in sizes:
             try:
