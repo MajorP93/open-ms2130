@@ -55,6 +55,8 @@ void dwc3_ep_isoch_in_prepare_hw_ring(void) { CHECK(regs[0xF700] == 0); ring++; 
 void dwc3_ep_isoch_in_kick_hw_ring(uint16_t uf) { (void)uf; CHECK(regs[0xF700] == 5); kicks++; active = 1; }
 void dwc3_ep_isoch_in_stop(void) { CHECK(regs[0xF700] == 0); if (active) { stops++; ending = 1; } active = 0; }
 uint8_t dwc3_ep_isoch_in_is_active(void) { return (uint8_t)active; }
+static int early;
+uint8_t dwc3_ep_isoch_in_before_start(uint16_t uf) { (void)uf; return (uint8_t)(active && early); }
 uint8_t dwc3_ep_isoch_in_is_ending(void) { return (uint8_t)ending; }
 void dwc3_ep_isoch_in_force_end_done(void) { ending = 0; }
 void dwc3_ep_isoch_in_on_xfer_complete(void) { active = 0; }
@@ -63,12 +65,23 @@ static unsigned r16(unsigned a) { return regs[a] | regs[a + 1] << 8; }
 
 int main(void) {
     rec[2] = 9;                                        /* random SRAM at power-up */
-    regs[0xF062] = 0x10; regs[0xFC01] = 0x40; regs[0xF0B0] = 0xF0; regs[0xF063] = 0x08;
+    regs[0xF062] = 0x10; regs[0xFC01] = 0x40; regs[0xF0B0] = 0xF4; regs[0xF063] = 0x08;
     audio_init();
     CHECK(lo == 0xE800 && hi == 0xECC7);              /* the start of both halves, all that is sent; not the EP0 overflow */
     CHECK(regs[0xF0B0] == 1 && regs[0xF0B1] == 0xF1 && !memcmp(&regs[0xF0B2], "\x0f\0\xff\x1f\xdf", 5) && regs[0xF0B8] == 0x1F);
     CHECK(regs[0xF061] == 0x60 && regs[0xF00D] == 4 && regs[0xD28E] == 2 && regs[0xD2A2] == 8 && regs[0xD2A4] == 9 && regs[0xD2A6] == 9);
     CHECK(!memcmp(&regs[0xF084], "\x40\x71\2", 3) && !memcmp(&regs[0xF025], "\x40\x71\2", 3));
+    for (uint8_t i = 0; i < 2u * ACLK_CNT; i++) {     /* the servo moves the clock of the 3.5 mm output along */
+        aclk_set(i % ACLK_CNT);
+        CHECK(regs[0xF084] == aclk_n[i % ACLK_CNT]);
+        CHECK((regs[0xF085] | regs[0xF086] << 8) == aclk_m[i % ACLK_CNT]);   /* also where bits 9:8 aren't written */
+#ifdef BOARD_MS2131S
+        CHECK(!memcmp(&regs[0xF084], &regs[0xF025], 3));
+#else
+        CHECK(!memcmp(&regs[0xF025], "\x40\x71\2", 3));
+#endif
+    }
+    aclk_set(ACLK_NOM); aclk_adv = 0;
     CHECK(TR0 && ET0 && EA && regs[0xF051] == 1 && rec[0] == 0xA5 && rec[1] == 0x5A && rec[2] == 0);
     rec[2] = WD_MAX_RESTARTS; EA = 0; audio_init(); CHECK(!EA);
     rec[2] = 0; audio_init(); CHECK(EA); lo = 0xE800;
@@ -115,6 +128,10 @@ int main(void) {
     for (int i = 0; i < 3; i++) audio_stall_poll();
     CHECK(stops == 2 && aud_dbg_stalls == 1 && !audio_is_streaming());
     ending = 0; audio_on_xfer_not_ready(400); CHECK(kicks == 3 && audio_is_streaming());
+    /* The host's poll between the start command and the first microframe doesn't end the transfer, a later one does */
+    early = 1; audio_on_xfer_not_ready(408); CHECK(stops == 2 && audio_is_streaming());
+    early = 0; audio_on_xfer_not_ready(424); CHECK(stops == 3 && !audio_is_streaming());
+    ending = 0; audio_on_xfer_not_ready(432); CHECK(kicks == 4 && audio_is_streaming());
 
     /* Volume and mute: 0xD2A3 attenuates, 0 = full level, FF = silent */
     CHECK(regs[0xD2A3] == 0);
@@ -123,9 +140,19 @@ int main(void) {
     audio_set_mute(0); CHECK(regs[0xD2A3] == 127 && audio_get_volume() == -6 * 256);
     audio_set_volume(0); CHECK(regs[0xD2A3] == 0);
     /* blank --mute, apart from the host's mute */
-    audio_set_blank_mute(1); CHECK(audio_get_gain() == 0 && regs[0xD2A3] == 0xFF && !audio_get_mute());
+    audio_set_blank_mute(2); CHECK(audio_get_gain() == 0 && regs[0xD2A3] == 0xFF && !audio_get_mute());
     audio_set_mute(1); audio_set_blank_mute(0); CHECK(regs[0xD2A3] == 0xFF);
     audio_set_mute(0); CHECK(regs[0xD2A3] == 0);
+    for (int m = 0; m < 6; m++) {   /* MS2131S: the mix with the mic and line-in is muted too, the format bits stay */
+        audio_set_mute(m & 1); audio_set_blank_mute((uint8_t)(m >> 1));
+#ifdef BOARD_MS2131S
+        CHECK(regs[0xF0B0] == (m ? 0x0D : 0x09));
+        CHECK(regs[0xD2A3] == (m == 0 || m == 2 ? 0 : 0xFF));     /* m = 2: the capture alone, the 3.5 mm output goes on */
+#else
+        CHECK(regs[0xF0B0] == 0x09 && regs[0xD2A3] == (m ? 0xFF : 0));
+#endif
+    }
+    audio_set_mute(0); audio_set_blank_mute(0); CHECK(regs[0xF0B0] == 0x09 && regs[0xD2A3] == 0);
     /* Clock correction: over many intervals the exact sum, for every divider */
     for (aclk_cur = 0; aclk_cur < ACLK_CNT; aclk_cur++) {
         long long ticks = 0, ufs = 0, dev = 0;

@@ -12,7 +12,7 @@
  *                   fast-usb [on|off] [--save]|
  *                   hdr [on|off] [--save]|
  *                   blank [off|on|COLOUR] [--out|--capture] [--mute]|pattern [off|NAME]|
- *                   jack-level [DB|mute] [--save]|
+ *                   jack-level [DB|mute] [--save]|line-in [on|off] [--save]|
  *                   edid [info|get [FILE]|set PRESET|FILE [--save]|default [--save]|presets|
  *                   export PRESET FILE]|flashread ADDR LEN|restart [--reload]]
  *
@@ -63,8 +63,9 @@
 #define CFG_FAST_SDRAM 0x09    /* protocol >= 16: 1 = 282 MHz SDRAM clock at 2560x1440 (low latency) */
 #define CFG_FAST_USB 0x0C      /* protocol >= 20: 1 = 320 MHz USB bus clock at 2560x1440 YUY2 (low latency) */
 #define CFG_FIRST_COPY 0x06    /* protocol >= 15: 1 = first-copy search (low latency) */
-#define CFG_HDR 0x07           /* MS2131: 1 = pass the monitor's HDR support on to the source */
-#define CFG_OUT_LEVEL 0x08     /* MS2131 with a codec: output jack level, 0x7F = +6 dB, 1 dB steps */
+#define CFG_HDR 0x07           /* MS2131, MS2131S: 1 = pass the monitor's HDR support on to the source */
+#define CFG_OUT_LEVEL 0x08     /* MS2131, MS2131S with a codec: output jack level, 0x7F = +6 dB, 1 dB steps */
+#define CFG_LINE_IN 0x0D       /* MS2131S with a codec: 1 = line-in jack mixed into the USB audio */
 #define CFG_PATTERN 0x0A       /* live only: 0 = off, else pattern code + 1 */
 #define CFG_BLANK 0x0B         /* live only: colour | BLANK_OUT | BLANK_CAPTURE | BLANK_MUTE, see blank_cmd */
 #define BLANK_COLOUR 0x07      /* 0 = off, 1 black, 2 white, 3 red, 4 green, 5 blue */
@@ -161,12 +162,12 @@ static uint16_t dev_pid;    /* its product ID: which board to name when it comes
 
 /* Is this one of our boards? */
 static int is_board(uint16_t v, uint16_t p) {
-    return v == VID && (p == PID_MS2130 || p == PID_MS2131 || p == PID_MS2130S);
+    return v == VID && (p == PID_MS2130 || p == PID_MS2131 || is_s_pid(p));
 }
 
 static void tell_none_found(int seen) {
-    fprintf(stderr, "No matching open-ms2130 device (%04x:%04x, %04x or %04x), found %d\n", VID, PID_MS2130, PID_MS2131,
-            PID_MS2130S, seen);
+    fprintf(stderr, "No matching open-ms2130 device (%04x:%04x, %04x, %04x or %04x), found %d\n", VID, PID_MS2130,
+            PID_MS2131, PID_MS2130S, PID_MS2131S, seen);
 }
 
 static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
@@ -786,7 +787,7 @@ static int jack_level_cmd(int argc, char **argv, int argi) {
         }
     }
     if ((r = config_op(CFG_OUT_LEVEL, set, v, &v)) == 1) {
-        fprintf(stderr, "No output jack level here (needs an MS2131 card with jacks and a build that has it)\n");
+        fprintf(stderr, "No output jack level here (needs an MS2131 or MS2131S card with jacks and a build that has it)\n");
         return 3;
     }
     if (r != 0) return r;
@@ -797,7 +798,7 @@ static int jack_level_cmd(int argc, char **argv, int argi) {
 }
 
 static int no_setting(uint8_t key) {
-    fputs(key == CFG_HDR ? "Firmware has no HDR setting (MS2131 builds with HDR support only)\n"
+    fputs(key == CFG_HDR ? "Firmware has no HDR setting (MS2131 and MS2131S builds with HDR support only)\n"
           : "This card's firmware does not have this setting (other board or older firmware)\n", stderr);
     return 3;
 }
@@ -845,6 +846,8 @@ static int saved_default(uint8_t key, int save, uint8_t v, uint8_t *sv) {
 #define HPD_OFF_DESC "always (source always sees a display)"
 #define HDR_ON_DESC "on (the source sees the HDMI OUT monitor's HDR support)"
 #define HDR_OFF_DESC "off (HDR removed from the EDID, as stock)"
+#define LI_ON_DESC "on (mixed into the USB audio)"
+#define LI_OFF_DESC "off"
 
 /*
  * The settings with two values. No value = show live and saved; a value sets the live setting; --save
@@ -866,6 +869,7 @@ static const setting_t settings[] = {
     { "fast-sdram", CFG_FAST_SDRAM, { "off", "on" }, FS_OFF_DESC, FS_ON_DESC, 16, "fast-sdram setting", 1 },
     { "fast-usb", CFG_FAST_USB, { "off", "on" }, FU_OFF_DESC, FU_ON_DESC, 20, "fast-usb setting", 1 },
     { "hdr", CFG_HDR, { "off", "on" }, HDR_OFF_DESC, HDR_ON_DESC, 0, NULL, 0 },
+    { "line-in", CFG_LINE_IN, { "off", "on" }, LI_OFF_DESC, LI_ON_DESC, 0, NULL, 0 },
 };
 #define N_SETTINGS (sizeof settings / sizeof *settings)
 
@@ -918,8 +922,8 @@ static int pillarbox_cmd(int argc, char **argv, int argi) {
     int save, val, r;
     uint8_t v = 0, sv = SAVED_UNSET;
     if ((r = parse_choice(argc, argv, argi, words, 3, &val, &save)) != 0) return r;
-    if (val == 2 && dev_pid == PID_MS2130S) {
-        fprintf(stderr, "The MS2130S does not support native layout\n");
+    if (val == 2 && is_s_pid(dev_pid)) {
+        fprintf(stderr, "The MS2130S and MS2131S do not support native layout\n");
         return 3;
     }
     if (val == 2 && ((r = read_status(&s)) != 0 || (r = need_proto(&s, 22, "native layout")) != 0)) return r;
@@ -1039,7 +1043,7 @@ static int reload_cmd(void) {
     for (i = 0; i < RELOAD_READY_TRIES; i++) {
         if ((r = hid_xfer(cmd, resp, 1000)) < 0) return r;
         if (resp[0] != OP_RELOAD || resp[1] != 1) return 1;
-        if (dev_pid != PID_MS2130S || resp[2] != 5) break;
+        if (!is_s_pid(dev_pid) || resp[2] != 5) break;
         sleep_ms(500);
     }
     if (resp[2] != 0) {
@@ -1049,7 +1053,7 @@ static int reload_cmd(void) {
                 : resp[2] == 4 ? "Refused: the image in the flash cannot be started this way (it lacks the code at\n"
                                  "0xF6E3 that a reload needs, like releases before this feature).\n"
                                  "Unplug and replug the card to start it."
-                : resp[2] == 5 && dev_pid == PID_MS2130S ?
+                : resp[2] == 5 && is_s_pid(dev_pid) ?
                                  "Refused: the firmware has not finished writing its flash header back after its\n"
                                  "start. Nothing was restarted. Leave the card plugged in and try again."
                 : resp[2] == 5 ? "Refused: the chip is not in the state for a reload (0xFF10 is not 2).\n"
@@ -1057,7 +1061,7 @@ static int reload_cmd(void) {
                 : "Refused by the firmware. Unplug and replug the card to start a new image.");
         return 3;
     }
-    if (dev_pid == PID_MS2130S) sleep_ms(S_LEAVE_MS);
+    if (is_s_pid(dev_pid)) sleep_ms(S_LEAVE_MS);
     for (i = 0, r = 0; i < LEAVE_STEPS && !hid_gone(r); i++) {
         sleep_ms(STEP_MS);
         r = read_page(0, d);
@@ -1081,7 +1085,7 @@ static int reload_cmd(void) {
                             "in the flash (wrong checksum?). Write an image now with\n"
                             "  open-ms2130-flash -b %s IMAGE\n"
                             "No replug is needed for that.\n",
-                    dev_pid == PID_MS2130S ? VID : VID_ROM, dev_pid == PID_MS2130S ? PID_ROM_S : PID_ROM,
+                    is_s_pid(dev_pid) ? VID : VID_ROM, is_s_pid(dev_pid) ? PID_ROM_S : PID_ROM,
                     board_arg(dev_pid));
             return 3;
         }
@@ -1261,7 +1265,7 @@ static int read_status(status_t *s) {
         for (int i = 0; i < 3; i++) s->link_err[i] = le16(d + 2 * i);
     }
     s->layout = (s->flags & ST_ASPECT) ? 1 : 0;
-    if (s->proto >= 22 && dev_pid != PID_MS2130S) {
+    if (s->proto >= 22 && !is_s_pid(dev_pid)) {
         if ((r = read_page(18, d)) != 0) return r;
         s->disp_w = le16(d); s->disp_h = le16(d + 2); s->layout_flags = d[4]; s->layout = d[5];
     }
@@ -1459,13 +1463,13 @@ static void print_status(const status_t *s) {
         printf("Bandwidth  : not measured for MJPEG on this board\n");
     }
     printf("FRC mode   : %s\n", latency_name(s));
-    if (s->proto >= 16 && dev_pid != PID_MS2130S) {           /* that one has no choice of clocks */
+    if (s->proto >= 16 && !is_s_pid(dev_pid)) {           /* that one has no choice of clocks */
         printf("SDRAM      : %s MHz, %s\n", sdram_mhz[s->sdram_clock & 7u],
                (s->sdram_clock & SDRAM_PASSED) ? "282 MHz test at boot passed"
                : (s->sdram_clock & SDRAM_TESTED) ? "282 MHz test at boot failed (stays at 210)"
                                           : "not tested for 282 MHz (fast-sdram off at boot)");
     }
-    if (s->proto >= 20 && dev_pid != PID_MS2130S)
+    if (s->proto >= 20 && !is_s_pid(dev_pid))
         printf("USB bus    : %s MHz\n", usb_mhz[s->usb_fast & 3u]);
     if (s->proto >= 6)
         printf("EDID       : %s%s%s\n", edid_src_name(s->edid_flags & 3),
@@ -1541,7 +1545,7 @@ static void print_json(const status_t *s) {
                sdram_mhz[s->sdram_clock & 7u][0] == '?' ? "null" : sdram_mhz[s->sdram_clock & 7u],
                (s->sdram_clock & SDRAM_TESTED) ? "true" : "false",
                (s->sdram_clock & SDRAM_PASSED) ? "true" : "false");
-    if (s->proto >= 20 && dev_pid != PID_MS2130S)
+    if (s->proto >= 20 && !is_s_pid(dev_pid))
         printf("\"usb_bus_mhz\":%s,", s->usb_fast < 3u ? usb_mhz[s->usb_fast] : "null");
     if (s->proto >= 6)
         printf("\"edid\":{\"live\":\"%s\",\"saved\":%s,\"hpd_pulse\":%s},",
@@ -2000,13 +2004,16 @@ static void usage(const char *p) {
         "                run latency low --save, fast-usb off --save and fast-sdram off --save\n"
         "                before reopening the stream\n"
         "  hdr [on|off] [--save]\n"
-        "                MS2131: on = the source sees the HDR support of the monitor on HDMI OUT and\n"
+        "                MS2131, MS2131S: on = the source sees the HDR support of the monitor on HDMI OUT and\n"
         "                can send HDR, which the monitor then gets with its metadata; the capture\n"
         "                shows HDR video washed out. off = HDR removed, as stock (built-in default)\n"
         "  jack-level [DB|mute] [--save]\n"
-        "                MS2131 cards with jacks: show or set the level of the 3.5 mm output,\n"
+        "                MS2131 and MS2131S cards with jacks: show or set the level of the 3.5 mm output,\n"
         "                -73 to +6 dB (built-in default: +6, as stock). Only the jack: the USB audio\n"
         "                and HDMI OUT stay as they are\n"
+        "  line-in [on|off] [--save]\n"
+        "                MS2131S cards with jacks: on = mix the line-in jack into the USB audio\n"
+        "                (built-in default: off). A microphone is mixed in by itself while it is plugged in\n"
         "  pattern [off|bars|grid|hgrey|...]\n"
         "                Test pattern in the USB capture only (HDMI OUT keeps the live picture). Not\n"
         "                saved; a capture blank goes over it\n"

@@ -11,8 +11,10 @@
 #include "flash_update.h"
 #include "restart.h"
 #endif
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
 #include "hdmitx.h"
+#endif
+#ifdef HAS_CODEC
 #include "codec.h"
 #endif
 
@@ -199,7 +201,7 @@ void hdmirx_set_edid(const __xdata uint8_t *src) {
 
 /* HPD should be high: always, or (on-stream policy) while a UVC or UAC stream is open */
 static uint8_t hdmirx_hpd_wanted(void) {
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
     if (hdmitx_has_monitor()) return 1u; /* loop-through needs the source without a stream too */
 #endif
     return (hdmi_dbg_hpd_policy != HDMI_HPD_ON_STREAM || uvc_is_streaming() || audio_is_streaming())
@@ -690,11 +692,15 @@ static uint8_t hdmirx_read_dc(void) {
     return (m >= 5u && m <= 7u) ? (uint8_t)(m - 4u) : 0u; /* 0 / 4 = no GCP / 24 bpp */
 }
 
-/* Program the PHY for the current deep-colour mode. Part of every lock: changing 0x03 alone on a live link decodes too, but the CDR/EQ
- * then keeps whatever it trained on at the old rate. */
-static void hdmirx_dc_apply(void) {
+/* The deep-colour mode for the next lock */
+static void hdmirx_dc_take(void) {
     hdmi_dc = hdmirx_read_dc();
     hdmi_dc_polls = 0u;
+}
+
+/* Program the PHY for it. Part of every lock: changing 0x03 alone on a live link decodes too, but the CDR/EQ
+ * then keeps whatever it trained on at the old rate. */
+static void hdmirx_dc_apply(void) {
     /* 0x03 reads 0x0100 after reset in every mode seen (bit 8 only) */
     dwc_phy_i2c_write(0x03u, (uint16_t)(0x0100u | ((uint16_t)hdmi_dc << 5)));
 }
@@ -714,6 +720,7 @@ static void hdmirx_phy_tmds_lock(uint8_t band) {
     hdmirx_dmi_reset();
 
     /* 4. Colour depth, and what hdmirx_clk_moved() compares with */
+    hdmirx_dc_take();
     hdmirx_dc_apply();
     hdmi_lock_clk = hdmi_clk_rate;
     hdmi_clk_polls = 0u;
@@ -806,11 +813,18 @@ static uint8_t hdmirx_clk_moved(void) {
     return (++hdmi_clk_polls >= 2u) ? 1u : 0u;
 }
 
-/* The same for the colour depth: 1 once it has differed for two polls */
+/* Polls in a row with another colour depth before the link is set up again. On the MS2130S the first ones after a
+ * lock can still be without a General Control Packet */
+#ifdef BOARD_MS2130S
+#define HDMI_DC_POLLS 3u
+#else
+#define HDMI_DC_POLLS 2u
+#endif
+/* The same for the colour depth: 1 once it has differed for HDMI_DC_POLLS polls */
 static uint8_t hdmirx_dc_changed(void) {
     if (hdmirx_read_dc() == hdmi_dc) hdmi_dc_polls = 0u;
     else hdmi_dc_polls++;
-    return hdmi_dc_polls >= 2u;
+    return hdmi_dc_polls >= HDMI_DC_POLLS;
 }
 
 /* +5V, clock stable and TMDS rate. 1 = there is a clock to lock to */
@@ -852,6 +866,9 @@ static void hdmirx_s_acquire(void) {
     /* PHY channel setup differs above 200 MHz TMDS */
     uint16_t v = (hdmi_clk_rate > 34125u) ? 0x4445u : 0x4444u;
 
+    /* Before the reset, which forgets the last General Control Packet. Read after it, the mode was always
+     * 8 bit, the next packet said otherwise, and a 10 or 12-bit link was set up again without end. */
+    hdmirx_dc_take();
     hdmi_dbg_phy_err = 0u;
     dwc_hdmi_mod32(HDMI_MISC_CTRL, 0x00000002uL, 0uL);
     dwc_hdmi_write32(HDMI_CORE_SW_RST, 0x100uL);
@@ -1052,6 +1069,7 @@ void hdmirx_poll(void) {
     switch (hdmi_poll_step) {
     case 1u:
         flash_trial_tick(usb_hid_is_configured());
+        usb_hid_retry_tick();
         restart_tick();
         hdmirx_s_poll();
         break;
@@ -1122,6 +1140,12 @@ void hdmirx_poll(void) {
     }
     hdmi_poll_div = 0u;
     hdmi_poll_uf = dwc3_uframe();
+#ifdef HAS_HDMI_OUT
+    hdmitx_tick();
+#endif
+#ifdef HAS_CODEC
+    codec_tick();
+#endif
 
     hdmi_poll_step = 1u;
 }

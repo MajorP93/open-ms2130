@@ -17,11 +17,19 @@ B = build-ms2130s
 BOARD_FLAGS = -DBOARD_MS2130S
 VERIFY = --verify-ms2130s
 XRAM_SIZE = 0xFC0
+S_TEMPLATE = MS2130S_TEMPLATE
 # above: the watchdog's record (src/watchdog.h) and the restart note (src/restart.h)
+else ifeq ($(BOARD),ms2131s)
+# The MS2130S firmware with its own product ID, plus HDMI OUT and the 3.5 mm jacks (src/board.h)
+B = build-ms2131s
+BOARD_FLAGS = -DBOARD_MS2130S -DBOARD_MS2131S
+VERIFY = --verify-ms2130s
+XRAM_SIZE = 0xFC0
+S_TEMPLATE = MS2131S_TEMPLATE
 else ifeq ($(BOARD),ms2130)
 B = build
 else
-$(error Unsupported BOARD=$(BOARD). Choose ms2130, ms2131 or ms2130s)
+$(error Unsupported BOARD=$(BOARD). Choose ms2130, ms2131, ms2130s or ms2131s)
 endif
 
 CFLAGS = -mmcs51 --model-large --opt-code-size --std-c99 -Isrc -I$(B) $(BOARD_FLAGS)
@@ -32,7 +40,11 @@ SRCS = src/spi_flash.c src/main.c src/hw.c src/dwc3.c src/uvc.c src/video_common
 ifeq ($(BOARD),ms2131)
 SRCS += src/hdmitx.c src/codec.c
 endif
-ifeq ($(BOARD),ms2130s)
+ifdef S_TEMPLATE
+# The MS2131S also has the outputs.
+ifeq ($(BOARD),ms2131s)
+SRCS += src/hdmitx.c src/codec.c
+endif
 # Its own video driver instead of these. It enters its ROM loader with a reset (src/restart.c), so no reload.c
 SRCS := $(filter-out src/video.c src/video_clock.c src/video_want.c src/video_timing.c src/genlock.c,$(SRCS)) src/video_s.c src/flash_update.c src/restart.c
 else
@@ -84,7 +96,7 @@ OUTLINE_KEEP = aclk_t0_isr evt_waiting evt_next video_genlock_poll gl_time gl_av
             dwc_hdmi_read32 dwc_hdmi_write32 dwc_hdmi_mod32 \
             hdmirx_get_pixclk_raw video_pkt_progress hdmitx_poll hdmitx_has_monitor \
             reload_switch reload_go reload_catch
-ifeq ($(BOARD),ms2130s)
+ifdef S_TEMPLATE
 # Every pass or every byte; wd_restart and restart_go move the stack, so they can't call anything
 OUTLINE_KEEP += wd_restart restart_go restart_go_rom hdmirx_s_watch audio_stall_poll uvc_stall_poll flash_trial_poll \
             spi_queue_wait spi_flash_read_page_fast spi_flash_write_page_fast dwc3_mem_read_page dwc3_mem_write_page
@@ -120,9 +132,9 @@ $(B)/open_ms2130.ihx: $(RELS)
 	$(SDCC) $(LDFLAGS) $(RELS) -o $@
 
 $(B)/open_ms2130.bin: $(B)/open_ms2130.ihx tools/pack_fw.py
-ifeq ($(BOARD),ms2130s)
-	@test -n "$(MS2130S_TEMPLATE)" || { echo "Set MS2130S_TEMPLATE to a verified stock backup"; exit 1; }
-	$(PYTHON) tools/pack_fw.py --ms2130s-template "$(MS2130S_TEMPLATE)" $< $@
+ifdef S_TEMPLATE
+	@test -n "$($(S_TEMPLATE))" || { echo "Set $(S_TEMPLATE) to a verified stock backup"; exit 1; }
+	$(PYTHON) tools/pack_fw.py --ms2130s-template "$($(S_TEMPLATE))" $< $@
 else
 	$(PYTHON) tools/pack_fw.py $< $@
 endif
@@ -131,11 +143,11 @@ endif
 verify: $(B)/open_ms2130.bin
 	$(PYTHON) tools/pack_fw.py $(VERIFY) $(PACK_CHECK) $<
 
-ifeq ($(BOARD),ms2130s)
+ifdef S_TEMPLATE
 # Exercise the linked image without a stock header or physical hardware.
 .PHONY: test-boot
 test-boot: $(B)/open_ms2130.ihx
-	$(PYTHON) tests/ms2130s_boot.py $(B)
+	$(PYTHON) tests/ms2130s_boot.py $(B) $(BOARD)
 
 # Never reuse a header from an earlier build with a different template.
 $(B)/open_ms2130.bin: FORCE
@@ -225,12 +237,14 @@ TEST_CC = $(CC) $(SANITIZE) -D_FORTIFY_SOURCE=2 -D__xdata= -D__code= -D__data= '
 # The same for the other boards
 AS_MS2130  = -UBOARD_MS2131
 AS_MS2130S = -UBOARD_MS2131 -DBOARD_MS2130S
+AS_MS2131S = $(AS_MS2130S) -DBOARD_MS2131S
 # For tests that only have stand-ins for what they reach: anything else that is called crashes the test
 LINK_REACHED = -no-pie -Wl,--unresolved-symbols=ignore-all
 test: $(wildcard tests/*_test.c tests/test_*.h) tests/nosig_check.py tests/pack_fw_test.py tools/pack_fw.py tests/test_ms2130s.py tools/nosig_jpeg.py $(wildcard src/*.c) $(wildcard src/*.h) | $(B)
 	$(PYTHON) -m unittest discover -s tests -p 'test_*.py'
 	$(TEST_CC) tests/hdmitx_test.c -o $(B)/hdmitx_test
 	$(TEST_CC) tests/codec_test.c -o $(B)/codec_test
+	$(TEST_CC) $(AS_MS2131S) tests/codec_test.c -o $(B)/codec_s_test
 	$(TEST_CC) tests/settings_test.c -o $(B)/settings_test
 	$(TEST_CC) tests/spi_flash_test.c -o $(B)/spi_flash_test
 	$(TEST_CC) $(AS_MS2130S) tests/flash_update_test.c -o $(B)/flash_update_test
@@ -238,10 +252,12 @@ test: $(wildcard tests/*_test.c tests/test_*.h) tests/nosig_check.py tests/pack_
 	$(TEST_CC) $(AS_MS2130S) -Wno-int-to-pointer-cast -Wno-unknown-pragmas -fno-sanitize=alignment tests/hdmirx_s_test.c -o $(B)/hdmirx_s_test
 	$(TEST_CC) $(AS_MS2130S) -Wno-int-to-pointer-cast -Wno-unknown-pragmas tests/video_s_test.c -o $(B)/video_s_test
 	$(TEST_CC) $(AS_MS2130S) -Wno-int-to-pointer-cast -Wno-unknown-pragmas -fno-sanitize=alignment,shift tests/audio_s_test.c -o $(B)/audio_s_test
+	$(TEST_CC) $(AS_MS2131S) -Wno-int-to-pointer-cast -Wno-unknown-pragmas -fno-sanitize=alignment,shift tests/audio_s_test.c -o $(B)/audio_s31_test
 	$(TEST_CC) -Wno-unknown-pragmas -fno-sanitize=alignment tests/nosig_test.c -o $(B)/nosig_test
 	$(TEST_CC) -fno-sanitize=alignment,shift tests/audio_clock_test.c -o $(B)/audio_clock_test -lm
 	$(B)/hdmitx_test
 	$(B)/codec_test
+	$(B)/codec_s_test
 	$(B)/settings_test
 	$(B)/spi_flash_test
 	$(B)/flash_update_test
@@ -249,6 +265,7 @@ test: $(wildcard tests/*_test.c tests/test_*.h) tests/nosig_check.py tests/pack_
 	$(B)/hdmirx_s_test
 	$(B)/video_s_test
 	$(B)/audio_s_test
+	$(B)/audio_s31_test
 	$(TEST_CC) -Wno-unused -fno-sanitize=alignment -fpack-struct=1 tests/uvc_test.c -o $(B)/uvc_test
 	$(B)/uvc_test
 	$(TEST_CC) $(AS_MS2130S) -Wno-unused -fno-sanitize=alignment -fpack-struct=1 tests/uvc_test.c -o $(B)/uvc_s_test
@@ -286,12 +303,12 @@ test: $(B)/fw_version.h
 # Leave local research, backups and release artifacts alone.
 GENERATED = raw/* outline.stamp *.rel *.asm *.lst *.rst *.sym open_ms2130.ihx open_ms2130.lk open_ms2130.map \
             open_ms2130.mem open_ms2130.bin fw_version.h open-ms2130-ctl open-ms2130-ctl.exe \
-            ctl_win_test.exe hdmitx_test codec_test audio_clock_test flash_tool_test spi_flash_test flash_update_test restart_test hdmirx_s_test video_s_test audio_s_test nosig_test nosig_s_test nosig_frames/* \
+            ctl_win_test.exe hdmitx_test codec_test codec_s_test audio_clock_test flash_tool_test spi_flash_test flash_update_test restart_test hdmirx_s_test video_s_test audio_s_test audio_s31_test nosig_test nosig_s_test nosig_frames/* \
             open-ms2130-flash open-ms2130-flash.exe settings_test audio_clock_test_ms2130 usb_hid_test usb_hid_test_ms2130 usb_hid_s_test uvc_test uvc_s_test \
             flash_tool_hid_test flash_select_test flash_win_select_test ctl_test \
             settings_test_ms2130 dwc3_test video_clock_test video_clock_test_ms2130 video_timing_test genlock_test
 clean:
-	rm -f $(foreach dir,build build-ms2131 build-ms2130s,$(addprefix $(dir)/,$(GENERATED)))
+	rm -f $(foreach dir,build build-ms2131 build-ms2130s build-ms2131s,$(addprefix $(dir)/,$(GENERATED)))
 
 .PHONY: all verify flash flash-tool flash-tool-win flash-test flash-select-test flash-win-select-test ctl ctl-win ctl-test ctl-win-test test clean FORCE
 FORCE:

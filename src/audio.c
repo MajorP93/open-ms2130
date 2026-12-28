@@ -11,7 +11,7 @@
 #endif
 
 static __bit audio_muted;
-static __xdata uint8_t  audio_blank_mute;   /* blank with its audio (usb_hid.c): 1 = the USB capture only, 2 = the analogue output too */
+static __xdata uint8_t  audio_blank_mute;   /* blank with its audio (hid_cmd.c): 1 = the USB capture only, 2 = the analogue output too */
 static __bit audio_streaming;
 static __xdata uint32_t audio_last_rate = 48000uL;
 static __xdata uint8_t  audio_vol_db;      /* attenuation in dB, 0..40 */
@@ -357,6 +357,19 @@ void aclk_t0_isr(void) __interrupt(1) __naked {
 #endif
 
 /* N, M and q = the exact offset from 64/625 (625 N / (64 M) - 1) x 2^24, ascending */
+#ifdef BOARD_MS2131S
+/* The clock of the I2S output needs small steps: between the writes of M and N its rate is wrong, and the 3.5 mm
+ * output went silent for ~0.5 ms in 21 of 132 changes with the table below (M bits 9:8 written too, up to 47 %
+ * off), and in 7 of 987 with M bits 9:8 = 2 throughout, all where M moved by 127 or more. Here it moves by 39,
+ * at most 7 % off, and aclk_poll() goes to neighbours only. */
+static const __code uint8_t  aclk_n[] = { 56, 60, 64, 68, 72 };
+static const __code uint16_t aclk_m[] = { 547, 586, 625, 664, 703 };
+static const __code int16_t  aclk_q[] = { -3834, -1789, 0, 1579, 2983 };
+/* As below, for the one state between the writes of M and N, two write times long */
+static const __code int16_t  aclk_cost[] = { 86, 79, 73, 69 };
+#define ACLK_NOM 2u
+#define ACLK_CNT 5u
+#else
 static const __code uint8_t  aclk_n[] = { 86, 73, 60, 77, 94, 64, 81, 68, 89, 72 };
 static const __code uint16_t aclk_m[] = { 840, 713, 586, 752, 918, 625, 791, 664, 869, 703 };
 #define ACLK_Q_MIN (-3121)
@@ -368,6 +381,7 @@ static const __code int16_t  aclk_q[] = { ACLK_Q_MIN, -2574, -1789, -1046, -571,
 static const __code int16_t  aclk_cost[] = { 1099, 739, 1202, 833, 1308, 1175, 1271, 975, 952 };
 #define ACLK_NOM 5u
 #define ACLK_CNT 10u
+#endif
 /* Timer tick: (reload + 1) x 1024 + 1 crystal (24 MHz) clocks, measured against SOF at
  * reloads 0..23 (the +1 fits to 1.015 clocks). Reload 0 (42.7 us) loses ticks while
  * interrupts are masked (-12 ppm); 10 = 469 us = 11265 clocks. A uframe is 3000 clocks. */
@@ -419,16 +433,29 @@ static void aclk_count(uint32_t t) __reentrant {
 }
 
 static void aclk_set(uint8_t i) {
-    uint8_t n = aclk_n[i], ml = (uint8_t)aclk_m[i], mh = (uint8_t)(aclk_m[i] >> 8), ea = EA;
+    uint8_t n = aclk_n[i], ml = (uint8_t)aclk_m[i], ea = EA;
+#ifndef BOARD_MS2131S
+    uint8_t mh = (uint8_t)(aclk_m[i] >> 8);
+#endif
     if (i == aclk_cur) return;
     aclk_count(aclk_now());
     if (i == aclk_cur + 1u) aclk_adv += aclk_cost[aclk_cur];
     aclk_cur = i;
     /* Back to back, see aclk_cost[] */
     EA = 0;
+#ifdef BOARD_MS2131S
+    /* 0xF025 / 0xF026: the clock of the I2S output (codec.c). The sound for it comes at the rate of the one
+     * above: with the two apart, samples are lost or repeated and the 3.5 mm output is distorted. In turns, so
+     * that both go through the same. 0xF086 and 0xF027 (M bits 9:8) keep what audio_init() wrote. */
+    XREG(0xF085) = ml;
+    XREG(0xF026) = ml;
+    XREG(0xF084) = n;
+    XREG(0xF025) = n;
+#else
     XREG(0xF085) = ml;
     XREG(0xF086) = mh;                  /* M bits 9:8; bits 7:2 unused */
     XREG(0xF084) = n;
+#endif
     EA = ea;
 }
 
@@ -536,6 +563,10 @@ static void aclk_steer(void) {
     } else if (aclk_dbg_on && aclk_dbg_per) {
         i = aclk_choose();
     }
+#ifdef BOARD_MS2131S
+    if (i > aclk_cur) i = aclk_cur + 1u;    /* small steps, see aclk_n[] */
+    else if (i < aclk_cur) i = aclk_cur - 1u;
+#endif
     if (aclk_dbg_on != 2u) aclk_dbg_idx = i;
     aclk_set(i);
 }
@@ -973,7 +1004,7 @@ static const __code regop_t audio_init_table[] = {
     REG_WR (0xF0B6, 0xDF),
     REG_WR (0xF0B8, 0x1F),
     REG_CLR(0xF0B1, 0x02),
-    REG_MOD(0xF0B0, 0xF0, 0x01),    /* 16 bit, stereo */
+    REG_MOD(0xF0B0, 0xF4, 0x01),    /* 16 bit, stereo, no mute from before a restart */
     REG_WR (0xD2A2, 0x08),          /* use the level in 0xD2A3 (09 = full, as stock) */
     REG_WR (0xD2A4, 0x09),
     REG_WR (0xD2A6, 0x09),
@@ -1330,6 +1361,14 @@ void audio_on_xfer_complete(void) {
 }
 
 void audio_on_xfer_not_ready(uint16_t cur_uframe) {
+#ifdef BOARD_MS2130S
+    /*
+     * A transfer starts up to 2 ms after its command, and the host's poll in between raises another event. That
+     * is no starved stream: ending the transfer for it ended every restart before its first packet, until a
+     * control request happened to shift the timing. Without one the sound was gone for minutes.
+     */
+    if (dwc3_ep_isoch_in_before_start(cur_uframe)) return;
+#endif
     if (audio_streaming) {
         /* Active Isoch ring expired/starved (e.g. during 32 ms cross-band TMDS PHY relock):
          * cleanly issue DEPENDXFER so the next XFERNOTREADY (~1 ms later) re-arms EP 5
@@ -1342,14 +1381,24 @@ void audio_on_xfer_not_ready(uint16_t cur_uframe) {
 
 /* The hardware gain that belongs to the mute, blank and volume settings: 0 = silent, 0xFF = 0 dB */
 #ifdef BOARD_MS2130S
+#ifdef BOARD_MS2131S
+#define BLANK_MUTES_GAIN 2u     /* the 3.5 mm output comes after this gain: a blanked capture alone leaves it on */
+#else
+#define BLANK_MUTES_GAIN 1u
+#endif
 uint8_t audio_get_gain(void) {
-    return (audio_muted || audio_blank_mute) ? 0u : audio_vol_gain[audio_vol_db];
+    return (audio_muted || audio_blank_mute >= BLANK_MUTES_GAIN) ? 0u : audio_vol_gain[audio_vol_db];
 }
 #endif
 
 static void audio_apply_gain(void) {
 #ifdef BOARD_MS2130S
     XREG(0xD2A3) = (uint8_t)~audio_get_gain();      /* attenuation: out = in x (256 - v) / 256 */
+#ifdef BOARD_MS2131S
+    /* That is the HDMI audio, before the mic and line-in are mixed in: this silences all that goes to USB */
+    if (audio_muted || audio_blank_mute) XREG(0xF0B0) |= 0x04u;
+    else XREG(0xF0B0) &= (uint8_t)~0x04u;
+#endif
 #else
     XREG(REG_AUD_GAIN) = (audio_muted || audio_blank_mute == 2u) ? 0u : audio_vol_gain[audio_vol_db];
 #endif
@@ -1370,7 +1419,7 @@ uint8_t audio_get_mute(void) {
  * Silence for a blanked capture, on top of the host's own mute. 0xF0B0 bit 2 zeroes the samples on their
  * way to USB and leaves the analogue output alone (measured: exact zeros in the capture, the jack unchanged).
  * mode 2 (HDMI OUT is blanked as well) also takes the gain to 0, which silences the analogue output too.
- * The MS2130S has neither output and only uses its gain.
+ * The S boards do both in audio_apply_gain(). The MS2130S has neither output and only uses its gain.
  */
 void audio_set_blank_mute(uint8_t mode) {
     audio_blank_mute = mode;
@@ -1381,7 +1430,7 @@ void audio_set_blank_mute(uint8_t mode) {
     audio_apply_gain();
 }
 
-#ifdef BOARD_MS2131      /* the only one with an analogue output */
+#ifdef BOARD_MS2131      /* for its codec_tick(): on the MS2131S 0xF0B0 mutes the mic too */
 uint8_t audio_is_silent(void) {
     return (audio_muted || audio_blank_mute == 2u) ? 1u : 0u;
 }

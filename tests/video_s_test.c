@@ -31,6 +31,7 @@ static void hardware(void) {
     }
     if (last_addr == 0xF04C && (regs[0xF04C] & 1) && !output_seen) {
         output_seen = 1;
+        CHECK(!(regs[0xF861] & 1) && !(regs[0xF86B] & 0x80));   /* the JPEG buffer waits for the SDRAM */
         ran_before_output = regs[0xF720] == 0x89 && kicked && (regs[0xF00B] & 0xFC) == 0xFC && !(regs[0xF050] & 1);
     }
     if (last_addr == 0xF72A) flushed = (regs[0xF72A] == 0x80 && regs[0xF720] == 0x89) ? 1 : flushed ? 2 : 0;

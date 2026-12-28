@@ -12,19 +12,23 @@
 #define PID_MS2130    0x2130    /* the stock firmware uses these IDs too */
 #define PID_MS2131    0x2131
 #define PID_MS2130S   0x2132
+#define PID_MS2131S   0x2133
 #define VID_ROM       0x534D    /* the mask ROM's own USB device, which a card with an invalid image starts as */
 #define PID_ROM       0x2130
-#define PID_ROM_S     0x0001    /* that of an MS2130S: 345f:0001 */
+#define PID_ROM_S     0x0001    /* that of an MS2130S or MS2131S: 345f:0001 */
 #define FW_MANUFACTURER "open-ms2130"   /* how our firmware differs from stock with the same ID */
+
+/* MS2130S and MS2131S: the same chip type, image format and firmware, apart from the product ID */
+static int is_s_pid(uint16_t pid) { return pid == PID_MS2130S || pid == PID_MS2131S; }
 
 /* Is this the ROM loader of a card with that product ID? */
 static int is_rom_of(uint16_t pid, uint16_t v, uint16_t p) {
-    return pid == PID_MS2130S ? v == VID && p == PID_ROM_S : v == VID_ROM && p == PID_ROM;
+    return is_s_pid(pid) ? v == VID && p == PID_ROM_S : v == VID_ROM && p == PID_ROM;
 }
 
 /* The name of a board for open-ms2130-flash -b */
 static const char *board_arg(uint16_t pid) {
-    return pid == PID_MS2130S ? "ms2130s" : pid == PID_MS2131 ? "ms2131" : "ms2130";
+    return pid == PID_MS2131S ? "ms2131s" : pid == PID_MS2130S ? "ms2130s" : pid == PID_MS2131 ? "ms2131" : "ms2130";
 }
 
 /* --- the HID protocol: the first byte of an 8-byte report (src/hid_cmd.c, docs/registers.md) --- */

@@ -186,7 +186,7 @@ def simulate(build, ss, dead_flash=False, hang=False, restart=False, reload=Fals
         sent = rows[0x6200][-1] + rows[0x6208][-1]
         assert sent[:4] == bytes([3, 0, 0, 0]) and 6 not in sent, sent.hex()
         assert rows[trial][-1][0] == 0 and rows[0x1fc0][-1][:3] == bytes([0xa5, 0x5a, 0]) and rows[0x1fe4][-1][0] == 0
-        assert rows[0x3c08][-1][:4] == bytes.fromhex("5f 34 32 21"), rows[0x3c08][-1].hex()   # USB ID
+        assert rows[0x3c08][-1][:4] == bytes.fromhex(f"5f 34 {PID} 21"), rows[0x3c08][-1].hex()   # USB ID
         print("A simulated restart on request connected again")
         return
 
@@ -243,7 +243,7 @@ def simulate(build, ss, dead_flash=False, hang=False, restart=False, reload=Fals
     report("f7 00")
     control("a1 01 01 03 04 00 40 00")  # ms213x_flash reads 64 bytes from an S device
     # Whole-page requests: start, page 0 as one transfer, status, then read two pages
-    control("41 01 32 21 04 00 00 00")   # for product 2132
+    control("41 01 %s 21 04 00 00 00" % PID)   # this board's product ID
     control("41 02 00 00 04 00 00 01", page)
     control("c1 04 00 00 04 00 08 00")
     control("c1 03 00 00 04 00 00 02")
@@ -296,7 +296,7 @@ def simulate(build, ss, dead_flash=False, hang=False, restart=False, reload=Fals
     device, config, hid, probe, vol_min, vol, mute, rate, reg, info, no_latency, hpd_on, hpd_off, unsaved, flash, status, _, reset = responses
     assert struct.unpack('<h', vol_min)[0] < -20 * 256 and vol == struct.pack('<h', -6 * 256)
     assert mute == b'\1' and rate == (48000).to_bytes(3, 'little')
-    assert device == reset and device[8:12] == bytes.fromhex("5f 34 32 21")
+    assert device == reset and device[8:12] == bytes.fromhex(f"5f 34 {PID} 21")
     assert device[7] == (9 if ss else 64)
     assert config[2:5] == struct.pack("<HB", len(config), 5)
     parts, at = [], 0
@@ -392,6 +392,9 @@ STOCK = {
     | modes(b"NV12", (HD, (30, 25)), (SD, R4)) | modes(BGR, (SD, (30, 25))),
 }
 
+
+# Low byte of the product ID; at module level, as the worker processes need it too
+PID = '33' if sys.argv[2:] == ['ms2131s'] else '32'
 
 if __name__ == "__main__":
     build = Path(sys.argv[1] if len(sys.argv) > 1 else 'build-ms2130s')

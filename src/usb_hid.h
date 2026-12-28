@@ -14,9 +14,12 @@ void usb_hid_drain_start_audio(void);
 void usb_hid_drain_long(void);
 uint8_t usb_hid_audio_alt(void);
 uint8_t usb_hid_is_configured(void);
+void usb_hid_retry_tick(void);                 /* ~10 Hz */
 uint8_t usb_hid_is_superspeed(void); /* 1 = SuperSpeed link, 0 = High-Speed */
 
-#if defined(BOARD_MS2130S)
+#if defined(BOARD_MS2131S)     /* it also has BOARD_MS2130S */
+#define USB_PID 0x2133u
+#elif defined(BOARD_MS2130S)
 #define USB_PID 0x2132u
 #elif defined(BOARD_MS2131)
 #define USB_PID 0x2131u

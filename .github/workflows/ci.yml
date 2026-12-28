@@ -87,6 +87,15 @@ jobs:
         if: matrix.role == 'release'
         run: make BOARD=ms2130s test-boot
 
+      - name: Build MS2131S
+        run: |
+          make -j2 BOARD=ms2131s build-ms2131s/open_ms2130.ihx
+          python3 tools/stack_depth.py build-ms2131s --summary MS2131S
+
+      - name: Boot MS2131S in the simulator
+        if: matrix.role == 'release'
+        run: make BOARD=ms2131s test-boot
+
       # Downloads on the run's summary page, kept only when every step above passed.
       - name: Collect the firmware
         if: matrix.role == 'release'

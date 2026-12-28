@@ -18,6 +18,7 @@ static uint8_t sim_flash[0x20000], page_buf[256];
 static unsigned page_no, page_pos;
 static int sim_keep, sim_busy, sim_early;
 static int sim_lazy;    /* erases a sector only when its first page comes: open-ms2130 on the MS2130S */
+static int sim_pins;    /* 0xF01F: without bit 4 the flash is off its pins (stock MS2131S), reads give FF */
 static int sim_old;         /* open-ms2130 from before it knew the report ID in front */
 static int sim_vendor_reqs;
 /* Starting the image without a replug: what status page 4 says, the firmware's answer to the reload
@@ -40,7 +41,7 @@ static int sim_listing(int *other_rom) {
 }
 static int sim_is_rom(void) { return sim_away && sim_back == BACK_ROM; }
 
-static int sim_s(void) { return sim_vid == 0x345F && (sim_pid == 0x2132 || sim_pid == 1); }
+static int sim_s(void) { return sim_vid == 0x345F && (sim_pid == 0x2132 || sim_pid == 0x2133 || sim_pid == 1); }
 static void sim_erase(void) {
     uint8_t serial[8];
     memcpy(serial, sim_flash + 0xFC40, sizeof serial);
@@ -107,7 +108,7 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
     if (sim_pid == 1 && d[0] == 0xC6 && d[1] == 0xFE && d[2] == 1) {    /* the S ROM loader resets into the image */
         sim_reloads++;
         if (sim_back == BACK_STAYS) return len;
-        sim_away = 1; sim_pid = 0x2132;
+        sim_away = 1; sim_pid = sim_board;
         return LIBUSB_ERROR_TIMEOUT;
     }
     if (d[0] == 0xA4) {
@@ -119,7 +120,9 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
             sim_armed = resp[2] == 0;
         }
     }
-    if (d[0] == 0xFE) {
+    if (d[0] == 0xB5 && d[1] == 0xF0 && d[2] == 0x1F) { memset(resp, 0, 8); memcpy(resp, d, 3); resp[3] = (uint8_t)sim_pins; }
+    if (d[0] == 0xB6 && d[1] == 0xF0 && d[2] == 0x1F) sim_pins = d[3];
+    if (d[0] == 0xFE && (sim_pins & 0x10)) {
         sim_erase();
         if (sim_busy) sim_flash[0xFFFF] = 0; /* first page blank, last page still busy */
     }
@@ -129,11 +132,12 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
         if (d[0] == 0xF7) {
             if (page_no == 255 && sim_busy && !--sim_busy) sim_flash[0xFFFF] = 0xFF;
             memcpy(page_buf, sim_flash + page_no * 256, 256);
+            if (!(sim_pins & 0x10)) memset(page_buf, 0xFF, 256);
         }
     } else if (d[0] == 0xF7) memcpy(resp, page_buf + d[6], 8);
     else if (d[0] == 0xF8) {
         for (unsigned i = 2; i < 8 && page_pos < 256; i++) page_buf[page_pos++] = d[i];
-        if (page_pos == 256) { int r = sim_program(page_no, page_buf); if (r) return r; }
+        if (page_pos == 256 && (sim_pins & 0x10)) { int r = sim_program(page_no, page_buf); if (r) return r; }
     }
     return len;
 }
@@ -164,8 +168,8 @@ static int sim_desc(libusb_device *d, struct libusb_device_descriptor *dd) {
     memset(dd, 0, sizeof *dd);
     dd->idVendor = sim_vid; dd->idProduct = sim_pid;
     if (d == (libusb_device *)&sim_ifs || (d == (libusb_device *)&sim_cfg && sim_is_rom())) {
-        dd->idVendor = sim_pid == 0x2132 ? 0x345F : 0x534D;
-        dd->idProduct = sim_pid == 0x2132 ? 0x0001 : 0x2130;
+        dd->idVendor = (sim_pid == 0x2132 || sim_pid == 0x2133) ? 0x345F : 0x534D;
+        dd->idProduct = (sim_pid == 0x2132 || sim_pid == 0x2133) ? 0x0001 : 0x2130;
     }
     return 0;
 }
@@ -293,6 +297,7 @@ static void make_card(uint16_t vid, uint16_t pid, int fast) {
     sim_proto = sim_build = sim_reload_result = 0;
     sim_reloads = sim_armed = sim_away = sim_silent = sim_away_lists = sim_roms = sim_stale = sim_twin = 0;
     sim_back = BACK_FW;
+    sim_pins = 0x10;
     memset(sim_flash, 0x55, sizeof sim_flash);
 }
 
@@ -334,8 +339,7 @@ static int run(const char *board, const char *flag) {
     return flash_main(argc, argv);
 }
 
-#ifdef FLASH_SIM_HIDCLASS
-static uint8_t backup_data[FLASH_LEN + 1];
+static uint8_t backup_data[S_IMAGE_LEN + 1];
 static size_t backup_len;
 
 /* -r to a file that is not there yet; backup_len = 0 when none was made */
@@ -343,7 +347,11 @@ static int backup(void) {
     char *argv[] = { (char *)"flash", (char *)"-r", name };
     FILE *f;
     remove(name);
+#ifndef FLASH_SIM_HIDCLASS
+    devh = NULL;
+#endif
     optind = 1;
+    sim_lists = 0;
     int r = flash_main(3, argv);
     backup_len = 0;
     if ((f = fopen(name, "rb"))) {
@@ -352,52 +360,68 @@ static int backup(void) {
     }
     return r;
 }
-#endif
 
 #define UNTOUCHED() (sim_erases == 0 && sim_writes == 0)
 #define WRITTEN()   (sim_erases == 1 && !memcmp(sim_flash, file, file_len))
 
 int main(void) {
-    static const uint16_t pids[3] = { 0x2130, 0x2131, 0x2132 };
-    static const char *const names[3] = { "ms2130", "ms2131", "ms2130s" };
+    static const uint16_t pids[4] = { 0x2130, 0x2131, 0x2132, 0x2133 };
+    static const char *const names[4] = { "ms2130", "ms2131", "ms2130s", "ms2131s" };
     int fd = mkstemp(name);
     report = fdopen(dup(1), "w");           /* the tool's own messages are not shown */
     if (fd < 0 || !report || !freopen("/dev/null", "w", stdout) || !freopen("/dev/null", "w", stderr)) return 1;
     close(fd);
 
-    for (int im = 0; im < 3; im++) for (int fast = 0; fast < 2; fast++) {
-        make_image(pids[im], im == 2, im == 2 ? 0x18000 : 0xD0A2);
-        for (int c = 0; c < 3; c++) {           /* every image on every card */
+    for (int im = 0; im < 4; im++) for (int fast = 0; fast < 2; fast++) {
+        make_image(pids[im], im >= 2, im >= 2 ? 0x18000 : 0xD0A2);
+        for (int c = 0; c < 4; c++) {           /* every image on every card */
             make_card(VID, pids[c], fast);
             CHECK(run(NULL, NULL) == (im != c));
             CHECK(im == c ? WRITTEN() : UNTOUCHED());
-            if (im == c) CHECK(sim_last_page == (c == 2 ? (int)((file_len - 1) / PAGE) : 0));
+            if (im == c) CHECK(sim_last_page == (c >= 2 ? (int)((file_len - 1) / PAGE) : 0));
         }
-        for (int b = 0; b < 3; b++) {           /* -b never overrules what the image says */
+        for (int b = 0; b < 4; b++) {           /* -b never overrules what the image says */
             make_card(VID, pids[im], fast);
             CHECK(run(names[b], NULL) == (b != im));
             CHECK(b == im ? WRITTEN() : UNTOUCHED());
         }
         for (int rom = 0; rom < 2; rom++) {     /* the ROM loaders don't know their board */
             make_card(rom ? VID : 0x534D, rom ? 0x0001 : 0x2130, 0);
+            if (rom) sim_board = pids[im];      /* what it is after the restart */
             CHECK(run(NULL, NULL) == 1 && UNTOUCHED());
-            CHECK(run(names[im], NULL) == (rom != (im == 2)));
-            CHECK(rom == (im == 2) ? WRITTEN() : UNTOUCHED());
+            CHECK(run(names[im], NULL) == (rom != (im >= 2)));
+            CHECK(rom == (im >= 2) ? WRITTEN() : UNTOUCHED());
         }
     }
 
-    /* from the ROM loader of an MS2130S: started by a reset, unless -n. Back, gone for good, or never left */
-    make_image(0x2132, 1, 0x18000);
-    make_card(VID, 0x0001, 0);
-    CHECK(run("ms2130s", NULL) == 0 && WRITTEN() && sim_reloads == 1 && sim_away_lists == 3);
-    make_card(VID, 0x0001, 0);
-    CHECK(run("ms2130s", "-n") == 0 && WRITTEN() && sim_reloads == 0);
-    make_card(VID, 0x0001, 0);
-    sim_back = BACK_NEVER;
-    CHECK(run("ms2130s", NULL) == 1 && WRITTEN() && sim_reloads == 1 && sim_lists > 50);
-    make_card(VID, 0x0001, 0);
-    sim_back = BACK_STAYS;
-    CHECK(run("ms2130s", NULL) == 0 && WRITTEN() && sim_reloads == 1);
+    /* from the ROM loader of an MS2130S or MS2131S: started by a reset, unless -n. Back, gone for good, or never left */
+    for (int im = 2; im < 4; im++) {
+        make_image(pids[im], 1, 0x18000);
+        make_card(VID, 0x0001, 0); sim_board = pids[im];
+        CHECK(run(names[im], NULL) == 0 && WRITTEN() && sim_reloads == 1 && sim_away_lists == 3);
+        make_card(VID, 0x0001, 0); sim_board = pids[im];
+        CHECK(run(names[im], "-n") == 0 && WRITTEN() && sim_reloads == 0);
+        make_card(VID, 0x0001, 0); sim_board = pids[im];
+        sim_back = BACK_NEVER;
+        CHECK(run(names[im], NULL) == 1 && WRITTEN() && sim_reloads == 1 && sim_lists > 50);
+        make_card(VID, 0x0001, 0); sim_board = pids[im];
+        sim_back = BACK_STAYS;
+        CHECK(run(names[im], NULL) == 0 && WRITTEN() && sim_reloads == 1);
+    }
+
+    /* the stock MS2131S firmware leaves the flash off its pins: the tool connects it */
+    make_image(0x2133, 1, 0x18000);
+    make_card(VID, 0x2133, 0); sim_pins = 0;
+    CHECK(run(NULL, NULL) == 0 && WRITTEN());
+    sim_pins = 0;
+    CHECK(run(NULL, "-v") == 0);
+    sim_pins = 0;
+    CHECK(backup() == 0 && backup_len == S_IMAGE_LEN && !memcmp(backup_data, sim_flash, S_IMAGE_LEN));
+    for (int im = 0; im < 4; im++) {                            /* no backup of an empty flash */
+        make_card(VID, pids[im], 0);
+        memset(sim_flash, 0xFF, sizeof sim_flash);
+        CHECK(backup() == 1 && !backup_len && UNTOUCHED());
+    }
 
     /* an MS2131 that got MS2130 firmware: back with -b, which its firmware would refuse */
     make_image(0x2131, 0, 0xD0A2);
@@ -410,7 +434,7 @@ int main(void) {
     make_card(VID, 0x2130, 1);
     CHECK(run(NULL, NULL) == 1 && UNTOUCHED());
     CHECK(run("ms2130", NULL) == 0 && WRITTEN());
-    make_image(0x2133, 0, 0xD0A2);
+    make_image(0x2134, 0, 0xD0A2);
     make_card(VID, 0x2130, 1);
     CHECK(run("ms2130", NULL) == 1 && UNTOUCHED());
 
@@ -579,20 +603,22 @@ int main(void) {
         make_reload_card(fast);
         CHECK(run(NULL, flag) == 0 && WRITTEN() && sim_reloads == 0);
     }
-    /* an MS2130S: any image for it, without the catch. Its ROM loader has its own ID */
-    make_image(0x2132, 1, 0x18000);
-    for (int back = 0; back < 3; back++) {
-        make_card(VID, 0x2132, 1);
-        sim_proto = 19; sim_build = 0x06;
-        sim_back = back == 0 ? BACK_FW : back == 1 ? BACK_ROM : BACK_NEVER;
-        CHECK(run(NULL, NULL) == (back != 0) && WRITTEN() && sim_reloads == 1 && (sim_lists > 50) == (back == 2));
+    /* an MS2130S or MS2131S: any image for it, without the catch. Its ROM loader has its own ID */
+    for (int im = 2; im < 4; im++) {
+        make_image(pids[im], 1, 0x18000);
+        for (int back = 0; back < 3; back++) {
+            make_card(VID, pids[im], 1);
+            sim_proto = 19; sim_build = 0x06;
+            sim_back = back == 0 ? BACK_FW : back == 1 ? BACK_ROM : BACK_NEVER;
+            CHECK(run(NULL, NULL) == (back != 0) && WRITTEN() && sim_reloads == 1 && (sim_lists > 50) == (back == 2));
+        }
+        make_card(VID, pids[im], 1);
+        sim_proto = 19; sim_build = 0x06; sim_reload_result = 5;    /* refused */
+        CHECK(run(NULL, NULL) == 0 && WRITTEN() && sim_reloads == 1 && !sim_away);
+        make_card(VID, pids[im], 1);
+        sim_proto = 19; sim_build = 0x02;                           /* an earlier build */
+        CHECK(run(NULL, NULL) == 0 && WRITTEN() && sim_reloads == 0 && sim_lists == 1);
     }
-    make_card(VID, 0x2132, 1);
-    sim_proto = 19; sim_build = 0x06; sim_reload_result = 5;    /* refused */
-    CHECK(run(NULL, NULL) == 0 && WRITTEN() && sim_reloads == 1 && !sim_away);
-    make_card(VID, 0x2132, 1);
-    sim_proto = 19; sim_build = 0x02;                           /* an earlier build */
-    CHECK(run(NULL, NULL) == 0 && WRITTEN() && sim_reloads == 0 && sim_lists == 1);
 
 #ifdef FLASH_SIM_HIDCLASS
     /* all of the above went through reports the driver accepts, and nothing else; and the card

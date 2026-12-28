@@ -165,7 +165,7 @@ Measured against a stock stick (`UltraSemi` / `USB3 Video`, `bcdDevice 31.00`) o
 - **Tested on:** MS2130 USB 3.0 HDMI capture sticks (standard 25-series SPI NOR flash) on USB 3.0 SuperSpeed. USB 2.0 High-Speed works with a reduced YUY2 list (stock's) and every MJPEG mode.
 - **MS2131 (experimental, `make BOARD=ms2131`):** runs on two cards so far (PCBs `MS2131_V1.2_20230416` and `U166-C-V1_2`, an Xbox Series S or a laptop as the source, one 1440p monitor, Linux host). Working there: capture, USB audio, HDMI OUT with and without a stream, the monitor's EDID passed on to the source, the status LEDs (HDMI input locked, monitor on HDMI OUT, stream open; on the `U166-C-V1_2` board the one by the USB port is always on, whatever the firmware does, so only the two HDMI ones follow there), and reflashing over USB. On the second card, HDR from a laptop reached an HDR monitor on HDMI OUT (`open-ms2130-ctl hdr on`, see [docs/COLOUR.md](docs/COLOUR.md#hdr)). The 3.5 mm output and its level setting (`open-ms2130-ctl jack-level`) were checked by ear on both cards. The microphone jack carried a line-level signal into the USB audio on the second card (it replaces the HDMI sound while plugged in, as stock). Not tested: a real microphone, a console as the HDR source, other sources, monitors and boards. Make a full 64 KiB backup first (see [Build & Flash](#build--flash)), and don't flash the MS2130 build: HDMI OUT stays dead with it.
 - **MS2130S (experimental, `345f:2132`)** — [Simulate boot, verify a backup and read stock registers](docs/MS2130S.md). HDMI input, video capture and audio work, with every video mode of the stock firmware: YUY2, MJPEG, NV12 and RGB24, up to `2160p60` and `1080p240` in MJPEG. Not in stock: native `2560×1080`, `1920×1200` and `1280×800` at 60 fps, pixel-exact in YUY2, and `1280×720` at 144 fps in YUY2 or 240 fps in NV12. Tested on one card, over USB 3.0 and 2.0. After each plug-in, leave it connected to a running PC for about 5 seconds, otherwise the next one starts the ROM loader and the firmware has to be flashed again. Never flash the MS2130/MS2131 images to an MS2130S.
-- **MS2131S** remains untested.
+- **MS2131S** (`BOARD=ms2131s`): capture, HDMI OUT and the 3.5 mm output work on one card. See [docs/MS2130S.md](docs/MS2130S.md#ms2131s).
 - **Current scope:** Uncompressed YUY2 and hardware-encoded MJPEG output (stock's 11 sizes from `640×480` to `1920×1080` plus `640×360`/`384×216`/`320×240`, at 10 to 60 fps plus `720p120`, and `2560×1440` at 15 to 60 fps, scaling HDMI inputs from `640×480` up to `3840×2160@30`) and 48 kHz 16-bit stereo PCM audio (32 and 44.1 kHz HDMI audio is resampled to 48 kHz by the hardware ASRC at the correct pitch, but with audible-quality limits (~−35 dBc images); 88.2 and 96 kHz go through the resampler too, at lower quality than 48 kHz; 176.4/192 kHz is not supported, and the EDIDs only advertise 32/44.1/48 kHz). Idle power gating is in (132 → 100 mA idle); further improvements are planned — see [ROADMAP.md](ROADMAP.md).
 
 ## Toolchain
@@ -233,6 +233,7 @@ If a write is interrupted, the card has no header page and starts the ROM loader
 
 ## Repository Layout
 - `src/main.c` — Safe-boot initialization order and non-blocking USB + HDMI poll loop
+- `src/board.h` — What each board has (HDMI OUT, audio codec)
 - `src/hw.c` / `.h` — Shared hardware helpers: register sequences from tables, PLL start-up, waits
 - `src/spi_flash.c` / `.h` — Hardware SPI NOR flash controller (`SFR 0xC7`–`0xCA`, `P2.2`)
 - `src/dwc3.c` / `.h` — Synopsys DWC3 USB 3.0/2.0 core driver & async `DEPENDXFER` state machine
@@ -246,8 +247,8 @@ If a write is interrupted, the card has no header page and starts the ROM loader
 - `src/genlock.c` — Output VSYNC locked to the input, first copy of 30 fps games, two-speed read, latency switch
 - `src/video_int.h` — What these five share
 - `src/video_common.c` / `.h` — What they share with the MS2130S driver `src/video_s.c`: test pattern and blank, JPEG tables
-- `src/video_s.c`, `src/flash_update.c` / `.h`, `src/restart.c` / `.h`, `src/watchdog.h` — MS2130S only: its video driver, trial boot and firmware update, restart and watchdog ([docs/MS2130S.md](docs/MS2130S.md))
-- `src/hdmitx.c` / `.h`, `src/codec.c` / `.h` — MS2131 only: HDMI output with the monitor's EDID, audio codec of the 3.5 mm jacks
+- `src/video_s.c`, `src/flash_update.c` / `.h`, `src/restart.c` / `.h`, `src/watchdog.h` — MS2130S and MS2131S only: its video driver, trial boot and firmware update, restart and watchdog ([docs/MS2130S.md](docs/MS2130S.md))
+- `src/hdmitx.c` / `.h`, `src/codec.c` / `.h` — MS2131 and MS2131S only: HDMI output with the monitor's EDID, audio codec of the 3.5 mm jacks
 - `src/nosig.c` / `.h` — Pre-rendered DWC3 SRAM **`NO SIGNAL`** / **`OUT OF RANGE`** screen (YUY2 rows and composed MJPEG) with animated live indicator & clean EOF handover to hardware DMA
 - `tools/nosig_jpeg.py` — Byte-exact reference model of the MJPEG `NO SIGNAL` encoder (`python3 tools/nosig_jpeg.py 1920 1080 0 out.jpg [1]`, `1` = OUT OF RANGE)
 - `src/audio.c` / `.h` — HDMI RX audio extraction, ACR sample-rate detection, `0xF84x` hardware ASRC & `0xF10x` Isoch IN audio packetizer

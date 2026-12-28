@@ -21,8 +21,10 @@
 #include "settings.h"
 #include "edid.h"
 #include "reload.h"
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
 #include "hdmitx.h"
+#endif
+#ifdef HAS_CODEC
 #include "codec.h"
 #endif
 #include "fw_version.h" /* generated into build/ by tools/gen_version.py */
@@ -105,6 +107,7 @@ __bit hid_reload_now;
                                         * bit 5 = USB capture (neither = both); bit 6 = their audio too. Read back:
                                         * what is blanked now, and bit 7 = this chip has an HDMI OUT */
 #define HID_CFG_FAST_USB        0x0Cu  /* 1 = 320 MHz USB bus clock for 2560x1440 YUY2 with low latency, 0 = 250; from the next stream start */
+#define HID_CFG_LINE_IN         0x0Du  /* MS2131S with a codec: 1 = line-in jack mixed into the USB audio */
 #define HID_CFG_SAVED           0x80u
 #define HID_CFG_RESET_SAVED     0xFEu  /* set: clear every saved default; value = settings store state */
 
@@ -325,6 +328,9 @@ static void hid_resp_head(void) {
 
 static uint8_t read_sfr_by_addr(uint8_t addr) {
     switch (addr) {
+#ifdef BOARD_MS2131S
+        case 0x80: return P0;     /* the mic jack */
+#endif
         case 0xA0: return P2;
         case 0xB0: return P3;
         case 0xC7: return SPI_CTRL2;
@@ -351,7 +357,7 @@ static void write_sfr_by_addr(uint8_t addr, uint8_t val) {
 #define HID_BLANK_OUT       0x10u
 #define HID_BLANK_CAPTURE   0x20u
 #define HID_BLANK_MUTE      0x40u
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
 #define HID_BLANK_HAS_OUT   0x80u
 #else
 #define HID_BLANK_HAS_OUT   0x00u
@@ -363,12 +369,12 @@ static void hid_set_blank(uint8_t v) {
     uint8_t cap, mute;
 
     if (colour > 5u) colour = 1u;
-#ifndef BOARD_MS2131
+#ifndef HAS_HDMI_OUT
     /* No HDMI OUT here. Asked for that side alone, nothing changes: what is blanked stays blanked */
     if (colour && (v & (HID_BLANK_OUT | HID_BLANK_CAPTURE)) == HID_BLANK_OUT) return;
 #endif
     if (!(v & (HID_BLANK_OUT | HID_BLANK_CAPTURE))) v |= HID_BLANK_OUT | HID_BLANK_CAPTURE;
-#ifndef BOARD_MS2131
+#ifndef HAS_HDMI_OUT
     v &= (uint8_t)~HID_BLANK_OUT;
 #endif
     if (colour == 0u || !(v & (HID_BLANK_OUT | HID_BLANK_CAPTURE))) v = 0u;
@@ -377,7 +383,7 @@ static void hid_set_blank(uint8_t v) {
     mute = (hid_blank & HID_BLANK_MUTE) ? 1u : 0u;
     video_set_blank(cap);
     audio_set_blank_mute((cap && mute) ? ((hid_blank & HID_BLANK_OUT) ? 2u : 1u) : 0u);
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
     hdmitx_set_blank((hid_blank & HID_BLANK_OUT) ? colour : 0u, mute);
 #endif
 }
@@ -385,7 +391,11 @@ static void hid_set_blank(uint8_t v) {
 /* The settings field of each saved default, indexed by the live key; SETTINGS_UNSET = no such key on this board */
 static const __code uint8_t saved_field[] = {
 #ifdef BOARD_MS2130S
-    SETTINGS_UNSET, SETTINGS_UNSET, SETTING_PILLARBOX, SETTING_FORCE_USB2, SETTING_HPD_ON_STREAM
+    SETTINGS_UNSET, SETTINGS_UNSET, SETTING_PILLARBOX, SETTING_FORCE_USB2, SETTING_HPD_ON_STREAM,
+#ifdef BOARD_MS2131S
+    SETTINGS_UNSET, SETTINGS_UNSET, SETTING_HDR, SETTING_OUT_LEVEL, SETTINGS_UNSET, SETTINGS_UNSET, SETTINGS_UNSET,
+    SETTINGS_UNSET, SETTING_LINE_IN
+#endif
 #else
     SETTINGS_UNSET, SETTING_LOW_LATENCY, SETTING_PILLARBOX, SETTING_FORCE_USB2, SETTING_HPD_ON_STREAM,
     SETTING_FIT, SETTING_FIRST_COPY,
@@ -454,17 +464,24 @@ static void hid_handle_config(uint8_t key, uint8_t set, uint8_t val) {
             if (set) hid_set_blank(val);
             hid_resp_buf[2] = hid_blank | HID_BLANK_HAS_OUT;
             return;
-#ifdef BOARD_MS2131
+#ifdef HAS_CODEC
         case HID_CFG_OUT_LEVEL:
             if (set) codec_set_out_level(val);
             hid_resp_buf[2] = codec_get_out_level();
             hid_resp_buf[3] = codec_dbg_present;
             return;
 #endif
+#ifdef BOARD_MS2131S
+        case HID_CFG_LINE_IN:
+            if (set) codec_set_line_in(val);
+            hid_resp_buf[2] = codec_get_line_in();
+            hid_resp_buf[3] = codec_dbg_present;
+            return;
+#endif
         case HID_CFG_FORCE_USB2:
             hid_resp_buf[2] = dwc3_forced_hs;
             return;
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
         case HID_CFG_HDR:
             if (set) hdmitx_set_hdr(val);
             hid_resp_buf[2] = hdmitx_get_hdr();

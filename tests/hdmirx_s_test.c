@@ -56,6 +56,7 @@ static struct { uint16_t clk, w, h, htot; uint8_t cd; } src;
 static uint16_t phy[256];
 static int phy_dead, phy_ops, bad_eq_mask, always_errors, no_timing, hcount;
 static unsigned last_addr;
+static int gcp_gone;              /* a core reset forgets the last General Control Packet: this many polls without one */
 
 static uint32_t get32(unsigned a) { return regs[a] | regs[a+1] << 8 | regs[a+2] << 16 | (uint32_t)regs[a+3] << 24; }
 static void put32(unsigned a, uint32_t v) { for (int i = 0; i < 4; i++) regs[a+i] = (uint8_t)(v >> (8 * i)); }
@@ -79,6 +80,7 @@ static void hardware(void) {
         }
         put32(HDMI_PHY_I2C_OP, 0);
     }
+    if (last_addr == HDMI_CORE_SW_RST + 3) { gcp_gone = 2; regs[HDMI_STS + 3] &= 0x0F; }
     last_addr = 0;
 }
 
@@ -108,7 +110,8 @@ static void settle(void) {
     live = on && (regs[HDMI_VIDEO_CTRL + 3] & 0x30) == 0x10 && !phy_dead && !no_timing
         && phy[0x32] == (src.clk > 34125 ? 0x4445 : 0x4444);
     put32(HDMI_MD_STS, live ? 0x7F07 : 0);
-    put32(HDMI_STS, 0x0F000040u | (uint32_t)(live ? src.cd : 0) << 28);
+    put32(HDMI_STS, 0x0F000040u | (uint32_t)(live && !gcp_gone ? src.cd : 0) << 28);
+    if (gcp_gone) gcp_gone--;
     if (live) { /* otherwise the old size stays readable, as on the card */
         put32(0xE14C, (uint32_t)src.htot << 16);
         put32(HDMI_MD_HACT_PX, src.w);
@@ -291,6 +294,7 @@ static void test_deep_colour(void) {
     run(10);
     expect_size(1920, 1080);
     CHECK(hdmirx_get_bpc() == 12 && phy[3] == 0x140 && hdmirx_get_input_htot() == 2200);
+    int n = hdmi_dbg_acquires; run(60); CHECK(hdmi_dbg_acquires == n && hdmirx_is_locked());   /* and stays */
     source(25318, 1920, 1080, 2200, 0); run(10);
     expect_size(1920, 1080);
     CHECK(hdmirx_get_bpc() == 8 && phy[3] == 0x100);
@@ -357,6 +361,7 @@ static void test_edid(void) {
 
 static unsigned trial_calls;
 uint8_t usb_hid_is_configured(void) { return 1; }
+void usb_hid_retry_tick(void) {}
 void restart_tick(void) { }
 void flash_trial_tick(uint8_t configured) { CHECK(configured == 1); trial_calls++; }
 

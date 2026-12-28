@@ -10,6 +10,7 @@ __sfr  __at(0x82) DPL;
 __sfr  __at(0x83) DPH;
 __sfr  __at(0x88) TCON;
 __sbit __at(0x8C) TR0;      /* TCON.4 Timer0 run */
+__sfr  __at(0x80) P0;
 __sfr  __at(0xA0) P2;
 __sbit __at(0xA0) P2_0;
 __sbit __at(0xA2) SPI_CS;   /* P2.2 = external SPI NOR flash CS# (active low) */

@@ -154,7 +154,7 @@ uint8_t edid_apply(uint8_t flags) {
     return res;
 }
 
-#ifdef BOARD_MS2131
+#ifdef HAS_HDMI_OUT
 void edid_apply_monitor(const __xdata uint8_t *src) {
     if (edid_dbg_src == EDID_SRC_UPLOADED || edid_dbg_src == EDID_SRC_SAVED) return;
     hdmirx_set_edid(src);
