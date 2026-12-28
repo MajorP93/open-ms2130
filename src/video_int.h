@@ -74,7 +74,7 @@ extern __xdata match_in_t match_in;
 extern __xdata uint8_t  match_f006;
 extern __xdata uint16_t match_htot, match_vtot;
 extern __xdata uint8_t  match_n;
-extern __xdata uint8_t  match_gl;           /* 1 = the genlock may run with this timing (<= 1080p) */
+extern __xdata uint8_t  match_gl;           /* 1 = the genlock may run with this timing (<= 1080p, 2560x1440 at 50/60) */
 extern __xdata uint8_t  match_cad;          /* m: m output frames in m + 1 input periods, 0 = whole periods */
 extern __data  uint32_t match_tmp;          /* scratch */
 extern __xdata uint32_t match_num;

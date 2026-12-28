@@ -433,7 +433,7 @@ static void test_first_correction(void) {
 }
 
 /* 2560x1440 at 60 fps makes up only 31 lines (0.35 ms) per frame. A frame that is over a quarter period late and
- * lost over 1 ms since the one before gives an input frame up: one long frame to the next target. The 12th
+ * lost over 2 ms since the one before gives an input frame up: one long frame to the next target. The 12th
  * of those without a break means that the host can't take this rate: that frame gets 4095 lines, and
  * video_leave_60() is asked for */
 static void test_slips(void) {
@@ -733,12 +733,21 @@ static void test_search_results(void) {
     par_trip = 0; par_dbg_adj = 0; par_dbg_mot = 1000;
     par_eval();
     CHECK(par_dbg_other == 8u && !par_dbg_second && !par_dbg_still);
-    /* where the line is: up to a sixteenth of the motion is a second copy, one more is not */
+    /* where the line is: up to a sixteenth of the motion and the noise of a source is a second copy, one more is not */
     search_counts_reset();
-    search_result(62, 1000);
+    search_result(102, 1000);
     CHECK(par_dbg_second == 1u && !par_dbg_other);
-    search_result(63, 1000);
+    search_result(103, 1000);
     CHECK(par_dbg_second == 1u && par_dbg_other == 1u && !par_slide);
+    /* with little motion the noise could be 60 fps content (a quarter of 319 is 79, of 160 it is 40): no result */
+    search_counts_reset();
+    search_result(60, 320);
+    CHECK(par_dbg_second == 1u && !par_dbg_still);
+    search_counts_reset();
+    search_result(59, 319); search_result(20, 319); search_result(40, 160);
+    CHECK(par_dbg_still == 3u && !par_dbg_second && !par_dbg_other);
+    search_result(19, 319); search_result(60, 319);
+    CHECK(par_dbg_still == 3u && par_dbg_second == 1u && par_dbg_other == 1u);
     /* 2560x1440: the same period in its longer lines */
     defaults_big(&M_1440P30_OF_60); in = &IN_1440P60;
     par_reset();
@@ -748,6 +757,95 @@ static void test_search_results(void) {
     for (i = 0; i < 5; i++) search_result(0, 1000);
     CHECK(par_dbg_slides == 1u && near(par_slide * out_line(), gl_p, gl_p / 100.0));
     par_reset(); rd_dbg_ok = 0;
+}
+
+/* Two output frames in a row have been compared */
+static void frames_differ_by(uint16_t sad) {
+    par_trip = 0; par_dbg_mot = sad;
+    par_eval();
+}
+static void moving_frames(unsigned n) { while (n--) frames_differ_by(1000); }
+
+/* A 30 fps game, unlike film, moves for more than PAR_QUIET compared frames without a repeat. From then on one
+ * second copy is enough after a picture that was held too long, two without that sign */
+static void test_search_game(void) {
+    unsigned noise, i;
+    defaults(&M_1080P30_OF_60); in = &IN_1080P60;
+    for (noise = 0; noise <= 40u; noise += 40u) {           /* the source may change a repeated picture a bit */
+        par_reset(); gl_setup(); search_counts_reset();
+        moving_frames(11);
+        CHECK(!par_rep);
+        frames_differ_by((uint16_t)noise);
+        CHECK(par_rep == 1u && !par_slide);
+        par_dbg_hints = 0; par_soon = 0;
+        par_next_frame(0);
+        CHECK(par_soon && par_dbg_hints == 1u);
+        search_result((uint16_t)noise, 1000);
+        CHECK(par_dbg_slides == 1u && par_slide);
+        par_slide = 0;
+        /* that was for this hint only */
+        search_result(0, 1000);
+        CHECK(par_dbg_slides == 1u && par_dbg_wrong == 1u);
+    }
+    /* it counts at once, also soon after another one */
+    par_reset(); gl_setup();
+    par_hold = 200; par_hold_len = 240;
+    moving_frames(11); frames_differ_by(0);
+    par_next_frame(0);
+    CHECK(par_soon && !par_rep);
+    /* a first copy after the hint (the picture was held for four refreshes): nothing to do, and film's count again */
+    search_counts_reset();
+    search_result(1000, 1000);
+    CHECK(!par_slide && par_need == 5u);
+    /* no hint: two */
+    par_reset(); gl_setup(); search_counts_reset();
+    moving_frames(11);
+    search_result(0, 1000);
+    CHECK(!par_slide);
+    search_result(0, 1000);
+    CHECK(par_dbg_slides == 1u && par_slide);
+    /* one moving frame too few: could be film */
+    par_reset(); gl_setup(); search_counts_reset();
+    moving_frames(10); frames_differ_by(0);
+    par_next_frame(0);
+    search_result(0, 1000);
+    CHECK(par_dbg_second == 1u && !par_slide);
+    /* hitches in a group: three count, however close. Film after a game gets no more than those either */
+    par_reset(); gl_setup(); search_counts_reset();
+    moving_frames(11);
+    for (i = 1; i <= 6u; i++) {
+        frames_differ_by(0);
+        par_next_frame(0);
+        search_result(0, 1000);
+        CHECK(par_dbg_slides == (i <= 3u ? i : 3u));
+        par_slide = 0;
+        search_result(1000, 1000);
+        moving_frames(4);
+    }
+    moving_frames(7);
+    CHECK(par_trust == 3u);
+    par_reset();
+}
+
+/* Film in 60 Hz: 24 fps repeats every 5th output frame, 25 fps every 6th. Search frames, `gap` output frames apart, hide the
+ * comparisons of two frames each. Whatever they hide, it must never look like a game */
+static void test_search_film(void) {
+    static const uint8_t gaps[] = { 4, 8, 16, 32, 64, 128 };        /* par_dbg_fast, par_dbg_ival */
+    unsigned period, g, shift, n;
+    defaults(&M_1080P30_OF_60); in = &IN_1080P60;
+    for (period = 5; period <= 6u; period++) {
+        for (g = 0; g < sizeof(gaps); g++) {
+            for (shift = 0; shift < period * gaps[g]; shift++) {
+                par_reset(); gl_setup();
+                for (n = shift; n < shift + 600u; n++) {
+                    if ((n + shift / period) % gaps[g] < 2u) continue;
+                    frames_differ_by((n % period) ? 1000 : 0);
+                    CHECK(!par_trust && par_need == 5u);
+                }
+            }
+        }
+    }
+    par_reset();
 }
 
 /* The slide takes all the blanking a frame can lose, whatever the phase says meanwhile: one frame up to 1080p
@@ -1255,6 +1353,8 @@ int main(void) {
     test_latency_values();
     test_first_copy_setting();
     test_search_results();
+    test_search_game();
+    test_search_film();
     test_slide();
     test_search_spacing();
     test_two_speed_read();

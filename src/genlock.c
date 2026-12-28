@@ -134,7 +134,7 @@ static void gl_arm(uint16_t vtot) {
  *   - compare a line at the bottom (par_place): PROBE (frame N + 1) with the next frame (N + 2), which are
  *     consecutive input frames. Equal although the picture moves (previous frame against next
  *     frame, N - 2 and N + 2) = N + 1 and N + 2 are a pair, so we take second copies;
- *   - after par_dbg_need of those in a row (film, A A A B B, gives at most three), slide the read one input period earlier, all
+ *   - after par_need of those in a row (film, A A A B B, gives at most three), slide the read one input period earlier, all
  *     the blanking per frame (~14 frames at 2560x1440, one up to 1080p). The frame being overtaken is the same picture, so
  *     this shows no tear and loses no frame (one longer frame would drop a game frame).
  * On the first copy N + 1 is the same picture as N, so probing can't be seen. With 60 fps
@@ -152,9 +152,17 @@ static void gl_arm(uint16_t vtot) {
 #define PAR_BASE   1u
 #define PAR_PROBE  2u
 __xdata uint8_t  par_dbg_on = 1u;             /* 0 = keep whichever copy the lock-in found (HID_CFG_FIRST_COPY) */
-__xdata uint8_t  par_dbg_need = 5u;           /* second-copy results in a row before a slide */
-__xdata uint8_t  par_dbg_hneed = 4u;          /* the same after a first hint (below). With 3, film slid in 6
-                                               * of 40 stream starts, with 4 in 2 */
+__xdata uint8_t  par_dbg_need = 5u;           /* second-copy results in a row before a slide, if it may be film */
+/*
+ * Film shows every 5th output frame twice (24 fps; 25 fps: every 6th), and search frames can't hide all of
+ * those repeats: at most 7 (9) compared frames in a row move. After PAR_QUIET of them it is a game, and fewer
+ * results are enough: PAR_NEED_GAME, or one after a picture that was held too long (a game that missed a refresh: it
+ * is back on the first copy 4 frames later. With 4 results that took 16..24 frames, 0.7 s with every hitch).
+ * That goes for the next PAR_TRUST repeats, because hitches come in groups. If film follows, it ends there
+ */
+#define PAR_QUIET       10u
+#define PAR_NEED_GAME   2u
+#define PAR_TRUST       3u
 /*
  * When to probe. A probe frame is late, and unless we are on the first copy its bottom lines are
  * newer than the rest, so it only pays if the copy can have changed:
@@ -177,13 +185,18 @@ __xdata uint8_t  par_dbg_max = 128u;          /* most frames between probes: 16,
 #define PAR_HOLD_MIN    16u                   /* frames until the next hint counts, doubled up to ... */
 #define PAR_HOLD_MAX    240u
 __xdata uint16_t par_dbg_min = 96u;           /* least SAD that counts as motion */
+/* A source may change a repeated picture by single levels (temporal dithering): +-1 on half of the pixels is a SAD
+ * of ~31. That much more is still the same picture if the motion is at least PAR_CLEAR, where 60 fps content differs
+ * by more. With less motion it can't be told */
+#define PAR_NOISE       40u
+#define PAR_CLEAR       320u
 __xdata uint16_t par_dbg_adj;            /* last SAD, N + 1 against N + 2 */
 __xdata uint16_t par_dbg_mot;            /* last SAD, N - 2 against N + 2 */
 __xdata uint8_t  par_dbg_wrong;          /* second-copy results in a row */
 __xdata uint8_t  par_dbg_probes;         /* probes started (wrap-around) */
 __xdata uint8_t  par_dbg_second;         /* results: second copy (wrap-around) */
 __xdata uint8_t  par_dbg_other;          /* results: first copy or 60 fps content */
-__xdata uint8_t  par_dbg_still;          /* results: no motion in the line */
+__xdata uint8_t  par_dbg_still;          /* results: too little motion in the line */
 __xdata uint8_t  par_dbg_slides;         /* slides to the first copy (wrap-around) */
 __xdata uint8_t  par_dbg_missed;         /* frames whose end was seen too late to read the line */
 __xdata uint8_t  par_dbg_ok;             /* 1 = the input timing allows probing */
@@ -207,7 +220,9 @@ static __bit par_found;  /* the second copy was found without a hint */
 static __xdata uint8_t  par_rep;              /* 1 = a frame was repeated */
 static __xdata uint8_t  par_hold;             /* frames until a hint counts again */
 static __xdata uint8_t  par_hold_len;         /* the last par_hold */
-static __xdata uint8_t  par_need;             /* par_dbg_need or par_dbg_hneed */
+static __xdata uint8_t  par_need;             /* second-copy results a slide takes now */
+static __xdata uint8_t  par_quiet;            /* compared frames that moved since the last repeated or still one */
+static __xdata uint8_t  par_trust;            /* > 0: no film, for that many repeats */
 /* What rd_poll() has to do in this frame (N = the input frame it shows) */
 #define RD_NONE       0u
 #define RD_RUNS       1u                      /* two speeds: N is running */
@@ -243,6 +258,8 @@ static void par_reset(void) {
     par_cap_ok = 0u;
     par_found = 0u;
     par_need = par_dbg_need;
+    par_quiet = 0u;
+    par_trust = 0u;
     par_rep = 0u;
     par_hold = 0u;
     par_hold_len = PAR_HOLD_MIN;
@@ -322,23 +339,51 @@ static void par_sample(void) __naked {
 }
 #endif
 
+/* Do two frames that differ by `sad` show the same picture, when the picture moves by `mot`? */
+#define PAR_DIFFERENT   0u
+#define PAR_SAME        1u
+#define PAR_UNCLEAR     2u
+static uint8_t par_same(uint16_t sad, uint16_t mot) {
+    uint16_t most = mot >> 4;                /* 60 fps motion gives at least about a quarter: one frame step against four */
+    if (sad <= most) return PAR_SAME;
+    if (sad > most + PAR_NOISE) return PAR_DIFFERENT;
+    return (mot >= PAR_CLEAR) ? PAR_SAME : PAR_UNCLEAR;
+}
+
 /* A comparison is complete */
 static void par_eval(void) {
+    uint8_t same;
     if (!par_trip) {
-        /* Two output frames in a row: the same picture again, after motion? */
-        if (par_last >= par_dbg_min && par_dbg_mot <= (par_last >> 4)) par_rep = 1u;
+        /* Two output frames in a row: the same picture again, after motion? Unclear will do: it only starts a search */
+        if (par_last >= par_dbg_min && par_same(par_dbg_mot, par_last) != PAR_DIFFERENT) {
+            par_rep = 1u;
+            if (par_trust) {
+                par_trust--;
+                par_need = 1u;
+                par_hold = 0u;               /* this hint counts at once */
+                par_hold_len = PAR_HOLD_MIN;
+            }
+            par_quiet = 0u;
+        } else if (par_dbg_mot < par_dbg_min) {
+            par_quiet = 0u;
+        } else if (par_quiet < PAR_QUIET) {
+            par_quiet++;
+        } else {
+            par_trust = PAR_TRUST;
+        }
         par_last = par_dbg_mot;
         return;
     }
     par_last = par_dbg_mot >> 1;                 /* over two output frames */
-    if (par_dbg_mot < par_dbg_min) {
+    same = par_same(par_dbg_adj, par_dbg_mot);
+    if (par_dbg_mot < par_dbg_min || same == PAR_UNCLEAR) {
         par_dbg_still++;
         if (!par_dbg_wrong) par_soon = 0u;
-    } else if (par_dbg_adj <= (par_dbg_mot >> 4)) {
-        /* 60 fps motion gives at least about a quarter: one frame step against four */
+    } else if (same) {
         par_dbg_second++;
         if (!par_soon) par_found = 1u;
         par_soon = 1u;
+        if (par_trust && par_need > PAR_NEED_GAME) par_need = PAR_NEED_GAME;
         if (++par_dbg_wrong >= par_need) {
             par_dbg_wrong = 0u;
             par_need = par_dbg_need;
@@ -380,6 +425,12 @@ static void par_poll(void) {
     }
     par_cmp += 4u;
     if (par_cmp >= PAR_N) par_eval();
+}
+
+/* No sample of the frame in the current slot */
+static void par_skip(void) {
+    par_cls[par_i] = PAR_NONE;
+    par_due = 0u;
 }
 
 /* Read the line of the frame in the current slot. It stays there from the end of the read until ~0.4 ms
@@ -424,8 +475,7 @@ static void par_next_frame(uint8_t late) {
         if (!late && par_cls[par_i] == PAR_PROBE) {
             par_grab();
         } else {
-            par_cls[par_i] = PAR_NONE;
-            par_due = 0u;
+            par_skip();
             par_dbg_missed++;
         }
     }
@@ -438,7 +488,6 @@ static void par_next_frame(uint8_t late) {
         par_rep = 0u;
         par_soon = 1u;
         par_dbg_hints++;
-        if (par_hold_len == PAR_HOLD_MIN) par_need = par_dbg_hneed;
         par_hold = par_hold_len;
         par_hold_len = (par_hold_len >= PAR_HOLD_MAX >> 1) ? PAR_HOLD_MAX : par_hold_len << 1;
     } else {
@@ -689,8 +738,7 @@ static void rd_go_back(void) {
 static void rd_probe(void) {
     rd_state = RD_NONE;
     if (gl_now - gl_t_out - par_t > 128u) {  /* > 0.25 ms late (a long main loop pass): no probe */
-        par_cls[par_i] = PAR_NONE;
-        par_due = 0u;
+        par_skip();
         return;
     }
     XREG(REG_PCLK_DIV) = par_div;
@@ -1140,15 +1188,12 @@ void video_genlock_poll(void) {
         gl_dbg_out_ev++;
         if (rd_state == RD_FAST) rd_dbg_late++;
         if (rd_state == RD_PROBE_SLOW) gl_catch = 1u;   /* a probe ends PAR_LATE late: catch up at once */
-        /* With match_cad it is about the frame after the next, and after a switch to 30 fps (gl_first) it goes on */
-        if (rd_state != RD_HELD || !(match_cad || gl_first)) {
-            if (!match_cad || rd_state != RD_HOLD) rd_restore();
-        }
+        /* A hold goes on with match_cad (it is about the frame after the next) and after a switch to 30 fps (gl_first) */
+        if (!(rd_state == RD_HELD && gl_first) && !(rd_state >= RD_HOLD && match_cad)) rd_restore();
         if (low_next) {
             /* First, and enough for one pass: serve USB before the next one */
             rd_restore();
-            par_cls[par_i] = PAR_NONE;
-            par_due = 0u;
+            par_skip();
             gl_t_out = gl_now;
             video_low_apply(low_next & 1u);
             gl_dbg_corr = 0;
