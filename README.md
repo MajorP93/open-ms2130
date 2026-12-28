@@ -254,6 +254,7 @@ If a write is interrupted, the card has no header page and starts the ROM loader
 - `tools/open_ms2130_ctl.c` — Host telemetry CLI (`make ctl`: libusb-1.0 on Linux, the Windows HID driver on Windows)
 - `tools/host_common.h` — What the control tool and the flash tool share
 - `tools/pack_fw.py` — Packs Intel HEX into MS2130 `3C C3` flash image and verifies checksums
+- `AGENTS.md` — Entry point for coding agents, points to the coding guidelines
 - `docs/registers.md` — Hardware-verified MS2130 register map and architecture notes
 - `docs/COLOUR.md` — Exact RGB → YCbCr pipeline (measured per code, for LUTs), HDR behaviour, ambilight/HyperHDR and splitter notes
 - `docs/DEVELOPMENT.md` — Contributor workflow: [coding guidelines](docs/DEVELOPMENT.md#coding-guidelines) (also for coding agents), building, safe flashing, live HID register debugging, and V4L2/FFmpeg/ALSA verification recipes
