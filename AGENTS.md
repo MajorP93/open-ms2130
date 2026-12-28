@@ -14,4 +14,4 @@ The rules that are missed most easily:
 - Never put a serial number or flash UID into an issue, a pull request or a commit. `open-ms2130-ctl` prints them: cut them out of pasted output.
 - Say what you did not test, above all on which boards.
 
-Registers and the HID protocol: `docs/registers.md`. MS2130S: `docs/MS2130S.md`. File list: `README.md`.
+Registers and the HID protocol: `docs/registers.md`. MS2130S and MS2131S: `docs/MS2130S.md`. File list: `README.md`.
