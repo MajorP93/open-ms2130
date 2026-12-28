@@ -500,6 +500,27 @@ static const __code regop_t video_init_table[] = {
     REG_END
 };
 
+/* The packetizer stamps the headers with half the USB bus clock (usb_dbg_pll1_n), measured with uvcvideo's metadata.
+ * The host asks before the stream starts, or while another mode runs: so nothing here may stay changed */
+static const __code uint32_t header_hz[3] = { 125333333uL, 160000000uL, 154666667uL };
+
+uint32_t video_header_clock(uint16_t width, uint32_t frame_interval_100ns, uint8_t is_mjpeg) {
+    uint16_t w = match_in.w;
+    uint32_t ival = cur_ival;
+    uint8_t mj = cur_is_mjpeg, sd = sd_level, usb = usb_level, r;
+    match_in.w = width;
+    cur_ival = frame_interval_100ns;
+    cur_is_mjpeg = is_mjpeg;
+    video_want_fast(width);
+    r = usb_level;
+    match_in.w = w;
+    cur_ival = ival;
+    cur_is_mjpeg = mj;
+    sd_level = sd;
+    usb_level = usb;
+    return header_hz[r];
+}
+
 void video_clock_init(void) {
     uint8_t i;
     for (i = 0u; i < sizeof(sdram_dbg_cal); i++) ((__xdata uint8_t *)sdram_dbg_cal)[i] = 0xFFu;   /* not tested */

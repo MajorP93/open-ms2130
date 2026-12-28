@@ -148,6 +148,9 @@ extern __xdata uint8_t  vid_dbg_layout;
 #define video_get_fast_usb()   (usb_turbo)
 #define video_get_usb_clock()  (vid_dbg_pwr_gated ? 0u : usb_level)    /* now */
 
+/* Rate of the clock in the UVC payload headers of a stream in this mode, Hz */
+uint32_t video_header_clock(uint16_t width, uint32_t frame_interval_100ns, uint8_t is_mjpeg);
+
 #define video_is_gated()       (vid_dbg_pwr_gated)  /* 1 while the idle power gating has the pipeline off */
 #endif
 
