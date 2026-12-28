@@ -987,7 +987,7 @@ int main(int argc, char **argv) {
         if (!(outf = create_new(out))) { perror(out); return 1; }
         fclose(outf);
         outf = NULL;
-        remove(out);
+        if (remove(out)) { perror(out); return 1; }     /* else the read would be for nothing: the name is taken now */
     }
     if (usb_init()) {
         fprintf(stderr, "libusb does not start\n");
