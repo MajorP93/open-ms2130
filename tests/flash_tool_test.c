@@ -495,6 +495,35 @@ int main(void) {
         CHECK(run(NULL, NULL) == 0 && WRITTEN() && !memcmp(sim_flash + SERIAL_ADDR, sn, 8));
         CHECK(sim_flash[SERIAL_ADDR - 1] == 0xFF && sim_flash[SERIAL_ADDR + 8] == 0xFF);
     }
+    /* A stock firmware's erase takes the serial number, and it is in no image: its page goes first,
+       so a break right after it, or anywhere later, leaves it for the second try to keep */
+    for (int at = 1; at <= 101; at += 100) {
+        static const uint8_t sn[8] = { 3, 1, 4, 1, 5, 9, 2, 6 };
+        make_image(0x2131, 0, 0xD0A2);
+        make_card(VID, 0x2131, 0);
+        sim_keep = 0;
+        memcpy(sim_flash + SERIAL_ADDR, sn, 8);
+        sim_break = at;
+        CHECK(run(NULL, NULL) == 1 && sim_flash[0] == 0xFF && !memcmp(sim_flash + SERIAL_ADDR, sn, 8));
+        if (at == 1) CHECK(sim_last_page == (int)(SERIAL_ADDR / PAGE));
+        sim_break = 0;
+        CHECK(run(NULL, NULL) == 0 && !memcmp(sim_flash, file, file_len) && !memcmp(sim_flash + SERIAL_ADDR, sn, 8));
+        CHECK(sim_last_page == 0);  /* the header still goes last */
+    }
+    {   /* and no page is written twice or left out for it */
+        static const uint8_t sn[8] = { 3, 1, 4, 1, 5, 9, 2, 6 };
+        int want = 1;
+        make_image(0x2131, 0, 0xD0A2);
+        for (unsigned p = 0; p < pages_of(file_len); p++) {
+            int blank = 1;
+            for (unsigned i = 0; i < PAGE && p * PAGE + i < file_len; i++) if (file[p * PAGE + i] != 0xFF) blank = 0;
+            want += !blank;
+        }
+        make_card(VID, 0x2131, 0);
+        sim_keep = 0;
+        memcpy(sim_flash + SERIAL_ADDR, sn, 8);
+        CHECK(run(NULL, NULL) == 0 && WRITTEN() && sim_writes == want && !memcmp(sim_flash + SERIAL_ADDR, sn, 8));
+    }
     /* A donor backup must not replace the destination serial or shorten verification. */
     for (int fast = 0; fast < 2; fast++) for (int keep = 0; keep < 2; keep++) {
         static const uint8_t sn[8] = { 9, 8, 7, 6, 5, 4, 3, 2 };
