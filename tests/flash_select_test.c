@@ -22,9 +22,11 @@ static struct libusb_interface_descriptor sim_if = { .bInterfaceClass = LIBUSB_C
 static struct libusb_interface sim_ifs = { &sim_if, 1 };
 static struct libusb_config_descriptor sim_cfg = { .bNumInterfaces = 1, .interface = &sim_ifs };
 static int sim_config(libusb_device *d, struct libusb_config_descriptor **c) { (void)d; *c = &sim_cfg; return 0; }
+static int sim_list_error;
 static ssize_t sim_list(libusb_context *c, libusb_device ***l) {
     static libusb_device *list[5];
     (void)c;
+    if (sim_list_error) return LIBUSB_ERROR_IO;
     for (int i = 0; i < ndevs; i++) list[i] = (libusb_device *)&devs[i];
     list[ndevs] = NULL;
     *l = list;
@@ -131,6 +133,11 @@ int main(void) {
     int r;
     report = fdopen(dup(1), "w");
     if (!report) return 1;
+
+    /* a listing that fails is not "no card" */
+    sim_list_error = 1;
+    r = try_open(NULL); CHECK(r == -1 && SAID("Cannot list USB devices") && !SAID("No matching")); done();
+    sim_list_error = 0;
 
     /* one card, with and without a serial number, with and without -s */
     a = add(0x2131, "AAAA");

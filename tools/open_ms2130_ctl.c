@@ -1810,7 +1810,10 @@ static int write_file(const char *path, const uint8_t *buf, size_t n) {
         if (f) fclose(f);
         return 3;
     }
-    fclose(f);
+    if (fclose(f) != 0) {       /* the last bytes are only written here: a full disk */
+        fprintf(stderr, "Cannot write %s\n", path);
+        return 3;
+    }
     return 0;
 }
 

@@ -405,6 +405,7 @@ static void test_edid_arguments(void) {
     snprintf(line, sizeof line, "edid get %s more", name);
     CHECK(run(line) == 1 && n_sent == 0);
     /* The forms of the usage text */
+    if (access("/dev/full", W_OK) == 0) CHECK(run("edid export 1080p /dev/full") == 1);     /* a full disk is a failure */
     CHECK(run("edid set 1080p") == 0 && count(0, 0xA3, 0x03) == 1 && last(0xA3, 0x03)[2] == 0);
     CHECK(run("edid set 1080p --save") == 0 && count(0, 0xA3, 0x03) == 1 && last(0xA3, 0x03)[2] == EDID_APPLY_SAVE);
     CHECK(run("edid") == 0 && run("edid info") == 0 && count(0, 0xA3, 0x01) + count(0, 0xA3, 0x03) == 0);

@@ -460,6 +460,10 @@ static int open_card(const char *serial) {
     libusb_device_handle *found = NULL;
     int count = 0, unsure = 0;
     ssize_t n = libusb_get_device_list(NULL, &list);
+    if (n < 0) {
+        fprintf(stderr, "Cannot list USB devices: %s\n", usb_strerror((int)n));
+        return -1;
+    }
     for (ssize_t i = 0; i < n; i++) {
         struct libusb_device_descriptor dd;
         libusb_device_handle *h;
@@ -490,7 +494,7 @@ static int open_card(const char *serial) {
         memcpy(card_sn, sn, sizeof card_sn);
         iface = find_hid(list[i]);
     }
-    if (n >= 0) libusb_free_device_list(list, 1);
+    libusb_free_device_list(list, 1);
     if (unsure) {
         fprintf(stderr, "So it is not certain which card would be used. Nothing was opened.\n"
                         "Unplug the other cards or replug this one.\n");
