@@ -562,15 +562,22 @@ static int page_blank(const uint8_t *p) {
 static unsigned pages_of(unsigned len) { return (len + PAGE - 1u) / PAGE; }
 
 /* The page to write as the n-th of all. The header goes last, so that a replug after a break starts the ROM loader and
- * not half an image. An MS2130S wants the pages in order and does this by itself. */
-static unsigned nth_page(unsigned n, unsigned pages) { return card.s ? n - 1u : n % pages; }
+ * not half an image. An MS2130S wants the pages in order and does this by itself.
+ * first = a page to write before the others, 0 = none: the one with an MS2131's serial number, which is in no file */
+static unsigned nth_page(unsigned n, unsigned pages, unsigned first) {
+    if (card.s) return n - 1u;
+    if (!first || first >= pages) return n % pages;
+    if (n == 1u) return first;
+    n -= n <= first;
+    return n % pages;
+}
 
 static int fast_write(uint8_t *img, unsigned len, uint16_t pid) {
     unsigned pages = pages_of(len);
     int r = vendor(DIR_OUT, REQ_BEGIN, pid, NULL, 0, ERASE_TIMEOUT);
     if (r < 0) return fail("Starting the update", r);
     for (unsigned n = 1; n <= pages; n++) {
-        unsigned p = nth_page(n, pages);
+        unsigned p = nth_page(n, pages, 0);
         if (card.s || !page_blank(img + p * PAGE)) {
             r = vendor(DIR_OUT, REQ_WRITE, (uint16_t)p, img + p * PAGE, PAGE, TIMEOUT);
             if (r != (int)PAGE) {
@@ -673,13 +680,15 @@ static int hid_wait_erased(void) {
     return -1;
 }
 
-static int hid_write(uint8_t *img, unsigned len) {
+/* first: see nth_page(). The stock firmware's erase takes the serial number too, so a break before
+ * its page would lose it: the next run finds none to keep */
+static int hid_write(uint8_t *img, unsigned len, unsigned first) {
     unsigned pages = pages_of(len);
     int r = hid_set((uint8_t[8]){ OP_FLASH_ERASE }, ERASE_TIMEOUT);
     if (r) return fail("Erasing", r);
     if (hid_wait_erased()) return -1;
     for (unsigned n = 1; n <= pages; n++) {
-        unsigned p = nth_page(n, pages);
+        unsigned p = nth_page(n, pages, first);
         if (!card.s && page_blank(img + p * PAGE)) continue;
         r = hid_page_cmd(OP_FLASH_WRITE, p);
         for (unsigned off = 0; !r && off < PAGE; off += 6) {
@@ -806,7 +815,15 @@ static int keep_serial(struct image *m, int fast) {
     unsigned off = SERIAL_ADDR % PAGE;
 
     if (read_page(SERIAL_ADDR / PAGE, p, fast)) return -1;
-    for (unsigned i = 0; i < 8; i++) if (p[off + i] > 9) return 0;
+    for (unsigned i = 0; i < 8; i++) if (p[off + i] > 9) {
+        /* A break after a stock firmware's erase leaves that. Only a backup of this card has the number then */
+        int in_file = m->len >= SERIAL_ADDR + 8;
+        for (unsigned k = 0; in_file && k < 8; k++) if (m->d[SERIAL_ADDR + k] > 9) in_file = 0;
+        fprintf(stderr, in_file ? "This card has no serial number in its flash. Writing the one in the file.\n"
+                                : "This card has no serial number in its flash, so there is none to keep.\n"
+                                  "If it had one, writing your backup of this card puts it back.\n");
+        return 0;
+    }
     if (image_len(m->d, m->len, m->s) > SERIAL_ADDR) {
         fprintf(stderr, "REFUSED: the firmware overlaps the card's serial number\n");
         return -1;
@@ -979,7 +996,7 @@ int main(int argc, char **argv) {
     len = !out ? img.len : card.s ? S_IMAGE_LEN : FLASH_LEN;
 
     t0 = now();
-    if (!out && !verify_only && (fast ? fast_write(img.d, len, target->pid) : hid_write(img.d, len))) {
+    if (!out && !verify_only && (fast ? fast_write(img.d, len, target->pid) : hid_write(img.d, len, target->pid == PID_MS2131 ? SERIAL_ADDR / PAGE : 0))) {
         fprintf(stderr, "The card may have no valid image now. Leave it plugged in and run this again.\n");
         goto done;
     }
