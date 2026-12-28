@@ -790,6 +790,12 @@ uint16_t hdmirx_get_input_htot(void) {
     return hdmirx_dc_to_px((uint16_t)(dwc_hdmi_read32(HDMI_MD_HTOT - 2u) >> 16));
 }
 
+#ifndef BOARD_MS2130S
+uint8_t hdmirx_is_interlaced(void) {
+    return ((uint8_t)dwc_hdmi_read32(HDMI_MD_STS) & HDMI_MD_STS_ILACE) ? 1u : 0u;
+}
+#endif
+
 uint16_t hdmirx_get_input_vtot(void) {
     return XREG16(HDMI_MD_VTL);
 }

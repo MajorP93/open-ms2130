@@ -143,7 +143,7 @@ static uint16_t fit_axis(uint32_t num, uint16_t den, uint16_t out) {
 
 static uint8_t video_calc_geometry(uint16_t out_w, uint16_t out_h) {
     uint8_t st = VID_IN_LIVE;
-    uint16_t in_htot, budget, pix_mhz;
+    uint16_t in_htot, budget, pix_mhz, pic_h;
 
     usb_hid_drain();                         /* ~2 ms of divisions */
 
@@ -163,15 +163,19 @@ static uint8_t video_calc_geometry(uint16_t out_w, uint16_t out_h) {
         else if (hdmirx_input_unsupported())  st = VID_IN_OOR_SIZE;
         goto done;
     }
+    /* The shape of the picture. An interlaced input comes as fields (1080i: 1920x540), and each is shown as a frame of
+     * the full height */
+    pic_h = g_in_h;
+    if (hdmirx_is_interlaced()) pic_h <<= 1;
     g_top_left = aspect_native;
-    if (aspect_native && g_in_w <= out_w && g_in_h <= out_h) {
+    if (aspect_native && g_in_w <= out_w && pic_h <= out_h) {
         g_disp_w = g_in_w;                   /* native: 1:1, no scaler; larger inputs are fitted below */
-        g_disp_h = g_in_h;
+        g_disp_h = pic_h;
     } else if (aspect_pillarbox) {
-        /* The input is narrower or wider than the output if in_w / in_h is less or more than out_w / out_h */
+        /* The input is narrower or wider than the output if in_w / pic_h is less or more than out_w / out_h */
         g_lr  = (uint32_t)g_in_w * out_h;
-        g_tmp = (uint32_t)out_w * g_in_h;
-        if (g_lr < g_tmp)      g_disp_w = fit_axis(g_lr, g_in_h, out_w);    /* pillarbox: 4:3 inside 16:9 */
+        g_tmp = (uint32_t)out_w * pic_h;
+        if (g_lr < g_tmp)      g_disp_w = fit_axis(g_lr, pic_h, out_w);     /* pillarbox: 4:3 inside 16:9 */
         else if (g_lr > g_tmp) g_disp_h = fit_axis(g_tmp, g_in_w, out_h);   /* letterbox: 16:9 inside 4:3 */
     }
     g_mem_w = (g_in_w < g_disp_w) ? g_in_w : g_disp_w;
