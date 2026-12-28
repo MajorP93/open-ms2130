@@ -966,6 +966,7 @@ int main(int argc, char **argv) {
     const char *serial = NULL, *out = NULL;
     const struct board *forced = NULL, *target;
     int verify_only = 0, compat = 0, no_start = 0, opt, r = -1, fast;
+    FILE *outf = NULL;
     unsigned len;
     double t0, t1;
 
@@ -980,7 +981,13 @@ int main(int argc, char **argv) {
     }
     if (argc - optind != (out ? 0 : 1) || (out && verify_only)) { usage(); return 2; }
     if (!out && load_image(argv[optind], &img)) return 1;
-    if (usb_init()) { fprintf(stderr, "libusb does not start\n"); return 1; }
+    /* Before the read, which takes up to a minute: a name that is taken or a folder that can't be written to */
+    if (out && !(outf = create_new(out))) { perror(out); return 1; }
+    if (usb_init()) {
+        fprintf(stderr, "libusb does not start\n");
+        if (outf) { fclose(outf); remove(out); }
+        return 1;
+    }
     if (open_card(serial)) goto done;
 
     target = card.board;
@@ -1011,10 +1018,10 @@ int main(int argc, char **argv) {
             fprintf(stderr, "The flash reads as empty (FF everywhere), so this would not be a backup. Nothing was saved.\n");
             goto done;
         }
-        FILE *f = create_new(out);
-        if (!f) { perror(out); goto done; }
-        size_t n = fwrite(got, 1, len, f);
-        if (fclose(f) || n != len) { perror(out); goto done; }
+        size_t n = fwrite(got, 1, len, outf);
+        int bad = fclose(outf);
+        outf = NULL;
+        if (bad || n != len) { perror(out); remove(out); goto done; }
         printf("Saved %u bytes to %s (%s)\n", len, out, image_len(got, len, card.s) ? "valid image" : "not a bootable image");
         r = 0;
     } else {
@@ -1034,6 +1041,7 @@ int main(int argc, char **argv) {
         else printf("DIFFERENT at 0x%05x: flash %02x, image %02x\n", i, got[i], img.d[i]);
     }
 done:
+    if (outf) { fclose(outf); remove(out); }    /* nothing was saved: leave no empty file in the way of the next try */
     close_card();
     return r ? 1 : 0;
 }

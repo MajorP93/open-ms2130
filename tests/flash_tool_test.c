@@ -14,6 +14,7 @@
 
 static uint16_t sim_vid, sim_pid, sim_board;    /* sim_board = what a fast card's firmware is made for */
 static int sim_fast, sim_break, sim_erases, sim_writes, sim_last_page;
+static int sim_reads;    /* pages read from the flash */
 static uint8_t sim_flash[0x20000], page_buf[256];
 static unsigned page_no, page_pos;
 static int sim_keep, sim_busy, sim_early;
@@ -77,7 +78,7 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
                 sim_erase();
                 return 0;
             case 2: { int r = sim_program(value, d); return r ? r : len; }
-            case 3: memcpy(d, sim_flash + value * 256, len); return len;
+            case 3: sim_reads++; memcpy(d, sim_flash + value * 256, len); return len;
             case 4: memcpy(d, "OF\1\2\0\0\0\0", 8); return 8;
         }
         return LIBUSB_ERROR_PIPE;
@@ -131,6 +132,7 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
         page_pos = 0;
         if (d[0] == 0xF7) {
             if (page_no == 255 && sim_busy && !--sim_busy) sim_flash[0xFFFF] = 0xFF;
+            sim_reads++;
             memcpy(page_buf, sim_flash + page_no * 256, 256);
             if (!(sim_pins & 0x10)) memset(page_buf, 0xFF, 256);
         }
@@ -293,7 +295,7 @@ static void make_image(uint16_t pid, int s, unsigned code_len) {
 static void make_card(uint16_t vid, uint16_t pid, int fast) {
     sim_vid = vid; sim_pid = sim_board = pid; sim_fast = fast;
     sim_keep = sim_busy = sim_early = sim_lazy = sim_old = 0;
-    sim_break = sim_erases = sim_writes = 0;
+    sim_break = sim_erases = sim_writes = sim_reads = 0;
     sim_proto = sim_build = sim_reload_result = 0;
     sim_reloads = sim_armed = sim_away = sim_silent = sim_away_lists = sim_roms = sim_stale = sim_twin = 0;
     sim_back = BACK_FW;
@@ -345,6 +347,7 @@ static int run(const char *board, const char *flag) {
 
 static uint8_t backup_data[S_IMAGE_LEN + 1];
 static size_t backup_len;
+static int backup_file;     /* a file is there afterwards, even an empty one */
 
 /* -r to a file that is not there yet; backup_len = 0 when none was made */
 static int backup(void) {
@@ -358,7 +361,9 @@ static int backup(void) {
     sim_lists = 0;
     int r = flash_main(3, argv);
     backup_len = 0;
+    backup_file = 0;
     if ((f = fopen(name, "rb"))) {
+        backup_file = 1;
         backup_len = fread(backup_data, 1, sizeof backup_data, f);
         fclose(f);
     }
@@ -447,7 +452,7 @@ int main(void) {
     for (int im = 0; im < 4; im++) {                            /* no backup of an empty flash */
         make_card(VID, pids[im], 0);
         memset(sim_flash, 0xFF, sizeof sim_flash);
-        CHECK(backup() == 1 && !backup_len && UNTOUCHED());
+        CHECK(backup() == 1 && !backup_file && UNTOUCHED());
     }
 
     /* an MS2131 that got MS2130 firmware: back with -b, which its firmware would refuse */
@@ -687,12 +692,21 @@ int main(void) {
     sim_old = 1;
     CHECK(run(NULL, NULL) == 1 && UNTOUCHED());
     CHECK(run(NULL, "-v") == 1 && UNTOUCHED());
-    CHECK(backup() == 1 && !backup_len);
+    CHECK(backup() == 1 && !backup_file);
     /* a backup comes out whole, and never goes over an existing file */
     make_card(VID, 0x2131, 1);
     CHECK(backup() == 0 && backup_len == FLASH_LEN && !memcmp(backup_data, sim_flash, FLASH_LEN));
     optind = 1;
+    sim_reads = 0;
     CHECK(flash_main(3, (char *[]){ (char *)"flash", (char *)"-r", name }) == 1);
+    CHECK(!sim_reads);          /* refused before the read, not after it */
+    {   /* and the file that was there is as it was */
+        FILE *f = fopen(name, "rb");
+        static uint8_t again[FLASH_LEN + 1];
+        size_t n = f ? fread(again, 1, sizeof again, f) : 0;
+        if (f) fclose(f);
+        CHECK(n == FLASH_LEN && !memcmp(again, backup_data, FLASH_LEN));
+    }
     CHECK(!sim_bad_reports && !sim_vendor_reqs);
 #else
     CHECK(sim_vendor_reqs);
