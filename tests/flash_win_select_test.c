@@ -375,7 +375,7 @@ static uint16_t rc_pid = 0x2131;
 static struct sim_dev *add_reload_card(const wchar_t *serial) {
     rc = add(RC_PATH, VID, rc_pid, serial);
     rc->mf = L"open-ms2130";
-    rc->product = rc_pid == 0x2131 ? L"MS2131 Capture" : L"open-ms2130";
+    rc->product = rc_pid == 0x2131 ? L"MS2131 Capture" : L"MS2130 Capture";
     rc_serial = serial;
     rc_proto = 19; rc_build = 0x06;
     rc_gone_err = ERROR_DEVICE_NOT_CONNECTED;
@@ -674,7 +674,7 @@ static void restart_tests(void) {
         rc_gone_err = errs[e];
         rc_silent = silent;
         CHECK(try_open(NULL) == 0 && card_open_fw && !strcmp(card_sn, "20250001"));
-        CHECK(SAID(rc_pid == 0x2131 ? "MS2131: open-ms2130 MS2131 Capture" : "MS2130: open-ms2130 open-ms2130"));
+        CHECK(SAID(rc_pid == 0x2131 ? "MS2131: open-ms2130 MS2131 Capture" : "MS2130: open-ms2130 MS2130 Capture"));
         CHECK(RESTARTED(try_start(1), 3));
         CHECK(rc_ios == 2 + 2 + silent + 1);    /* status, command, the waiting, one error: nothing after it */
         CHECK(sent_len == 9 && sent_id == 1);
