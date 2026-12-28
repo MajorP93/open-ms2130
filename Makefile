@@ -271,6 +271,8 @@ test: $(wildcard tests/*_test.c) tests/nosig_check.py tests/pack_fw_test.py tool
 	$(B)/video_clock_test
 	$(TEST_CC) -UBOARD_MS2131 tests/video_clock_test.c -o $(B)/video_clock_test_ms2130
 	$(B)/video_clock_test_ms2130
+	$(TEST_CC) -Wno-sign-compare -Wno-int-to-pointer-cast $(LINK_REACHED) tests/video_timing_test.c -o $(B)/video_timing_test
+	$(B)/video_timing_test
 	$(TEST_CC) -Wno-sign-compare -Wno-pointer-to-int-cast tests/genlock_test.c -o $(B)/genlock_test
 	$(B)/genlock_test
 	$(PYTHON) tests/pack_fw_test.py
@@ -282,7 +284,7 @@ GENERATED = raw/* outline.stamp *.rel *.asm *.lst *.rst *.sym open_ms2130.ihx op
             ctl_win_test.exe hdmitx_test codec_test audio_clock_test flash_tool_test spi_flash_test flash_update_test restart_test hdmirx_s_test video_s_test audio_s_test nosig_test nosig_s_test nosig_frames/* \
             open-ms2130-flash open-ms2130-flash.exe settings_test audio_clock_test_ms2130 usb_hid_test usb_hid_test_ms2130 usb_hid_s_test uvc_test uvc_s_test \
             flash_tool_hid_test flash_select_test flash_win_select_test ctl_test \
-            settings_test_ms2130 dwc3_test video_clock_test video_clock_test_ms2130 genlock_test
+            settings_test_ms2130 dwc3_test video_clock_test video_clock_test_ms2130 video_timing_test genlock_test
 clean:
 	rm -f $(foreach dir,build build-ms2131 build-ms2130s,$(addprefix $(dir)/,$(GENERATED)))
 

@@ -494,10 +494,8 @@ void video_compute_matched_timing(void) {
     match_gl = 0u;
     match_tmp = match_in.treq;
     if (match_in.tin != 0uL) {
-        if (match_in.is_120hz) {
-            match_tmp = match_in.tin;
-            if (match_in.tin >= 350000uL) match_tmp >>= 1;
-            else match_n = 1u;
+        if (match_in.is_120hz && match_in.tin >= 350000uL) {     /* below ~69 Hz: every frame twice */
+            match_tmp = match_in.tin >> 1;
         } else if (match_in.tin + match_in.tin / 10uL >= match_in.treq) {
             match_tmp = match_in.tin;
             match_n = 1u;
