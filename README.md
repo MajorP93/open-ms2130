@@ -266,7 +266,7 @@ The commands are the same as on Linux. `list` shows each stick's serial number, 
 On Windows, CLI processes take turns using the same stick. `watch` releases it between updates and skips a refresh if the device is busy. If another HID tool keeps interrupting commands, pause its polling and try again. If a change could not be confirmed, check the current setting or `edid info` before repeating it. Close other HID clients, including `watch`, before running `flashread`, which needs exclusive access.
 
 ### `open-ms2130-flash` on Windows
-> **Tried on one machine so far**: Windows 11 with MS2131 cards (backup, verify and write with open-ms2130 or the stock firmware on the card, and a write through the ROM loader) and an MS2130 stick with open-ms2130. Not tried: an MS2130 with stock firmware or in its ROM loader, and the MS2130S. Please report how it goes.
+> **Tried on one machine so far**: Windows 11 with MS2131 cards (backup, verify and write with open-ms2130 or the stock firmware on the card, and a write through the ROM loader) and an MS2130 stick with open-ms2130. Not tried: an MS2130 with stock firmware or in its ROM loader, and the MS2130S and MS2131S. Please report how it goes.
 
 The flasher also builds as one static `open-ms2130-flash.exe` that uses the Windows HID driver, like the control CLI: no libusb, no Zadig, no driver change.
 ```bash
