@@ -648,6 +648,11 @@ void dwc3_disconnect(void) {
     dwc3_reg_write(DWC3_DCTL, (dwc3_reg_read(DWC3_DCTL) & ~DWC3_DCTL_RUN_STOP) | DWC3_DCTL_CSFTRST);
     delay_ms(200u);
 }
+
+void dwc3_leave(void) {
+    dwc3_disconnect();
+    for (uint8_t n = 5u; n; n--) delay_ms(200u);
+}
 #endif
 
 void dwc3_core_init(void) {

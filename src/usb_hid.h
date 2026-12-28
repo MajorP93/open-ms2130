@@ -14,6 +14,7 @@ void usb_hid_drain_start_audio(void);
 void usb_hid_drain_long(void);
 uint8_t usb_hid_audio_alt(void);
 uint8_t usb_hid_is_configured(void);
+void usb_hid_retry_tick(void);                 /* ~10 Hz */
 uint8_t usb_hid_is_superspeed(void); /* 1 = SuperSpeed link, 0 = High-Speed */
 
 /* EP0 IN data stage builder (used by uvc_put_config): bytes past wLength are dropped */

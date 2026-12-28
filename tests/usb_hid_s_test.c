@@ -54,6 +54,8 @@ volatile __xdata uint8_t wd_ticks[2];
 __xdata uint8_t restart_due, spi_flash_error, trial_dbg_state = TRIAL_DONE;
 static unsigned stops, gos, rom_gos, reloads, restart_val;
 void dwc3_stop(void) { stops++; }
+static int leaves;
+void dwc3_leave(void) { leaves++; }
 void restart_go(void) { gos++; restart_due = 0; }
 void restart_go_rom(void) { rom_gos++; }
 void restart_reload(void) { reloads++; }
@@ -197,7 +199,11 @@ static void test_restart(void) {
     CHECK(!stops && !gos);
     ep0_state = EP0_SETUP;
     usb_hid_poll();
-    CHECK(stops == 1 && gos == 1 && !rom_gos);
+    CHECK(stops == 1 && gos == 1 && !rom_gos && !leaves);
+    restart_due = RESTART_DUE_ROM;              /* a reload stays off the bus for longer first */
+    usb_hid_poll();
+    CHECK(rom_gos == 1 && leaves == 1);
+    restart_due = 0;
 }
 
 /* The drains keep what means something, in order, and drop the endpoints that only wait */
@@ -231,12 +237,38 @@ static void test_drain(void) {
     CHECK(!waiting && evq_n == EVQ_LEN && usb_dbg_evq_lost == 2);
 }
 
+/* A host that found the card but doesn't configure it: connect anew, three times */
+static void test_retry(void) {
+    unsigned i;
+    start();
+    leaves = 0; usb_dbg_retries = usb_dbg_retry_all = 0;
+    host_seen = 0;
+    for (i = 0; i < 1000; i++) usb_hid_retry_tick();        /* no host */
+    CHECK(!leaves);
+    for (unsigned k = 1; k <= 5; k++) {
+        host_seen = 1;
+        for (i = 0; i < RETRY_TICKS - 1u; i++) usb_hid_retry_tick();
+        CHECK(leaves == (int)(k > 4 ? 3 : k - 1));
+        usb_hid_retry_tick();
+        CHECK(leaves == (int)(k > 3 ? 3 : k));
+    }
+    host_seen = 1; usb_config_val = 1;                      /* it worked: the count starts over */
+    usb_hid_retry_tick();
+    CHECK(!usb_dbg_retries && usb_dbg_retry_all == 3);
+    for (i = 0; i < 1000; i++) usb_hid_retry_tick();
+    CHECK(leaves == 3);
+    usb_config_val = 0;
+    for (i = 0; i < RETRY_TICKS; i++) usb_hid_retry_tick();
+    CHECK(leaves == 4 && !usb_config_val);
+}
+
 int main(void) {
     test_begin();
     test_write();
     test_bus_reset();
     test_hid();
     test_restart();
+    test_retry();
     test_drain();
     printf("usb_hid MS2130S requests, bus reset, drains: ok\n");
     return 0;

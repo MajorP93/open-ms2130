@@ -226,6 +226,9 @@ uint8_t usb_hid_is_superspeed(void) {
     return usb_is_ss;
 }
 static __xdata uint8_t usb_config_val;
+#ifdef BOARD_MS2130S
+static __xdata uint8_t host_seen = 0u;   /* a link came up since the start or the last retry (usb_hid_retry_tick) */
+#endif
 static __xdata uint8_t audio_alt;
 #ifdef BOARD_MS2130S
 static __xdata uint8_t ep5_wants_start;    /* usb_hid_drain() took an XFERNOTREADY of the audio endpoint */
@@ -1495,6 +1498,9 @@ static void handle_dwc3_event(uint32_t ev) {
             usb_bus_reset();
         } else if (ev_type == DWC3_DEVT_CONNECTDONE) {
             uint16_t mps;
+#ifdef BOARD_MS2130S
+            host_seen = 1u;
+#endif
             usb_is_ss = (((uint8_t)dwc3_reg_read(DWC3_DSTS) & 0x07u) == DWC3_DSTS_SUPERSPEED) ? 1u : 0u;
             mps = usb_is_ss ? 512u : 64u;
             dwc3_ep0_cfg(0, mps, 1);
@@ -1630,6 +1636,31 @@ uint8_t usb_hid_is_configured(void) {
 }
 
 /*
+ * A host that has found the card but hasn't configured it after 8 s has given up, or gets no answers:
+ * connect anew, which used to take a replug. Three times at most, for a host that never configures it.
+ */
+#define RETRY_TICKS 80u
+#define RETRY_MAX   3u
+__xdata uint8_t usb_dbg_retries = 0u;           /* new connections since the card was last configured */
+__xdata uint8_t usb_dbg_retry_all = 0u;         /* ... since the start */
+static __xdata uint8_t retry_ticks = 0u;
+
+void usb_hid_retry_tick(void) {                 /* ~10 Hz */
+    if (usb_config_val) {
+        retry_ticks = 0u;
+        usb_dbg_retries = 0u;
+        return;
+    }
+    if (!host_seen || usb_dbg_retries >= RETRY_MAX || ++retry_ticks < RETRY_TICKS) return;
+    retry_ticks = 0u;
+    host_seen = 0u;
+    usb_dbg_retries++;
+    usb_dbg_retry_all++;
+    dwc3_leave();
+    usb_hid_init();
+}
+
+/*
  * The controller's event buffer holds 64 events. A video start keeps the main loop busy for
  * more than 100 ms, and meanwhile two endpoints can add events about once a millisecond: audio
  * without a transfer, and video whose transfer waits for its first payload. Blocking waits
@@ -1744,8 +1775,14 @@ void usb_hid_poll(void) {
     }
     /* "restart" or a reload, between two requests, so that none is cut off */
     if (restart_due && ep0_state == EP0_SETUP) {
+        if (restart_due == RESTART_DUE_ROM) {
+            /* Off the bus for more than a second in all. The host sometimes takes the loss of the link for a
+             * broken one and resets it for up to 0.8 s: if the new firmware is back by then, it goes on
+             * with the old address and state, and twice nothing got it working again. */
+            dwc3_leave();
+            restart_go_rom();
+        }
         dwc3_stop();
-        if (restart_due == RESTART_DUE_ROM) restart_go_rom();
         restart_go();
     }
     in_usb_poll = 0u;

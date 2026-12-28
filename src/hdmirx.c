@@ -1056,6 +1056,7 @@ void hdmirx_poll(void) {
     switch (hdmi_poll_step) {
     case 1u:
         flash_trial_tick(usb_hid_is_configured());
+        usb_hid_retry_tick();
         restart_tick();
         hdmirx_s_poll();
         break;
