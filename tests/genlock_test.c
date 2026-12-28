@@ -433,7 +433,7 @@ static void test_first_correction(void) {
 }
 
 /* 2560x1440 at 60 fps makes up only 31 lines (0.35 ms) per frame. A frame that is over a quarter period late and
- * lost over 1 ms since the one before gives an input frame up: one long frame to the next target. The 12th
+ * lost over 2 ms since the one before gives an input frame up: one long frame to the next target. The 12th
  * of those without a break means that the host can't take this rate: that frame gets 4095 lines, and
  * video_leave_60() is asked for */
 static void test_slips(void) {

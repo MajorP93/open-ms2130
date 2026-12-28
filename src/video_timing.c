@@ -69,7 +69,7 @@ __xdata uint8_t  match_n;         /* output period = n input periods (0 = not lo
 __xdata uint8_t  gl_dbg_small = 1u;
 __xdata uint8_t  match_cad;       /* m: m output frames in m + 1 input periods (60 Hz -> 50 fps: 5), see gl_cadence */
 static __xdata uint8_t  match_k;         /* vtot holds k read-out periods: a slow output read at full speed */
-__xdata uint8_t  match_gl;        /* 1 = the genlock may run with this timing (<= 1080p) */
+__xdata uint8_t  match_gl;        /* 1 = the genlock may run with this timing (<= 1080p, 2560x1440 at 50/60) */
 #define GL_ROOM      6u                  /* spare blank lines the genlock needs to shorten a frame */
 /* > 1080p outputs: output pixel clock divider (3 = 120 MHz) and htot (>= width + 76). 2636
  * leaves 1.2 ms per frame for the read to start after the write (MS2131 tests: 2593 gave

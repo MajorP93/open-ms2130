@@ -427,6 +427,12 @@ static void par_poll(void) {
     if (par_cmp >= PAR_N) par_eval();
 }
 
+/* No sample of the frame in the current slot */
+static void par_skip(void) {
+    par_cls[par_i] = PAR_NONE;
+    par_due = 0u;
+}
+
 /* Read the line of the frame in the current slot. It stays there from the end of the read until ~0.4 ms
  * (at 240 MHz) after the next output VSYNC: 20 blank lines, the other half, then up to this line */
 static void par_grab(void) {
@@ -469,8 +475,7 @@ static void par_next_frame(uint8_t late) {
         if (!late && par_cls[par_i] == PAR_PROBE) {
             par_grab();
         } else {
-            par_cls[par_i] = PAR_NONE;
-            par_due = 0u;
+            par_skip();
             par_dbg_missed++;
         }
     }
@@ -733,8 +738,7 @@ static void rd_go_back(void) {
 static void rd_probe(void) {
     rd_state = RD_NONE;
     if (gl_now - gl_t_out - par_t > 128u) {  /* > 0.25 ms late (a long main loop pass): no probe */
-        par_cls[par_i] = PAR_NONE;
-        par_due = 0u;
+        par_skip();
         return;
     }
     XREG(REG_PCLK_DIV) = par_div;
@@ -1184,15 +1188,12 @@ void video_genlock_poll(void) {
         gl_dbg_out_ev++;
         if (rd_state == RD_FAST) rd_dbg_late++;
         if (rd_state == RD_PROBE_SLOW) gl_catch = 1u;   /* a probe ends PAR_LATE late: catch up at once */
-        /* With match_cad it is about the frame after the next, and after a switch to 30 fps (gl_first) it goes on */
-        if (rd_state != RD_HELD || !(match_cad || gl_first)) {
-            if (!match_cad || rd_state != RD_HOLD) rd_restore();
-        }
+        /* A hold goes on with match_cad (it is about the frame after the next) and after a switch to 30 fps (gl_first) */
+        if (!(rd_state == RD_HELD && gl_first) && !(rd_state >= RD_HOLD && match_cad)) rd_restore();
         if (low_next) {
             /* First, and enough for one pass: serve USB before the next one */
             rd_restore();
-            par_cls[par_i] = PAR_NONE;
-            par_due = 0u;
+            par_skip();
             gl_t_out = gl_now;
             video_low_apply(low_next & 1u);
             gl_dbg_corr = 0;
