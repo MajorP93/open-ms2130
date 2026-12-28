@@ -125,7 +125,7 @@ static const __code char str_product[] = "MS2130S Capture";
 #elif defined(BOARD_MS2131)
 static const __code char str_product[] = "MS2131 Capture"; /* many programs show it after the manufacturer's */
 #else
-#define str_product str_manufacturer
+static const __code char str_product[] = "MS2130 Capture";
 #endif
 
 static __xdata uint8_t uvc_ctrl_buf[UVC_PROBE_LEN];
