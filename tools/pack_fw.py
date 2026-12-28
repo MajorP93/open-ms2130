@@ -25,6 +25,9 @@ def parse_ihex(text: str) -> bytes:
         if not line.startswith(":"):
             raise ValueError(f"Invalid Intel HEX at line {line_no}")
         b = bytes.fromhex(line[1:])
+        # The length byte must agree with the line, or the checksum byte would be taken as code
+        if len(b) < 5 or len(b) != b[0] + 5:
+            raise ValueError(f"Intel HEX record length error at line {line_no}")
         if (sum(b) & 0xFF) != 0:
             raise ValueError(f"Intel HEX checksum error at line {line_no}")
         length = b[0]
@@ -44,6 +47,12 @@ def parse_ihex(text: str) -> bytes:
             break
         elif rec_type == 0x04 and length == 2:
             ext_base = ((data[0] << 8) | data[1]) << 16
+        elif rec_type not in (0x03, 0x05):
+            # 3 and 5 only name a start address. Anything else (2: a segment base) would move the data
+            # after it; SDCC writes none of them
+            raise ValueError(f"Intel HEX line {line_no}: record type {rec_type:02X} is not supported")
+    else:
+        raise ValueError("Intel HEX file has no end record (cut short?)")
     out = bytearray([0xFF] * max_addr)
     for addr, val in mem.items():
         out[addr] = val
