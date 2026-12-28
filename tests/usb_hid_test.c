@@ -3,6 +3,7 @@
  * event buffer that fails the test when an event that isn't there is read or acknowledged.
  * Also, from src/hid_cmd.c, the blank setting and the reload command (HID_OP_RELOAD) against a simulated flash, the latency bits of
  * status page 4, the clocks of page 9, the layout of page 18 and the settings keys (HID_OP_CONFIG).
+ * And the shortest data stage that ep0_receive() takes for each kind of request.
  * Only what these tests reach has a stand-in (LINK_REACHED in the Makefile). */
 #define TEST_SFRS
 #define TEST_REG_ARRAY
@@ -32,10 +33,18 @@ void audio_stream_stop(void) {}
 void dwc3_ep_bulk_in_reset_state(void) {}
 void dwc3_ep_isoch_in_reset_state(void) {}
 void dwc3_set_address(uint8_t addr) { CHECK(addr == 0); }
+static unsigned data_trbs, data_trb_len;     /* data stages from the host that were started */
 void dwc3_ep0_start_trb(uint8_t ep, uint16_t addr, uint16_t len, uint32_t type) {
+    if (ep == 0 && addr == DWC3_DMA_EP0_DATA && type == DWC3_TRBCTL_CONTROL_DATA) {
+        data_trbs++; data_trb_len = len;
+        return;
+    }
     CHECK(ep == 0 && addr == DWC3_DMA_EP0_SETUP && len == 8 && type == DWC3_TRBCTL_CONTROL_SETUP);
 }
 uint8_t spi_flash_read_uid(__xdata uint8_t *uid) { (void)uid; return 0; }
+static unsigned stalls;
+void dwc3_ep0_stall(void) { stalls++; }
+uint8_t uvc_pu_known(uint8_t cs) { (void)cs; return 1; }
 
 /* --- events: EP 7 XFERNOTREADY is what the drains remove, the others mean something and carry a number --- */
 #define NOISE     ((uint32_t)((DWC3_EP_BULK_IN_PHYS << 1) | (DWC3_DEPEVT_XFERNOTREADY << 6)) | 0x12340000uL)
@@ -477,6 +486,73 @@ static void test_config_keys(void) {
     CHECK(hid_resp_buf[3] == 0u && store_sets == 0u);
 }
 
+/* --- data stages from the host (ep0_receive()): none is started for fewer bytes than the request acts on --- */
+static uint8_t receive(uint8_t out, unsigned wlength) {
+    uint8_t r;
+    ep0_setup[6] = (uint8_t)wlength; ep0_setup[7] = (uint8_t)(wlength >> 8);
+    data_trbs = 0;
+    ep0_state = EP0_SETUP;
+    ep0_pending_out = OUT_NONE;
+    r = ep0_receive(out);
+    if (r) CHECK(data_trbs == 1u && ep0_state == EP0_DATA_OUT && ep0_pending_out == out);
+    else CHECK(data_trbs == 0u && ep0_state == EP0_SETUP && ep0_pending_out == OUT_NONE);  /* the caller stalls */
+    return r;
+}
+static void test_short_data(void) {
+    /* the fewest bytes each kind reads from the buffer the data stage fills, which every transfer shares */
+    static const struct { uint8_t out; unsigned min; } k[] = {
+        { OUT_NONE, 1u },           /* SET_SEL, the sample rate: not used, but a stage of no bytes never comes */
+        { OUT_HID_SET, 8u },        /* a report without its ID */
+        { OUT_UVC_PROBE, 26u },     /* the UVC 1.0 length: hosts that know no more send that */
+        { OUT_UVC_COMMIT, 26u },
+        { OUT_UVC_PU, 2u },
+        { OUT_UAC_MUTE, 1u },
+        { OUT_UAC_VOLUME, 2u },
+        { OUT_FLASH_PAGE, 1u },     /* its caller takes one length only */
+    };
+    unsigned i, len;
+    start();
+    usb_is_ss = 1u;
+    for (i = 0; i < sizeof k / sizeof k[0]; i++) {
+        for (len = 0; len < k[i].min; len++) CHECK(!receive(k[i].out, len));
+        CHECK(receive(k[i].out, k[i].min) && receive(k[i].out, k[i].min + 1u));
+        CHECK(receive(k[i].out, 0x0100u) && receive(k[i].out, 0xFF00u));    /* the high byte counts too */
+    }
+    /* what hosts send: HID 8 or 9 (with the report ID), probe and commit 26 (UVC 1.0), 34 (1.1) or 48 (1.5) */
+    CHECK(receive(OUT_HID_SET, 9u) && receive(OUT_UVC_PROBE, 34u) && receive(OUT_UVC_COMMIT, 48u));
+    /* the transfer is a whole packet whatever the length */
+    CHECK(receive(OUT_HID_SET, 8u) && data_trb_len == 512u);
+    usb_is_ss = 0u;
+    CHECK(receive(OUT_HID_SET, 8u) && data_trb_len == 64u && receive(OUT_FLASH_PAGE, 256u) && data_trb_len == 256u);
+}
+/* The same through the requests: each one that has a data stage from the host stalls below its length */
+static void test_short_requests(void) {
+    static const struct { uint8_t setup[6]; uint8_t out, min; } q[] = {
+        { { 0x00, USB_REQ_SET_SEL, 0, 0, 0, 0 }, OUT_NONE, 1u },
+        { { 0x21, HID_REQ_SET_REPORT, HID_REPORT_ID, 0x03, USB_IF_HID, 0 }, OUT_HID_SET, 8u },
+        { { 0x21, UVC_SET_CUR, 0, UVC_VS_PROBE_CONTROL, USB_IF_UVC_VS, 0 }, OUT_UVC_PROBE, 26u },
+        { { 0x21, UVC_SET_CUR, 0, UVC_VS_COMMIT_CONTROL, USB_IF_UVC_VS, 0 }, OUT_UVC_COMMIT, 26u },
+        { { 0x21, UVC_SET_CUR, 0, 0x02, USB_IF_UVC_VC, UVC_PU_UNIT_ID }, OUT_UVC_PU, 2u },
+        { { 0x21, UVC_SET_CUR, 0, UAC_FU_MUTE_CONTROL, USB_IF_UAC_AC, 2 }, OUT_UAC_MUTE, 1u },
+        { { 0x21, UVC_SET_CUR, 0, UAC_FU_VOLUME_CONTROL, USB_IF_UAC_AC, 2 }, OUT_UAC_VOLUME, 2u },
+        { { 0x22, UVC_SET_CUR, 0, 0x01, USB_EP_AUDIO_IN, 0 }, OUT_NONE, 1u },      /* the sample rate */
+    };
+    unsigned i;
+    start();
+    for (i = 0; i < sizeof q / sizeof q[0]; i++) {
+        memcpy(ep0_setup, q[i].setup, 6);
+        ep0_setup[6] = (uint8_t)(q[i].min - 1u); ep0_setup[7] = 0;
+        stalls = data_trbs = 0;
+        ep0_handle_setup();
+        CHECK(stalls == 1u && data_trbs == 0u && ep0_state == EP0_SETUP && ep0_pending_out == OUT_NONE);
+        ep0_setup[6] = q[i].min;
+        ep0_handle_setup();
+        CHECK(stalls == 1u && data_trbs == 1u && ep0_state == EP0_DATA_OUT && ep0_pending_out == q[i].out);
+    }
+    memset(ep0_setup, 0, sizeof ep0_setup);
+    ep0_arm_setup();
+}
+
 int main(void) {
     static const unsigned drained[] = { 1, 4, 63, 64, 65, 254, 255, 256, 257, 258, 259, 511, 512, 513, 1024 };
     unsigned i, numbered;
@@ -498,6 +574,8 @@ int main(void) {
     test_status_clocks();
     test_status_layout();
     test_config_keys();
-    printf("usb_hid event queue, blank, reload, status, settings keys: ok\n");
+    test_short_data();
+    test_short_requests();
+    printf("usb_hid event queue, blank, reload, status, settings keys, short data: ok\n");
     return 0;
 }
