@@ -27,15 +27,17 @@
 #define SPI_CMD_READ_UID    0x4Bu
 #define SPI_SR_WIP          0x01u
 
-#ifdef BOARD_MS2130S
 /*
- * The S build must reach USB with a flash that does not answer, so every wait is bounded. After
- * an error the rest of that operation returns at once, the next one starts afresh.
- * The S CPU clock is not known: allow far more polls than a 4 KB erase (up to ~0.4 s) can need.
- * A ready or busy flash never answers 0xFF, that is an open bus.
+ * Limits of the wait for the end of a program or erase command, so that a flash that doesn't answer or never gets
+ * done can't stop the main loop, and USB with it. The longest command, a 64 KB erase, takes up to 2 s: 4 us a poll
+ * would do, and a poll moves two bytes over SPI. A ready or busy flash never answers 0xFF, that is an open bus.
  */
-#define SPI_BUSY_POLLS     500000uL
+#define SPI_BUSY_ROUNDS    8u        /* of 65,536 polls */
 #define SPI_NO_ANSWER      255u
+
+#ifdef BOARD_MS2130S
+/* The S build must reach USB with a flash that does not answer: after an error the rest of that operation returns
+ * at once, the next one starts afresh. */
 __xdata uint8_t spi_flash_error;
 static __xdata uint8_t spi_erasing;   /* spi_flash_erase_start() not finished yet */
 static void spi_op_begin(void);
@@ -89,23 +91,33 @@ static void spi_read_end(__xdata uint8_t *buf, uint16_t len) {
     SPI_CS = 1;
 }
 
-#ifdef BOARD_MS2130S
-static void spi_wait_busy(void) {
-    static __xdata uint32_t polls;
-    uint8_t st, silent = 0u;
-    for (polls = 0uL; polls < SPI_BUSY_POLLS; polls++) {
-        usb_hid_drain_long();   /* an erase takes far longer than a video stream's events can wait */
-        spi_begin(SPI_CMD_READ_SR);
-        st = spi_xfer(0xFF);
-        SPI_CS = 1;
-        if (spi_flash_error) return;
-        if (!(st & SPI_SR_WIP)) return;
-        silent = (st == 0xFFu) ? silent + 1u : 0u;
-        if (silent == SPI_NO_ANSWER) break;
-    }
-    spi_flash_error = 1u;
+static uint8_t spi_read_status(void) {
+    uint8_t st;
+    spi_begin(SPI_CMD_READ_SR);
+    st = spi_xfer(0xFF);
+    SPI_CS = 1;
+    return st;
 }
 
+static void spi_wait_busy(void) {
+    uint16_t polls = 0u;
+    uint8_t st, silent = SPI_NO_ANSWER, rounds = SPI_BUSY_ROUNDS;
+    while (--polls || --rounds) {
+        usb_hid_drain_long();   /* an erase takes far longer than a video stream's events can wait */
+        st = spi_read_status();
+#ifdef BOARD_MS2130S
+        if (spi_flash_error) return;
+#endif
+        if (!(st & SPI_SR_WIP)) return;
+        if (st != 0xFFu) silent = SPI_NO_ANSWER;
+        else if (--silent == 0u) break;
+    }
+#ifdef BOARD_MS2130S
+    spi_flash_error = 1u;
+#endif
+}
+
+#ifdef BOARD_MS2130S
 /* An operation during a background erase waits for the erase first */
 static void spi_op_begin(void) {
     spi_flash_error = 0u;
@@ -116,25 +128,13 @@ static void spi_op_begin(void) {
         spi_flash_error = 0u;
     }
 }
+#endif
 
 /* End a program or erase command and wait until the flash has done it */
 static void spi_end_busy(void) {
     SPI_CS = 1;
     spi_wait_busy();
 }
-#else
-/* End a program or erase command and wait until the flash has done it */
-static void spi_end_busy(void) {
-    uint8_t st;
-    SPI_CS = 1;
-    do {
-        usb_hid_drain_long();   /* an erase takes far longer than a video stream's events can wait */
-        spi_begin(SPI_CMD_READ_SR);
-        st = spi_xfer(0xFF);
-        SPI_CS = 1;
-    } while (st & SPI_SR_WIP);
-}
-#endif
 
 static void spi_write_enable(void) {
     spi_begin(SPI_CMD_WRITE_EN);
@@ -255,9 +255,7 @@ void spi_flash_erase_start(uint32_t addr) {
 uint8_t spi_flash_erase_busy(void) {
     uint8_t st;
     if (!spi_erasing) return 0u;
-    spi_begin(SPI_CMD_READ_SR);
-    st = spi_xfer(0xFF);
-    SPI_CS = 1;
+    st = spi_read_status();
     if (!spi_flash_error && (st & SPI_SR_WIP)) return 1u;
     spi_erasing = 0u;
     return 0u;

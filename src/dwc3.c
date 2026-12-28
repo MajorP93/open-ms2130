@@ -652,6 +652,7 @@ retry_reset:
 clock_runs:
     XREG(0xF73D) |= 3u; /* stock 0x5BDA, before the PHY writes */
 #else
+retry_reset:
     /* 1. Power up & lock PLL1 (250 MHz), enable USB3 clocks & PHY wrappers */
     pll_start(0xD110u, 0x01u, 0x04u, pll1_cfg);
     REG_CLK_SYS0 &= (uint8_t)~0x04;
@@ -667,16 +668,11 @@ clock_runs:
     /* 2. Device Core Soft Reset (DCTL.CSFTRST) */
     r = dwc3_reg_read(DWC3_DCTL);
     dwc3_reg_write(DWC3_DCTL, r | DWC3_DCTL_CSFTRST);
-#ifdef BOARD_MS2130S
-    /* Retry clock and core setup if reset never completes. Never configure
-       endpoints while CSFTRST is asserted. */
-    for (uint16_t n = 0; dwc3_reg_read(DWC3_DCTL) & DWC3_DCTL_CSFTRST; n++) {
-        if (n == 50000u) goto retry_reset;
+    /* Retry clock and core setup if reset never completes: without the core there is no USB, so there is
+       nothing else to go on with. Never configure endpoints while CSFTRST is asserted. */
+    for (uint16_t n = 50000u; dwc3_reg_read(DWC3_DCTL) & DWC3_DCTL_CSFTRST; ) {
+        if (--n == 0u) goto retry_reset;
     }
-#else
-    while (dwc3_reg_read(DWC3_DCTL) & DWC3_DCTL_CSFTRST) {
-    }
-#endif
 
     /* 3. Configure Event Buffer 0 at DMA RAM 0xFA00 (256 bytes) */
     dwc3_reg_write(DWC3_GEVNTADRLO0, (uint32_t)DWC3_DMA_EVT_BUF);
