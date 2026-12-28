@@ -58,36 +58,40 @@ def calc_code_csum(code: bytes) -> int:
     return sum(code) & 0xFFFF
 
 
+def make_header(length: int) -> bytes:
+    """The same on all boards. The stock MS2130S and MS2131S images have their build date at 0x0C..0x0F
+    (14 19 08 0D: 2025-08-13), which the checksum leaves out; it stays FF here, as in stock MS2130 images."""
+    hdr = bytearray([0xFF] * HEADER_LEN)
+    hdr[0:4] = struct.pack(">HH", 0x3CC3, length)
+    hdr[8:12] = bytes.fromhex("80000000")       # ROM bootloader flags
+    return bytes(hdr)
+
+
 def pack_image(code: bytes) -> bytes:
     if len(code) == 0 or len(code) > MAX_CODE_LEN:
         raise ValueError(f"Code size {len(code)} out of range (1..{MAX_CODE_LEN})")
-    hdr = bytearray([0xFF] * HEADER_LEN)
-    hdr[0] = 0x3C
-    hdr[1] = 0xC3
-    hdr[2] = (len(code) >> 8) & 0xFF
-    hdr[3] = len(code) & 0xFF
-    # MS2130 ROM bootloader flags at 0x08..0x0B
-    hdr[8] = 0x80
-    hdr[9] = 0x00
-    hdr[10] = 0x00
-    hdr[11] = 0x00
+    hdr = make_header(len(code))
     hdr_csum = calc_header_csum(hdr)
     code_csum = calc_code_csum(code)
     trailer = struct.pack(">HH", hdr_csum, code_csum)
-    return bytes(hdr) + code + trailer
+    return hdr + code + trailer
 
 
-def pack_ms2130s(code: bytes, template: bytes) -> bytes:
-    """Use one flat link and make the upper CODE window identical in both banks."""
-    if not 0 < len(code) <= MS2130S_LINK_MAX:
-        raise ValueError(f"MS2130S flat link must fit in {MS2130S_LINK_MAX:#x} bytes")
+def template_header(template: bytes) -> bytes:
+    """The header of a stock backup, for a card whose header is another than make_header()'s."""
     if not verify_image(template, ms2130s=True):
         raise ValueError("Invalid MS2130S template")
     if template[2:4] != b"\x80\x00":
         raise ValueError("Unknown MS2130S header layout")
     if any(byte != 0xff for byte in template[MS2130S_IMAGE_LEN:MS2130S_ERASE_END]):
         raise ValueError("Template has data in the final firmware erase sector")
-    header = template[:HEADER_LEN]
+    return template[:HEADER_LEN]
+
+
+def pack_ms2130s(code: bytes, header: bytes = make_header(0x8000)) -> bytes:
+    """Use one flat link and make the upper CODE window identical in both banks."""
+    if not 0 < len(code) <= MS2130S_LINK_MAX:
+        raise ValueError(f"MS2130S flat link must fit in {MS2130S_LINK_MAX:#x} bytes")
     flat = code.ljust(0x10000, b"\xff")
     payload = flat + flat[0x8000:]
     return header + payload + struct.pack(">HH", calc_header_csum(header), calc_code_csum(payload))
@@ -153,8 +157,9 @@ def main() -> int:
     mode.add_argument("--verify", action="store_true", help="Verify an existing MS2130 .bin image")
     mode.add_argument("--verify-ms2130s", action="store_true",
                       help="Check the MS2130S firmware region of a stock image or raw dump")
-    mode.add_argument("--ms2130s-template", type=Path,
-                      help="Pack a flat build using a verified MS2130S stock header")
+    mode.add_argument("--ms2130s", action="store_true", help="Pack a flat build for the MS2130S or MS2131S")
+    mode.add_argument("--ms2130s-template", type=Path, metavar="BACKUP",
+                      help="The same with the header of this verified stock backup")
     ap.add_argument("--pin", type=parse_pin, action="append", default=[], metavar="ADDR=BYTES",
                     help="With --verify: the code must have these bytes at this CODE address (hex)")
     ap.add_argument("--code-len", type=lambda v: int(v, 16), metavar="LEN", help="With --verify: the code length (hex)")
@@ -178,7 +183,9 @@ def main() -> int:
     if args.ms2130s_template:
         if args.ms2130s_template.resolve() == args.output.resolve():
             ap.error("Refusing to overwrite the template")
-        img = pack_ms2130s(code, args.ms2130s_template.read_bytes())
+        img = pack_ms2130s(code, template_header(args.ms2130s_template.read_bytes()))
+    elif args.ms2130s:
+        img = pack_ms2130s(code)
     else:
         img = pack_image(code)
     args.output.parent.mkdir(parents=True, exist_ok=True)

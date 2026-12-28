@@ -13,6 +13,7 @@ ifeq ($(BOARD),ms2131)
 B = build-ms2131
 BOARD_FLAGS = -DBOARD_MS2131
 else ifeq ($(BOARD),ms2130s)
+# S_TEMPLATE: the variable that may name a stock backup to take the image header from (docs/MS2130S.md)
 B = build-ms2130s
 BOARD_FLAGS = -DBOARD_MS2130S
 VERIFY = --verify-ms2130s
@@ -133,8 +134,7 @@ $(B)/open_ms2130.ihx: $(RELS)
 
 $(B)/open_ms2130.bin: $(B)/open_ms2130.ihx tools/pack_fw.py
 ifdef S_TEMPLATE
-	@test -n "$($(S_TEMPLATE))" || { echo "Set $(S_TEMPLATE) to a verified stock backup"; exit 1; }
-	$(PYTHON) tools/pack_fw.py --ms2130s-template "$($(S_TEMPLATE))" $< $@
+	$(PYTHON) tools/pack_fw.py $(if $($(S_TEMPLATE)),--ms2130s-template "$($(S_TEMPLATE))",--ms2130s) $< $@
 else
 	$(PYTHON) tools/pack_fw.py $< $@
 endif
@@ -144,7 +144,7 @@ verify: $(B)/open_ms2130.bin
 	$(PYTHON) tools/pack_fw.py $(VERIFY) $(PACK_CHECK) $<
 
 ifdef S_TEMPLATE
-# Exercise the linked image without a stock header or physical hardware.
+# Exercise the linked program without physical hardware.
 .PHONY: test-boot
 test-boot: $(B)/open_ms2130.ihx
 	$(PYTHON) tests/ms2130s_boot.py $(B) $(BOARD)
