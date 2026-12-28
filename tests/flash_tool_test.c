@@ -17,9 +17,9 @@ static int sim_fast, sim_break, sim_erases, sim_writes, sim_last_page;
 static uint8_t sim_flash[0x20000], page_buf[256];
 static unsigned page_no, page_pos;
 static int sim_keep, sim_busy, sim_early;
-static int sim_lazy;    /* erases a sector only when its first page comes: open-ms2130 on the MS2130S */
+static int sim_lazy;    /* erases a sector only when its first page comes: open-ms213x on the MS2130S */
 static int sim_pins;    /* 0xF01F: without bit 4 the flash is off its pins (stock MS2131S), reads give FF */
-static int sim_old;         /* open-ms2130 from before it knew the report ID in front */
+static int sim_old;         /* open-ms213x from before it knew the report ID in front */
 static int sim_vendor_reqs;
 /* Starting the image without a replug: what status page 4 says, the firmware's answer to the reload
    command, how often that command came, and what the card does once the answer was read: stay silent
@@ -82,7 +82,7 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
         }
         return LIBUSB_ERROR_PIPE;
     }
-    /* the report ID on the S chips, and on open-ms2130 for a host that sends or asks for 9 bytes */
+    /* the report ID on the S chips, and on open-ms213x for a host that sends or asks for 9 bytes */
     unsigned id = sim_s() || (sim_fast && len > 8) ? 1 : 0;
     if (sim_old) {                              /* takes the ID for the op code, answers 8 bytes */
         if (type & 0x80) memset(d, 0, len);
@@ -100,7 +100,7 @@ static int sim_transfer(libusb_device_handle *h, uint8_t type, uint8_t req, uint
     if (len != 8 + id || (!sim_s() && id && d[0] != 1)) return LIBUSB_ERROR_PIPE;
     d += id;
     sim_armed = 0;
-    if (d[0] == 0xA1 && sim_proto) {            /* open-ms2130's status op; others leave the answer as it was */
+    if (d[0] == 0xA1 && sim_proto) {            /* open-ms213x's status op; others leave the answer as it was */
         memset(resp, 0, 8);
         resp[0] = 0xA1; resp[1] = d[1];
         if (d[1] == 4) { resp[2] = sim_proto; resp[6] = sim_build; }
@@ -218,7 +218,7 @@ __attribute__((unused)) static int sim_string(const void *b) { (void)b; return 0
 #ifdef FLASH_SIM_HIDCLASS
 static int sim_bad_reports;
 
-/* What the card's report descriptor says: open-ms2130 and the S chips have report ID 1, the
+/* What the card's report descriptor says: open-ms213x and the S chips have report ID 1, the
  * stock firmware and ROM loader of the MS2130 / MS2131 have none */
 static uint8_t sim_report_id(void) { return sim_s() || sim_fast || sim_old; }
 
@@ -308,7 +308,7 @@ static void make_card(uint16_t vid, uint16_t pid, int fast) {
 /* The board of the reload cases: each runs for an MS2130 and for an MS2131 */
 static uint16_t reload_pid = 0x2131;
 
-/* A card of that board that runs open-ms2130 with the reload command */
+/* A card of that board that runs open-ms213x with the reload command */
 static void make_reload_card(int fast) {
     make_card(VID, reload_pid, fast);
     sim_fast = 1;                               /* the firmware has the fast protocol; -c only stops its use */
@@ -601,7 +601,7 @@ int main(void) {
             CHECK(run(NULL, flag) == 0 && WRITTEN() && sim_reloads == 1 && !sim_away && sim_lists == 2);
         }
 
-        /* cards that cannot: older open-ms2130, a build without the capability, stock firmware */
+        /* cards that cannot: older open-ms213x, a build without the capability, stock firmware */
         make_reload_card(fast);
         sim_proto = 18; sim_build = 0x07;
         CHECK(run(NULL, flag) == 0 && WRITTEN() && sim_reloads == 0 && sim_lists == 1);
@@ -610,7 +610,7 @@ int main(void) {
         CHECK(run(NULL, flag) == 0 && WRITTEN() && sim_reloads == 0);
         make_card(VID, reload_pid, 0);              /* stock: no fast protocol, no status op */
         CHECK(run(NULL, NULL) == 0 && WRITTEN() && sim_reloads == 0 && sim_lists == 1);
-        make_reload_card(fast);                 /* not open-ms2130, whatever it answers to the status op */
+        make_reload_card(fast);                 /* not open-ms213x, whatever it answers to the status op */
         sim_fast = 0;
         CHECK(run(NULL, flag) == 0 && WRITTEN() && sim_reloads == 0 && sim_lists == 1);
         make_card(0x534D, 0x2130, 0);           /* the ROM loader */

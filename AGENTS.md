@@ -1,6 +1,6 @@
 # Instructions for coding agents
 
-open-ms2130 is firmware for an 8051 (MS2130, MS2131, MS2130S, MS2131S), written in C for SDCC, with host tools in `tools/` and simulations in `tests/`.
+open-ms213x is firmware for an 8051 (MS2130, MS2131, MS2130S, MS2131S), written in C for SDCC, with host tools in `tools/` and simulations in `tests/`.
 
 **Before the first edit, read [Coding Guidelines](docs/DEVELOPMENT.md#coding-guidelines) in `docs/DEVELOPMENT.md`, including the two sections after it (Code Size, Writing Small and Fast 8051 C).** They are binding. This file only points to them. When the two differ, `docs/DEVELOPMENT.md` is right.
 

@@ -1,16 +1,18 @@
-# open-ms2130
+# open-ms213x
 
-Open-source 8051 C firmware and hardware register reference for USB 3.0 HDMI capture sticks and cards with a MacroSilicon / UltraSemi **MS2130**, **MS2131**, **MS2130S** or **MS2131S**, written from scratch with SDCC. The project is named after the first chip it ran on.
+Open-source 8051 C firmware and hardware register reference for USB 3.0 HDMI capture sticks and cards with a MacroSilicon / UltraSemi **MS2130**, **MS2131**, **MS2130S** or **MS2131S**, written from scratch with SDCC.
 
-Also check out my related project [llmon!](https://github.com/columna1/llmon) It's a low latency preview/monitor for video devices like this. It even has special functionality to view stats and change settings for devices running open-ms2130. In combination with this project, you can get latency down to around 30ms @60fps (~3 frames). You even get extra latency benefits on stock ms2130 firmware
+This project was previously called `open-ms2130`. The tools are still named `open-ms2130-ctl` and `open-ms2130-flash`, and the USB manufacturer string stays `open-ms2130` so existing tools can recognize the firmware. You don’t need to reflash for the rename.
+
+Also check out my related project [llmon!](https://github.com/columna1/llmon) It's a low latency preview/monitor for video devices like this. It even has special functionality to view stats and change settings for devices running open-ms213x. In combination with this project, you can get latency down to around 30ms @60fps (~3 frames). You even get extra latency benefits on stock ms2130 firmware
 
 ## Supported Boards
 | Chip | USB ID | Build with | Tested on | Ready-made image |
 | :-- | :-- | :-- | :-- | :-- |
-| **MS2130** | `345f:2130` | `make` | the most tested board | [releases](https://github.com/columna1/open-ms2130/releases) |
-| **MS2131** (HDMI OUT, 3.5 mm jacks) | `345f:2131` | `make BOARD=ms2131` | several cards, two board versions, experimental | [releases](https://github.com/columna1/open-ms2130/releases) |
-| **MS2130S** | `345f:2132` | `make BOARD=ms2130s` | one card, experimental | [releases](https://github.com/columna1/open-ms2130/releases) after v0.3.0; [read this first](#ms2130s-and-ms2131s) |
-| **MS2131S** (HDMI OUT, 3.5 mm jacks) | `345f:2133` | `make BOARD=ms2131s` | one card, experimental | [releases](https://github.com/columna1/open-ms2130/releases) after v0.3.0; [read this first](#ms2130s-and-ms2131s) |
+| **MS2130** | `345f:2130` | `make` | the most tested board | [releases](https://github.com/columna1/open-ms213x/releases) |
+| **MS2131** (HDMI OUT, 3.5 mm jacks) | `345f:2131` | `make BOARD=ms2131` | several cards, two board versions, experimental | [releases](https://github.com/columna1/open-ms213x/releases) |
+| **MS2130S** | `345f:2132` | `make BOARD=ms2130s` | one card, experimental | [releases](https://github.com/columna1/open-ms213x/releases) after v0.3.0; [read this first](#ms2130s-and-ms2131s) |
+| **MS2131S** (HDMI OUT, 3.5 mm jacks) | `345f:2133` | `make BOARD=ms2131s` | one card, experimental | [releases](https://github.com/columna1/open-ms213x/releases) after v0.3.0; [read this first](#ms2130s-and-ms2131s) |
 
 The stock firmware uses the same USB IDs, so `lsusb` shows which chip a card has. Each chip needs its own image. The MS2130 and MS2131 share most of their firmware, and so do the MS2130S and MS2131S (the "S chips" below), which have a different video path:
 
@@ -31,11 +33,11 @@ USB audio, the `NO SIGNAL` screen, picture controls, EDID switching, saved setti
 > Flashing custom firmware is at your own risk. An interrupted or damaged write could be repaired over USB every time it was tried so far: the chip's mask ROM does not start an image without a valid header and checksums, and after a replug the card comes up as the ROM loader (`534d:2130`, or `345f:0001` on the MS2130S and MS2131S), which `open-ms2130-flash -b BOARD` can write to (see [Build & Flash](#build--flash)). What USB cannot repair is an image that passes the ROM's checks but stops before its USB code answers: that still needs an external SPI programmer (e.g. CH341A + SOIC8 clip).
 
 ## Correct Aspect Ratio, in Hardware: Pillarbox & Letterbox
-Stock MS2130 firmware stretches every HDMI input to fill whatever UVC mode the host picks, so 4:3 retro consoles, 5:4 office monitors and 16:10 laptops come out squashed and wide. `open-ms2130` uses the chip's own scaler to keep the input's shape. It places a centered active window inside the full UVC frame and fills the rest with black bars, so circles stay round and pixels stay square.
+Stock MS2130 firmware stretches every HDMI input to fill whatever UVC mode the host picks, so 4:3 retro consoles, 5:4 office monitors and 16:10 laptops come out squashed and wide. `open-ms213x` uses the chip's own scaler to keep the input's shape. It places a centered active window inside the full UVC frame and fills the rest with black bars, so circles stay round and pixels stay square.
 
 Real captures through the stick (Raspberry Pi 5 source, test chart):
 
-| Stretch (stock behaviour) | `open-ms2130` (pillarbox / letterbox, default) |
+| Stretch (stock behaviour) | `open-ms213x` (pillarbox / letterbox, default) |
 | :---: | :---: |
 | ![1024×768 input stretched to 1920×1080](docs/images/pillarbox_off.png) | ![1024×768 input pillarboxed in 1920×1080](docs/images/pillarbox_on.png) |
 | ![1920×1080 input squashed into 1024×768](docs/images/letterbox_off.png) | ![1920×1080 input letterboxed in 1024×768](docs/images/letterbox_on.png) |
@@ -163,7 +165,7 @@ Pick `2560×1440` YUY2 with 60 fps in the capture app, or 50 for a USB port that
 ## Compared with the Stock Firmware
 This compares the MS2130 with its stock firmware (for the S chips see [MS2130S.md](docs/MS2130S.md#video-capture)). Measured against a stock stick (`UltraSemi` / `USB3 Video`, `bcdDevice 31.00`) on the same host over USB 3.0. The stock EDID is from the `25ce_b559` image. The stock USB 2.0 rows were measured on a USB 2.0 port; they match the vendor table in the [YuzukiLOHCC-PRO](https://github.com/YuzukiHD/YuzukiLOHCC-PRO) repo (`Bitmap/reslist.png`) except that MJPEG `1600×1200` tops out at 50 fps. Stock picture tests used a Raspberry Pi 5 KMS source (`tools/pi_kms_pattern.py`) into the stock stick over USB 2.0. Rows marked *not measured* still need an A/B test.
 
-| | Stock firmware | `open-ms2130` |
+| | Stock firmware | `open-ms213x` |
 | :-- | :-- | :-- |
 | **UVC output sizes** | 11: `1920×1080`, `1600×1200`, `1360×768`, `1280×1024`, `1280×960`, `1280×720`, `1024×768`, `800×600`, `720×576`, `720×480`, `640×480` | the same 11, plus `640×360`, `384×216`, `320×240` (60 fps YUY2 also on USB 2.0), and `2560×1440@30/25/20/15` (YUY2 also `@60/50`) stored 1:1 from a 1440p input |
 | **UVC frame rates** | 60/50/30/20/10 on every size. Committed rates are honoured (30 → 30.01 fps and 10 → 10.00 fps measured) | 60/50/30/20/10 on every size, plus `720p120`. Committed rates are honoured and locked to the source where they divide it (60 Hz → exactly every 2nd/3rd/6th frame for 30/20/10 fps) |
@@ -225,11 +227,11 @@ make flash-tool
 build/open-ms2130-flash -r backup.bin   # the whole 64 KiB
 make flash                              # or: build/open-ms2130-flash build/open_ms2130.bin
 ```
-For an **MS2131**, add `BOARD=ms2131` to every `make` command; the files are then in `build-ms2131/`. An **MS2130S** or **MS2131S** needs one more step, see [below](#ms2130s-and-ms2131s). The tool works with open-ms2130, the stock firmware and the ROM loader, and verifies what it wrote.
+For an **MS2131**, add `BOARD=ms2131` to every `make` command; the files are then in `build-ms2131/`. An **MS2130S** or **MS2131S** needs one more step, see [below](#ms2130s-and-ms2131s). The tool works with open-ms213x, the stock firmware and the ROM loader, and verifies what it wrote.
 
-**It refuses an image for another board.** Every open-ms2130 and stock image seen so far contains the USB ID it enumerates with, and the tool compares that with the card's before it erases anything. Two cases need `-b ms2130`, `-b ms2131`, `-b ms2130s` or `-b ms2131s` to say what the card is: a card in the ROM loader, whose ID only tells the S chips (`345f:0001`) from the other two (`534d:2130`), and a card that already got the firmware of another board. Read the marking on the chip or the card's label first.
+**It refuses an image for another board.** Every open-ms213x and stock image seen so far contains the USB ID it enumerates with, and the tool compares that with the card's before it erases anything. Two cases need `-b ms2130`, `-b ms2131`, `-b ms2130s` or `-b ms2131s` to say what the card is: a card in the ROM loader, whose ID only tells the S chips (`345f:0001`) from the other two (`534d:2130`), and a card that already got the firmware of another board. Read the marking on the chip or the card's label first.
 
-**MS2131** cards store their own 8-digit serial one digit per byte at flash offset `0xFC40`, after the code ([#1](https://github.com/columna1/open-ms2130/issues/1)). A full backup (`-r`) includes the serial. When restoring a backup from another card, the flasher keeps the destination card's valid serial and verifies the result with that substitution. If the destination has no valid serial, the backup can restore it. A separate `-v` compares the original file byte for byte, so it reports a difference for a donor backup.
+**MS2131** cards store their own 8-digit serial one digit per byte at flash offset `0xFC40`, after the code ([#1](https://github.com/columna1/open-ms213x/issues/1)). A full backup (`-r`) includes the serial. When restoring a backup from another card, the flasher keeps the destination card's valid serial and verifies the result with that substitution. If the destination has no valid serial, the backup can restore it. A separate `-v` compares the original file byte for byte, so it reports a difference for a donor backup.
 
 On MS2130 and MS2131, both protocols write the header last. The HID path checks that the first and last firmware pages read as erased before programming. If an update fails, leave the card plugged in and retry. To select a card, use `open-ms2130-ctl list` and pass `-s SERIAL` to the flasher. The flasher omits serial numbers from its output.
 
@@ -237,7 +239,7 @@ On MS2130 and MS2131, both protocols write the header last. The HID path checks 
 
 Unplug and replug the stick to boot the new firmware.
 
-**No replug after a flash.** When the card already runs an open-ms2130 build with the reload command, the flasher starts the new firmware itself: after `Verified` it asks the running firmware to restart through the chip's ROM loader, which loads the flash again as a replug does, waits, and prints `The card restarted and runs the new firmware`. The card is off USB for about a second (measured on an MS2131). `-n` skips this. It is the old firmware that does the restart, so the first flash of a build with this feature still needs one replug; so does a card on stock firmware, an MS2130 or MS2131 in the ROM loader, and an MS2130 or MS2131 image without the feature (an older release). `open-ms2130-ctl restart --reload` does the same without flashing. If the ROM loader does not accept the image, the card comes back as the ROM loader (`534d:2130`) and both tools say so: flash again with `-b ms2130` or `-b ms2131` (the tools name the one), no replug needed. If the card does not come back at all, replug it. The Windows build of the flasher does the same, with the same messages; there this step has only run against simulated cards so far (`open-ms2130-ctl.exe restart --reload` has run on Windows 11 with a card). Measured on one MS2131 so far. On one MS2130 the same code worked in a shorter test: `restart --reload` had the card back after 2.4 s, and an image written without a replug was the one that ran afterwards. Details in [DEVELOPMENT.md](docs/DEVELOPMENT.md#restart-through-the-roms-flash-loader). An MS2130S or MS2131S does it in another way ([MS2130S.md](docs/MS2130S.md#start-a-new-image-without-a-replug)): there the image needs no extra code, but without a valid image in the flash the card needs a replug. The flasher also starts the image it has written through the ROM loader of these two.
+**No replug after a flash.** When the card already runs an open-ms213x build with the reload command, the flasher starts the new firmware itself: after `Verified` it asks the running firmware to restart through the chip's ROM loader, which loads the flash again as a replug does, waits, and prints `The card restarted and runs the new firmware`. The card is off USB for about a second (measured on an MS2131). `-n` skips this. It is the old firmware that does the restart, so the first flash of a build with this feature still needs one replug; so does a card on stock firmware, an MS2130 or MS2131 in the ROM loader, and an MS2130 or MS2131 image without the feature (an older release). `open-ms2130-ctl restart --reload` does the same without flashing. If the ROM loader does not accept the image, the card comes back as the ROM loader (`534d:2130`) and both tools say so: flash again with `-b ms2130` or `-b ms2131` (the tools name the one), no replug needed. If the card does not come back at all, replug it. The Windows build of the flasher does the same, with the same messages; there this step has only run against simulated cards so far (`open-ms2130-ctl.exe restart --reload` has run on Windows 11 with a card). Measured on one MS2131 so far. On one MS2130 the same code worked in a shorter test: `restart --reload` had the card back after 2.4 s, and an image written without a replug was the one that ran afterwards. Details in [DEVELOPMENT.md](docs/DEVELOPMENT.md#restart-through-the-roms-flash-loader). An MS2130S or MS2131S does it in another way ([MS2130S.md](docs/MS2130S.md#start-a-new-image-without-a-replug)): there the image needs no extra code, but without a valid image in the flash the card needs a replug. The flasher also starts the image it has written through the ROM loader of these two.
 
 ### MS2130S and MS2131S
 With a ready-made image, on Linux, macOS or Windows (there `open-ms2130-flash.exe`):
@@ -247,7 +249,7 @@ open-ms2130-flash open_ms2130s.bin   # or open_ms2131s.bin
 ```
 Or build it: `make BOARD=ms2130s flash-tool`, a backup with `build-ms2130s/open-ms2130-flash`, then `make BOARD=ms2130s flash`. For an MS2131S, use `BOARD=ms2131s` and `build-ms2131s/`. Keep the backup: it is the way back to the stock firmware.
 
-Before it writes, the tool compares the 48-byte header in the card's flash with the one in the image. If your card has a header of another kind than the two cards seen so far, it stops without writing: please [open an issue](https://github.com/columna1/open-ms2130/issues/new). [MS2130S.md](docs/MS2130S.md#offline-firmware-build) has a way to build an image with the card's own header.
+Before it writes, the tool compares the 48-byte header in the card's flash with the one in the image. If your card has a header of another kind than the two cards seen so far, it stops without writing: please [open an issue](https://github.com/columna1/open-ms213x/issues/new). [MS2130S.md](docs/MS2130S.md#offline-firmware-build) has a way to build an image with the card's own header.
 
 - **Never flash an MS2130 or MS2131 image to these cards,** or the other way round. `open-ms2130-flash` refuses that, unless a wrong `-b` tells it otherwise.
 - **After each plug-in, leave the card connected to a running PC for about 5 seconds.** The firmware marks itself as bootable only once a PC has set it up. Unplugged earlier, the card starts as the ROM loader (`345f:0001`) the next time and has to be flashed again with `-b ms2130s` or `-b ms2131s`, which takes about 2.5 minutes. In return, a build that never gets USB running normally ends up in the ROM loader after a replug, where it can be replaced ([Trial boot](docs/MS2130S.md#trial-boot)).
@@ -266,7 +268,7 @@ The commands are the same as on Linux. `list` shows each stick's serial number, 
 On Windows, CLI processes take turns using the same stick. `watch` releases it between updates and skips a refresh if the device is busy. If another HID tool keeps interrupting commands, pause its polling and try again. If a change could not be confirmed, check the current setting or `edid info` before repeating it. Close other HID clients, including `watch`, before running `flashread`, which needs exclusive access.
 
 ### `open-ms2130-flash` on Windows
-> **Tried so far**: Windows 11 with MS2131 cards (backup, verify and write with open-ms2130 or the stock firmware on the card, and a write through the ROM loader) and an MS2130 stick with open-ms2130; on another PC an MS2131S and an MS2130S, both with open-ms2130 (write, verify and automatic start). Not tried: an MS2130 with stock firmware or in its ROM loader, and an MS2130S or MS2131S with stock firmware or in its ROM loader. Please report how it goes.
+> **Tried so far**: Windows 11 with MS2131 cards (backup, verify and write with open-ms213x or the stock firmware on the card, and a write through the ROM loader) and an MS2130 stick with open-ms213x; on another PC an MS2131S and an MS2130S, both with open-ms213x (write, verify and automatic start). Not tried: an MS2130 with stock firmware or in its ROM loader, and an MS2130S or MS2131S with stock firmware or in its ROM loader. Please report how it goes.
 
 The flasher also builds as one static `open-ms2130-flash.exe` that uses the Windows HID driver, like the control CLI: no libusb, no Zadig, no driver change.
 ```bash
@@ -275,9 +277,9 @@ make flash-tool                                       # in an MSYS2 UCRT64 shell
 ```
 The options and all checks are the same as on Linux: the board check, the image checks, `-r` backups that never go over an existing file, the MS2131 serial number, the header page last, the verify pass, and the start of the new firmware without a replug (`-n` skips it). For that last step the tool closes the card, so other programs can open it from then on.
 
-The Windows HID driver only passes 8-byte feature reports on to the card, so this build uses the slow HID protocol for every card, including ones that run open-ms2130 (`-c` changes nothing there). For a 62 KiB image on an MS2131 that took about 10 s to write and 15 s to read back with open-ms2130 on the card, 16 s and 22 s through the ROM loader, and 37 s and 55 s with the stock firmware on the card (which answers that slowly on Linux too). The 96 KiB image of the MS2130S and MS2131S took 19 s and 24 s with open-ms2130 on the card. The fast protocol is only in the libusb build.
+The Windows HID driver only passes 8-byte feature reports on to the card, so this build uses the slow HID protocol for every card, including ones that run open-ms213x (`-c` changes nothing there). For a 62 KiB image on an MS2131 that took about 10 s to write and 15 s to read back with open-ms213x on the card, 16 s and 22 s through the ROM loader, and 37 s and 55 s with the stock firmware on the card (which answers that slowly on Linux too). The 96 KiB image of the MS2130S and MS2131S took 19 s and 24 s with open-ms213x on the card. The fast protocol is only in the libusb build.
 
-The tool opens the card for itself alone. Close llmon's settings window, `open-ms2130-ctl watch` and other HID tools first; if another program has the HID interface open, the tool says so and writes nothing. open-ms2130 builds from before the report ID fix (`7083cd8`) can't be reached through the Windows HID driver: the tool refuses them and writes nothing, update those once from Linux or macOS.
+The tool opens the card for itself alone. Close llmon's settings window, `open-ms2130-ctl watch` and other HID tools first; if another program has the HID interface open, the tool says so and writes nothing. open-ms213x builds from before the report ID fix (`7083cd8`) can't be reached through the Windows HID driver: the tool refuses them and writes nothing, update those once from Linux or macOS.
 
 If a write is interrupted, the card has no header page and starts the ROM loader on the next replug. Run the same command again with `-b ms2130` or `-b ms2131` (what the card really is). That worked on Windows with an MS2131 (the cable pulled during the write); the libusb build on Linux or macOS and `ms213x_flash` remain as other ways back. An SPI programmer is only needed for an image that the ROM starts and that then never reaches USB.
 
@@ -322,6 +324,6 @@ If a write is interrupted, the card has no header page and starts the ROM loader
 - `ROADMAP.md` — Planned features, compatibility goals, and future improvements
 
 ## Disclaimer & License
-`open-ms2130` is an independent open-source project and is **not affiliated with, endorsed by, or associated with MacroSilicon or UltraSemi**. The USB IDs `345f:2130` to `345f:2133` are those of the stock firmware and are used strictly for compatibility with existing hardware, OS UVC/UAC drivers, and `ms213x_flash`.
+`open-ms213x` is an independent open-source project and is **not affiliated with, endorsed by, or associated with MacroSilicon or UltraSemi**. The USB IDs `345f:2130` to `345f:2133` are those of the stock firmware and are used strictly for compatibility with existing hardware, OS UVC/UAC drivers, and `ms213x_flash`.
 
 Released under the **MIT License** — see [LICENSE](LICENSE). Built with [SDCC](https://sdcc.sourceforge.net/) and tested with [`ms213x_flash`](https://github.com/steve-m/ms213x_flash).
