@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define CHECK(c) do { if (!(c)) { printf("FAILED %s:%d: %s\n", __func__, __LINE__, #c); exit(1); } } while (0)
 /* SDCC's SFR declarations: only the assembly, which is left out here, uses them */
@@ -1157,6 +1158,33 @@ static void test_poll_cadence_late(void) {
     par_dbg_on = 1;
 }
 
+/* An input re-check (video_check_input) can choose the cadence of a running stream before video_genlock_retime() has
+ * run for it. The slot length is still 0 then, as after a boot: dividing the phase into slots never ended, and the
+ * firmware stood still. Until gl_setup() has run, the output follows the plain target */
+static void test_poll_new_cadence(void) {
+    uint16_t t;
+    defaults(&M_1080P60); match_n = 1; match_cad = 0; cur_vtot = 1336;
+    in = &IN_1080P60; par_dbg_on = 0;
+    gl_slot = 0;
+    stream_starts();
+    (void)poll_to(18, 1, OUT_VSYNC);
+    t = 144;
+    (void)poll_to(t, 1, IN_VSYNC);                          /* gl_setup() ran after the first output VSYNC */
+    match_cad = 5;
+    alarm(5);                                               /* ends the test if it hangs */
+    (void)poll_to(t + 8, 1, OUT_VSYNC);
+    CHECK(gl_dbg_state == 2u && !rd_state && gl_slot == 0u);
+    video_genlock_retime();
+    CHECK(gl_slot == gl_p / 5u);
+    t += 160;                                               /* and from then on in slots */
+    (void)poll_to(t, 1, OUT_VSYNC);
+    CHECK(gl_dbg_state == 2u);
+    alarm(0);
+    stream_stops();
+    match_cad = 0;
+    par_dbg_on = 1;
+}
+
 /* A search frame from start to end, 1080p30 of a 60 Hz input: the output VSYNC that offers a frame of a moving
  * picture 4 frames after the last one starts it; at line par_sw the pixel clock goes to a third, so that the
  * frame ends 0.6 ms after its period; its line is read at that VSYNC if not before, the clock goes back, and the
@@ -1246,6 +1274,7 @@ int main(void) {
     test_poll_late_events();
     test_poll_60();
     test_poll_cadence_late();
+    test_poll_new_cadence();
     test_poll_search_frame();
     test_latency_in_stream();
     printf("genlock first-copy search, target, steps and jumps, cadence, held frames, two-speed read, slow host, "
