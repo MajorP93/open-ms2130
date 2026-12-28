@@ -219,6 +219,8 @@ __xdata __at(0xF6BF) volatile uint8_t REG_CHROMA_PROC;
 #define REG_ASRC_IN_RATE        0xF842u  /* 24-bit LE input rate in Hz */
 #define REG_ASRC_OUT_RATE       0xF845u  /* 24-bit LE output rate (192000 = 48 kHz * 4 B) */
 #define REG_EDID_RAM_BASE       0xF900u  /* 256-byte DDC EDID RAM */
+#define REG_EDID_RAM_CTRL       0xF062u
+#define EDID_RAM_CPU            0x80u    /* 1 = the CPU has it, 0 = the DDC slave */
 
 /*
  * Register access by address. Macros, not inline functions: SDCC emits an unused static inline

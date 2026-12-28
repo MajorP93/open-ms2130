@@ -52,6 +52,7 @@ void delay_ms(uint8_t ms) {
     while (ms--) delay_10us(100u);
 }
 
+#ifndef BOARD_MS2130S   /* its clock generator is another one: video_s.c, dwc3.c */
 void pll_start(uint16_t base, uint8_t bit, uint8_t gate, const __code uint8_t *cfg) {
     uint8_t i;
 
@@ -79,3 +80,4 @@ void pll_start(uint16_t base, uint8_t bit, uint8_t gate, const __code uint8_t *c
 
     reg_wait(base + 11u, 0x01u);
 }
+#endif
