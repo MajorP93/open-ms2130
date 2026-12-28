@@ -820,7 +820,7 @@ static uint8_t hdmirx_clk_moved(void) {
 #else
 #define HDMI_DC_POLLS 2u
 #endif
-/* The same for the colour depth: 1 once it has differed for two polls */
+/* The same for the colour depth: 1 once it has differed for HDMI_DC_POLLS polls */
 static uint8_t hdmirx_dc_changed(void) {
     if (hdmirx_read_dc() == hdmi_dc) hdmi_dc_polls = 0u;
     else hdmi_dc_polls++;

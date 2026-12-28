@@ -140,15 +140,16 @@ int main(void) {
     audio_set_mute(0); CHECK(regs[0xD2A3] == 127 && audio_get_volume() == -6 * 256);
     audio_set_volume(0); CHECK(regs[0xD2A3] == 0);
     /* blank --mute, apart from the host's mute */
-    audio_set_blank_mute(1); CHECK(audio_get_gain() == 0 && regs[0xD2A3] == 0xFF && !audio_get_mute());
+    audio_set_blank_mute(2); CHECK(audio_get_gain() == 0 && regs[0xD2A3] == 0xFF && !audio_get_mute());
     audio_set_mute(1); audio_set_blank_mute(0); CHECK(regs[0xD2A3] == 0xFF);
     audio_set_mute(0); CHECK(regs[0xD2A3] == 0);
     for (int m = 0; m < 6; m++) {   /* MS2131S: the mix with the mic and line-in is muted too, the format bits stay */
         audio_set_mute(m & 1); audio_set_blank_mute((uint8_t)(m >> 1));
 #ifdef BOARD_MS2131S
         CHECK(regs[0xF0B0] == (m ? 0x0D : 0x09));
+        CHECK(regs[0xD2A3] == (m == 0 || m == 2 ? 0 : 0xFF));     /* m = 2: the capture alone, the 3.5 mm output goes on */
 #else
-        CHECK(regs[0xF0B0] == 0x09);
+        CHECK(regs[0xF0B0] == 0x09 && regs[0xD2A3] == (m ? 0xFF : 0));
 #endif
     }
     audio_set_mute(0); audio_set_blank_mute(0); CHECK(regs[0xF0B0] == 0x09 && regs[0xD2A3] == 0);

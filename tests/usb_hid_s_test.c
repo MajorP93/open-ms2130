@@ -249,7 +249,10 @@ static void test_retry(void) {
     CHECK(!usb_dbg_retries && usb_dbg_retry_all == 3);
     for (i = 0; i < 1000; i++) usb_hid_retry_tick();
     CHECK(leaves == 3);
-    usb_config_val = 0;
+    usb_config_val = 0;                                     /* taken away on purpose: stay */
+    for (i = 0; i < 1000; i++) usb_hid_retry_tick();
+    CHECK(leaves == 3);
+    host_seen = 1;                                          /* a new link that isn't configured */
     for (i = 0; i < RETRY_TICKS; i++) usb_hid_retry_tick();
     CHECK(leaves == 4 && !usb_config_val);
 }

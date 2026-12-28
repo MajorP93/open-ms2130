@@ -739,7 +739,7 @@ uint8_t usb_hid_is_configured(void) {
 }
 
 /*
- * A host that has found the card but hasn't configured it after 8 s has given up, or gets no answers:
+ * A host that has found the card but hasn't configured it within 8 s has given up, or gets no answers:
  * connect anew, which used to take a replug. Three times at most, for a host that never configures it.
  */
 #define RETRY_TICKS 80u
@@ -752,6 +752,7 @@ void usb_hid_retry_tick(void) {                 /* ~10 Hz */
     if (usb_config_val) {
         retry_ticks = 0u;
         usb_dbg_retries = 0u;
+        host_seen = 0u;         /* a host that takes the configuration away again wants it so */
         return;
     }
     if (!host_seen || usb_dbg_retries >= RETRY_MAX || ++retry_ticks < RETRY_TICKS) return;

@@ -63,8 +63,8 @@
 #define CFG_FAST_SDRAM 0x09    /* protocol >= 16: 1 = 282 MHz SDRAM clock at 2560x1440 (low latency) */
 #define CFG_FAST_USB 0x0C      /* protocol >= 20: 1 = 320 MHz USB bus clock at 2560x1440 YUY2 (low latency) */
 #define CFG_FIRST_COPY 0x06    /* protocol >= 15: 1 = first-copy search (low latency) */
-#define CFG_HDR 0x07           /* MS2131: 1 = pass the monitor's HDR support on to the source */
-#define CFG_OUT_LEVEL 0x08     /* MS2131 with a codec: output jack level, 0x7F = +6 dB, 1 dB steps */
+#define CFG_HDR 0x07           /* MS2131, MS2131S: 1 = pass the monitor's HDR support on to the source */
+#define CFG_OUT_LEVEL 0x08     /* MS2131, MS2131S with a codec: output jack level, 0x7F = +6 dB, 1 dB steps */
 #define CFG_LINE_IN 0x0D       /* MS2131S with a codec: 1 = line-in jack mixed into the USB audio */
 #define CFG_PATTERN 0x0A       /* live only: 0 = off, else pattern code + 1 */
 #define CFG_BLANK 0x0B         /* live only: colour | BLANK_OUT | BLANK_CAPTURE | BLANK_MUTE, see blank_cmd */
@@ -787,7 +787,7 @@ static int jack_level_cmd(int argc, char **argv, int argi) {
         }
     }
     if ((r = config_op(CFG_OUT_LEVEL, set, v, &v)) == 1) {
-        fprintf(stderr, "No output jack level here (needs an MS2131 card with jacks and a build that has it)\n");
+        fprintf(stderr, "No output jack level here (needs an MS2131 or MS2131S card with jacks and a build that has it)\n");
         return 3;
     }
     if (r != 0) return r;
@@ -798,7 +798,7 @@ static int jack_level_cmd(int argc, char **argv, int argi) {
 }
 
 static int no_setting(uint8_t key) {
-    fputs(key == CFG_HDR ? "Firmware has no HDR setting (MS2131 builds with HDR support only)\n"
+    fputs(key == CFG_HDR ? "Firmware has no HDR setting (MS2131 and MS2131S builds with HDR support only)\n"
           : "This card's firmware does not have this setting (other board or older firmware)\n", stderr);
     return 3;
 }
@@ -2004,11 +2004,11 @@ static void usage(const char *p) {
         "                run latency low --save, fast-usb off --save and fast-sdram off --save\n"
         "                before reopening the stream\n"
         "  hdr [on|off] [--save]\n"
-        "                MS2131: on = the source sees the HDR support of the monitor on HDMI OUT and\n"
+        "                MS2131, MS2131S: on = the source sees the HDR support of the monitor on HDMI OUT and\n"
         "                can send HDR, which the monitor then gets with its metadata; the capture\n"
         "                shows HDR video washed out. off = HDR removed, as stock (built-in default)\n"
         "  jack-level [DB|mute] [--save]\n"
-        "                MS2131 cards with jacks: show or set the level of the 3.5 mm output,\n"
+        "                MS2131 and MS2131S cards with jacks: show or set the level of the 3.5 mm output,\n"
         "                -73 to +6 dB (built-in default: +6, as stock). Only the jack: the USB audio\n"
         "                and HDMI OUT stay as they are\n"
         "  line-in [on|off] [--save]\n"

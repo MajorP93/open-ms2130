@@ -11,7 +11,7 @@
 #endif
 
 static __bit audio_muted;
-static __xdata uint8_t  audio_blank_mute;   /* blank with its audio (usb_hid.c): 1 = the USB capture only, 2 = the analogue output too */
+static __xdata uint8_t  audio_blank_mute;   /* blank with its audio (hid_cmd.c): 1 = the USB capture only, 2 = the analogue output too */
 static __bit audio_streaming;
 static __xdata uint32_t audio_last_rate = 48000uL;
 static __xdata uint8_t  audio_vol_db;      /* attenuation in dB, 0..40 */
@@ -1381,8 +1381,13 @@ void audio_on_xfer_not_ready(uint16_t cur_uframe) {
 
 /* The hardware gain that belongs to the mute, blank and volume settings: 0 = silent, 0xFF = 0 dB */
 #ifdef BOARD_MS2130S
+#ifdef BOARD_MS2131S
+#define BLANK_MUTES_GAIN 2u     /* the 3.5 mm output comes after this gain: a blanked capture alone leaves it on */
+#else
+#define BLANK_MUTES_GAIN 1u
+#endif
 uint8_t audio_get_gain(void) {
-    return (audio_muted || audio_blank_mute) ? 0u : audio_vol_gain[audio_vol_db];
+    return (audio_muted || audio_blank_mute >= BLANK_MUTES_GAIN) ? 0u : audio_vol_gain[audio_vol_db];
 }
 #endif
 
@@ -1390,7 +1395,7 @@ static void audio_apply_gain(void) {
 #ifdef BOARD_MS2130S
     XREG(0xD2A3) = (uint8_t)~audio_get_gain();      /* attenuation: out = in x (256 - v) / 256 */
 #ifdef BOARD_MS2131S
-    /* That is the HDMI audio, before the mic and line-in are mixed in: this silences the mix */
+    /* That is the HDMI audio, before the mic and line-in are mixed in: this silences all that goes to USB */
     if (audio_muted || audio_blank_mute) XREG(0xF0B0) |= 0x04u;
     else XREG(0xF0B0) &= (uint8_t)~0x04u;
 #endif
@@ -1414,7 +1419,7 @@ uint8_t audio_get_mute(void) {
  * Silence for a blanked capture, on top of the host's own mute. 0xF0B0 bit 2 zeroes the samples on their
  * way to USB and leaves the analogue output alone (measured: exact zeros in the capture, the jack unchanged).
  * mode 2 (HDMI OUT is blanked as well) also takes the gain to 0, which silences the analogue output too.
- * The MS2130S has neither output and only uses its gain.
+ * The S boards do both in audio_apply_gain(). The MS2130S has neither output and only uses its gain.
  */
 void audio_set_blank_mute(uint8_t mode) {
     audio_blank_mute = mode;
@@ -1425,7 +1430,7 @@ void audio_set_blank_mute(uint8_t mode) {
     audio_apply_gain();
 }
 
-#ifdef BOARD_MS2131      /* the only one with an analogue output */
+#ifdef BOARD_MS2131      /* for its codec_tick(): on the MS2131S 0xF0B0 mutes the mic too */
 uint8_t audio_is_silent(void) {
     return (audio_muted || audio_blank_mute == 2u) ? 1u : 0u;
 }
