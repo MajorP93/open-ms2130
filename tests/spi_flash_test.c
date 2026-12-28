@@ -37,7 +37,7 @@ static uint8_t *spif_bit(void) {
 void usb_hid_drain_long(void) {}
 #include "../src/spi_flash.c"
 
-/* Each command has to return, whatever the flash does */
+/* Each command has to return, whatever the flash does. A chip erase waits five times, for a flash of unknown size */
 static void all(unsigned long at_least, unsigned long at_most) {
     static uint8_t page[SPI_PAGE_SIZE];
     for (int i = 0; i < 4; i++) {
@@ -47,14 +47,15 @@ static void all(unsigned long at_least, unsigned long at_most) {
         if (i == 2) spi_flash_block_erase(0);
         if (i == 3) spi_flash_chip_erase();
         CHECK(flash != WORKS || commands == 1);
-        CHECK(polls >= at_least && polls <= at_most);
+        if (i == 3 && flash == WORKS) CHECK(polls >= at_least && polls <= at_most + 4);
+        else CHECK(polls >= at_least * (i == 3 ? 5 : 1) && polls <= at_most * (i == 3 ? 5 : 1));
         CHECK(cs == 1);
     }
 }
 
 int main(void) {
     flash = WORKS;    all(1001, 1001);          /* waits until it is done, and no longer */
-    flash = STUCK;    all(500000, 600000);      /* at least the 2 s that a 64 KB erase can take */
+    flash = STUCK;    all(500000, 600000);      /* at least the 2 s that a 64 KB erase can take. Chip: over 15 s */
     flash = OPEN_BUS; all(100, 1000);
     flash = DEAD;     all(100, 1000);
     printf("spi_flash waits: ok\n");

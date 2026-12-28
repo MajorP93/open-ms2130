@@ -29,8 +29,9 @@
 
 /*
  * Limits of the wait for the end of a program or erase command, so that a flash that doesn't answer or never gets
- * done can't stop the main loop, and USB with it. The longest command, a 64 KB erase, takes up to 2 s: 4 us a poll
- * would do, and a poll moves two bytes over SPI. A ready or busy flash never answers 0xFF, that is an open bus.
+ * done can't stop the main loop, and USB with it. A 64 KB erase takes up to 2 s: 4 us a poll would do, and the CPU
+ * alone needs 7 to 10 us for one, depending on the compiler. A ready or busy flash never answers 0xFF, that is an
+ * open bus.
  */
 #define SPI_BUSY_ROUNDS    8u        /* of 65,536 polls */
 #define SPI_NO_ANSWER      255u
@@ -236,11 +237,15 @@ void spi_flash_write_page_fast(uint32_t addr, const __xdata uint8_t *buf) {
 #endif
 
 #ifndef BOARD_MS2130S   /* it never erases more than a sector at a time: flash_update.c */
+/* Also for a flash whose ID can't be read, so its size and time are unknown. A busy flash would ignore the MS2131's
+ * serial number, which is written back next, so the waits together last over 18 s. An erase that takes longer than the
+ * flash tool's 15 s is an error there. */
 void spi_flash_chip_erase(void) {
     SPI_OP_BEGIN();
     spi_write_enable();
     spi_begin(SPI_CMD_CHIP_ERASE);
-    spi_end_busy();
+    SPI_CS = 1;
+    for (uint8_t n = 5u; n != 0u; n--) spi_wait_busy();
 }
 #else
 /* Sector erase without the wait, which can take longer than the main loop should stand still */
