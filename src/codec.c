@@ -129,10 +129,11 @@ __xdata uint8_t codec_dbg_present;
 #define IN_MIC      0x02u
 #define MIC_TICKS   5u                  /* the plug is in for 0.5 s before the mic is mixed in */
 __xdata uint8_t codec_dbg_inputs;       /* mixed into the USB audio now: IN_* */
-static __xdata uint8_t line_in = 0u;
+static __xdata uint8_t line_in;
 static __xdata uint8_t mic_wait;
 #endif
-static __xdata uint8_t mic_level;     /* as the codec has it */
+#define LEVEL_UNKNOWN 0xFFu             /* a write was missed, maybe on one side only: send both again */
+static __xdata uint8_t mic_level;       /* as the codec has it */
 static __xdata uint8_t out_level = CODEC_OUT_MAX;
 static __xdata uint8_t out_written;     /* as the codec has it */
 
@@ -169,18 +170,28 @@ static uint8_t codec_write(uint8_t reg, uint8_t val) {
     return ack;
 }
 
-/* Output 1 volume. The table sets the registers' update bits, so the right one applies both. */
-static void out_update(void) {
-    uint8_t level = out_level, ok;
+/* Write the left (reg) and right register of a pair. Returns 0 if the codec missed one. */
+static uint8_t codec_write_pair(uint8_t reg, uint8_t val) {
+    uint8_t ok;
 
-    if (!codec_dbg_present || level == out_written) return;
     BUS_TAKE();
     half_bit();
-    level |= OUT_ZERO_CROSS;
-    ok = codec_write(CODEC_UPDATE(2u), level);
-    ok &= codec_write(CODEC_UPDATE(3u), level);
+    ok = codec_write(reg, val);
+    ok &= codec_write((uint8_t)(reg + 2u), val);
     BUS_GIVE();
-    out_written = ok ? out_level : 0xFFu; /* force retry after a partial write */
+    return ok;
+}
+
+/* Output 1 volume. The table sets the registers' update bits, so the right one applies both. */
+static void out_update(void) {
+    if (!codec_dbg_present || out_level == out_written) return;
+    out_written = codec_write_pair(CODEC_UPDATE(2u), out_level | OUT_ZERO_CROSS) ? out_level : LEVEL_UNKNOWN;
+}
+
+/* Mic volume, 0 = mute. Returns 0 if the codec missed it: then again at the next tick */
+static uint8_t mic_update(uint8_t level) {
+    if (level != mic_level) mic_level = codec_write_pair(CODEC_UPDATE(21u), level) ? level : LEVEL_UNKNOWN;
+    return mic_level == level;
 }
 
 void codec_set_out_level(uint8_t level) {
@@ -240,14 +251,7 @@ void codec_tick(void) {
         in |= IN_MIC;
         level = (uint8_t)(MIC_0DB + 2 * (int8_t)(audio_get_volume() >> 8));
     }
-    if (level != mic_level) {
-        BUS_TAKE();
-        half_bit();
-        if (codec_write((21u << 1) | 1u, level) & codec_write((22u << 1) | 1u, level)) mic_level = level;
-        BUS_GIVE();
-        if (level != mic_level) return; /* the codec missed it: again at the next tick */
-    }
-    if (in == codec_dbg_inputs) return;
+    if (!mic_update(level) || in == codec_dbg_inputs) return;
     XREG(0xD284) = 0x09u;
     XREG(0xD286) = 0x09u;
     XREG(0xD28D) = (XREG(0xD28D) & (uint8_t)~0x18u) | ((in & IN_LINE) ? 0x08u : 0x10u);
@@ -271,12 +275,6 @@ void codec_tick(void) {
     } else {
         XREG(0xF0A2) = 0x08;
     }
-    if (level == mic_level) return;
-    mic_level = level;
-    BUS_TAKE();
-    half_bit();
-    codec_write(CODEC_UPDATE(21u), level);
-    codec_write(CODEC_UPDATE(22u), level);
-    BUS_GIVE();
+    mic_update(level);
 }
 #endif

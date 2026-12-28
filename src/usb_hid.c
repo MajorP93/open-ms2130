@@ -165,7 +165,7 @@ uint8_t usb_hid_is_superspeed(void) {
 }
 static __xdata uint8_t usb_config_val;
 #ifdef BOARD_MS2130S
-static __xdata uint8_t host_seen = 0u;   /* a link came up since the start or the last retry (usb_hid_retry_tick) */
+static __xdata uint8_t host_seen;   /* a link came up since the start or the last retry (usb_hid_retry_tick) */
 #endif
 static __xdata uint8_t audio_alt;
 #ifdef BOARD_MS2130S
@@ -744,9 +744,9 @@ uint8_t usb_hid_is_configured(void) {
  */
 #define RETRY_TICKS 80u
 #define RETRY_MAX   3u
-__xdata uint8_t usb_dbg_retries = 0u;           /* new connections since the card was last configured */
-__xdata uint8_t usb_dbg_retry_all = 0u;         /* ... since the start */
-static __xdata uint8_t retry_ticks = 0u;
+__xdata uint8_t usb_dbg_retries;                /* new connections since the card was last configured */
+__xdata uint8_t usb_dbg_retry_all;              /* ... since the start */
+static __xdata uint8_t retry_ticks;
 
 void usb_hid_retry_tick(void) {                 /* ~10 Hz */
     if (usb_config_val) {

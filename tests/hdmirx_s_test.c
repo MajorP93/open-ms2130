@@ -56,7 +56,7 @@ static struct { uint16_t clk, w, h, htot; uint8_t cd; } src;
 static uint16_t phy[256];
 static int phy_dead, phy_ops, bad_eq_mask, always_errors, no_timing, hcount;
 static unsigned last_addr;
-static int gcp_gone;              /* a core reset forgets the last General Control Packet for a while */
+static int gcp_gone;              /* a core reset forgets the last General Control Packet: this many polls without one */
 
 static uint32_t get32(unsigned a) { return regs[a] | regs[a+1] << 8 | regs[a+2] << 16 | (uint32_t)regs[a+3] << 24; }
 static void put32(unsigned a, uint32_t v) { for (int i = 0; i < 4; i++) regs[a+i] = (uint8_t)(v >> (8 * i)); }
@@ -80,7 +80,7 @@ static void hardware(void) {
         }
         put32(HDMI_PHY_I2C_OP, 0);
     }
-    if (last_addr == HDMI_CORE_SW_RST + 3) { gcp_gone = 1; regs[HDMI_STS + 3] &= 0x0F; }
+    if (last_addr == HDMI_CORE_SW_RST + 3) { gcp_gone = 2; regs[HDMI_STS + 3] &= 0x0F; }
     last_addr = 0;
 }
 
@@ -111,7 +111,7 @@ static void settle(void) {
         && phy[0x32] == (src.clk > 34125 ? 0x4445 : 0x4444);
     put32(HDMI_MD_STS, live ? 0x7F07 : 0);
     put32(HDMI_STS, 0x0F000040u | (uint32_t)(live && !gcp_gone ? src.cd : 0) << 28);
-    gcp_gone = 0;
+    if (gcp_gone) gcp_gone--;
     if (live) { /* otherwise the old size stays readable, as on the card */
         put32(0xE14C, (uint32_t)src.htot << 16);
         put32(HDMI_MD_HACT_PX, src.w);

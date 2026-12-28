@@ -433,20 +433,14 @@ static void aclk_count(uint32_t t) __reentrant {
 }
 
 static void aclk_set(uint8_t i) {
-#ifdef BOARD_MS2131S
-    static __xdata uint8_t n, ml;           /* no internal RAM left */
-    uint8_t ea = EA;
-#else
-    uint8_t n = aclk_n[i], ml = (uint8_t)aclk_m[i], mh = (uint8_t)(aclk_m[i] >> 8), ea = EA;
+    uint8_t n = aclk_n[i], ml = (uint8_t)aclk_m[i], ea = EA;
+#ifndef BOARD_MS2131S
+    uint8_t mh = (uint8_t)(aclk_m[i] >> 8);
 #endif
     if (i == aclk_cur) return;
     aclk_count(aclk_now());
     if (i == aclk_cur + 1u) aclk_adv += aclk_cost[aclk_cur];
     aclk_cur = i;
-#ifdef BOARD_MS2131S
-    n = aclk_n[i];
-    ml = (uint8_t)aclk_m[i];
-#endif
     /* Back to back, see aclk_cost[] */
     EA = 0;
 #ifdef BOARD_MS2131S

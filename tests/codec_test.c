@@ -82,6 +82,8 @@ int main(void) {
     codec_set_line_in(0); codec_tick(); CHECK(ROUTE(0x10, 1) && codec[21] == 0x1C3 && writes == n);
     deaf = 1; MIC_OPEN = 1; codec_tick(); CHECK(codec_dbg_inputs == 2 && ROUTE(0x10, 1));   /* a missed write is sent again */
     codec_tick(); CHECK(!deaf && codec[21] == 0x100 && codec[22] == 0x100 && ROUTE(0x10, 2) && !codec_dbg_inputs);
+    MIC_OPEN = 0; for (int i = 0; i < 4; i++) codec_tick(); deaf = 1; codec_tick(); CHECK(codec[21] == 0x100 && codec[22] == 0x1C3);
+    MIC_OPEN = 1; codec_tick(); CHECK(!deaf && codec[22] == 0x100 && !codec_dbg_inputs);                /* unplugged after half a write */
     CHECK((xreg[0xD28D] & 0x46) == 0x46 && (xreg[0xD28E] & 0x3C) == 0x20 && errors == 0);
     MIC_OPEN = 0; for (int i = 0; i < 5; i++) codec_tick(); CHECK(codec_dbg_inputs == 2);
     codec_set_line_in(1); codec_init(); CHECK(codec[21] == 0x100 && !codec_dbg_inputs);     /* started with both there */
@@ -114,6 +116,8 @@ int main(void) {
     muted = 1; codec_tick(); CHECK(codec[21] == 0x100 && codec[22] == 0x100 && xreg[0xF0A2] == 9);
     muted = 0; volume = 0; codec_tick(); CHECK(codec[21] == 0x1C3);
     MIC_JACK = 0; codec_tick(); CHECK(codec[21] == 0x100 && xreg[0xF0A2] == 8 && errors == 0);
+    MIC_JACK = 1; deaf = 1; codec_tick(); CHECK(codec[21] == 0x100 && codec[22] == 0x1C3);              /* one side missed, */
+    MIC_JACK = 0; codec_tick(); CHECK(!deaf && codec[21] == 0x100 && codec[22] == 0x100 && errors == 0);    /* and unplugged */
 
     n = writes; codec_tick(); CHECK(writes == n && codec_get_out_level() == CODEC_OUT_MAX);          /* output jack level */
     for (unsigned l = 0; l <= CODEC_OUT_MAX; l++) { codec_set_out_level((uint8_t)l); codec_tick(); CHECK(codec[2] == (0x180 | l) && codec[3] == codec[2]); }
