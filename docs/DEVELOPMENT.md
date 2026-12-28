@@ -342,7 +342,7 @@ Run `make ctl-win-test` with MinGW and Wine, or `make ctl-win-test WINE=` in MSY
 
 | Subsystem | Registers | Healthy Live State | What to Check When Broken |
 | :--- | :--- | :--- | :--- |
-| **Output Pixel Clock & VPLL** | `0xF006`, `0xD145`, `0xD148..0xD14B`, `0xD156` | `0xD156 == 0x07` (locked); `VPLL == 2 × (480 MHz / (0xF006 + 1))` (`D145=2/3/4` for `F006=0x02/0x05/0x0B`) | If `0xD156 != 0x07`, VPLL failed to lock. If `VPLL != 2 × pclk`, MJPEG will squish vertically or slip MCUs. |
+| **Output Pixel Clock & VPLL** | `0xF006`, `0xD145`, `0xD148..0xD14B`, `0xD156` | `0xD156` bit 0 set (locked, normally `0x03`); `VPLL == 2 × (480 MHz / (0xF006 + 1))` (`D145=2/3/4` for `F006=0x02/0x05/0x0B`) | If it is clear, the VPLL failed to lock. If `VPLL != 2 × pclk`, MJPEG will squish vertically or slip MCUs. |
 | **Output VSYNC / Timing Gen** | `0xF620`, `0xF622..0xF625` | Writing `0xF620 = 0x01` self-clears to `0x00` within `16.7 ms` (60 Hz) | If `0xF620` stays `0x01` after `50 ms`, the output timing generator or bridge clock is stopped. |
 | **Video Bridge & Format Mux** | `0xF04C`, `0xF04D`, `0xF007`, `0xF050`, `0xF00B`, `0xF00C` | Streaming YUY2: `F04C=0x01`, `F04D=0x60`, `F007=0x03`, `F050=0x00`, `F00B=0xFF`, `F00C=0x01`. Streaming MJPEG: `F04C=0x03`. | `F04C` bit 1 (`0x02`) selects MJPEG vs YUY2 and **must** be set before `0xF120 = 0x89`. |
 | **Video Packetizer (`0xF12x`)** | `0xF120..0xF12F` | Streaming: `F120=0x89`, `F121=0x07`, `F124..F127=00 F0 00 78`, `F128..F129=30 F8`, `F12A=0x00`, `F12C=0x0C` | Idle/stopped: `F120=0x80`. If streaming has `F120=0x89` and `F620` clears, but host sees `0 fps`, EP 7 / `0xF120` is deadlocked. |

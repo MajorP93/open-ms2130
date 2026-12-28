@@ -95,9 +95,9 @@ static void video_vpll_set(uint8_t post_div_idx) {
     XREG(0xD145)  = post_div_idx;
     XREG(0xD14F)  = 0x00;                    /* update */
     XREG(0xD140) &= (uint8_t)~0x07;          /* power up */
-    delay_ms(80u);
+    delay_10us(10u);
     run_table(vpll_on_table);
-    reg_wait(0xD156u, 0x07u);
+    reg_wait(0xD156u, 0x01u);                /* locked 0.35 ms later. Bit 2 never comes with this VCO */
     current_vpll_div = post_div_idx;
 }
 
@@ -183,7 +183,7 @@ void video_power_down(void) {
  * fails 4-6, 14-17 and 26-28), so the tap calibrated at boot can be a bad one for every
  * stream (~1.5% corrupted pixels). The VPLL rate doesn't matter, and relocking it later (a
  * different output mode) keeps the map; the FRC/timing registers and 0xF5C1 survive the
- * controller reset. f006_val = the new stream's 0xF006. Blocks ~160 ms, half of it for the VPLL.
+ * controller reset. f006_val = the new stream's 0xF006. Blocks ~2 ms.
  */
 static const __code regop_t power_up_table[] = {
     REG_CLR(0xF5CF, 0x20), /* release refresh/write inhibit */
@@ -201,7 +201,7 @@ void video_power_up(uint8_t f006_val) {
     video_apply_pixel_clock(f006_val);        /* VPLL + output clock before the SDRAM */
     REG_CLK_USB1 |= 0x40u;                    /* SDRAM controller out of reset */
     XREG(0xF5ED) |= 0x01u;                    /* SDRAM power up */
-    delay_ms(80u);
+    delay_ms(1u);                             /* stock: ~0.2. The tap map is the same after 0.1, 1 and 80 ms */
     run_table(power_up_table);
 }
 
