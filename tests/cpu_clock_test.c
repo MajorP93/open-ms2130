@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
-/* Host test for cpu_clock_init() and cpu_clock_fast() in src/cpu_clock.c: the 8051 hangs when it is switched to a PLL that doesn't run, so
- * every access is checked in order */
+/* Host test for cpu_clock_init() and cpu_clock_fast() in src/cpu_clock.c: the 8051 hangs when it is switched to a PLL
+ * that doesn't run, so every access is checked in order */
 #include <stdint.h>
 #define TEST_SFRS
 #include "test_common.h"

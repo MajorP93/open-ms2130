@@ -135,14 +135,16 @@ void dwc_hdmi_mod32(uint16_t addr, uint32_t mask, uint32_t val) {
  * overflowed during a PHY relock, see usb_hid_drain() */
 void delay_ms_approx(uint8_t ms) {
     uint8_t k;
-    uint16_t i, loops = 2000u;
-#if CPU_X > 1u
-    if (cpu_x != 1u) loops = 2000u * CPU_X;  /* outside of the loop, or every pass takes several times as long */
-#endif
+    uint16_t i;
     usb_hid_poll();
     while (ms--) {
         for (k = 4u; k; k--) {
-            i = loops;
+            i = 2000u;
+#if CPU_X > 1u
+            /* Before every loop, because the USB poll can start the first stream, which changes the clock. Not in
+             * the loop: every pass would take several times as long */
+            if (cpu_x != 1u) i = 2000u * CPU_X;
+#endif
             do {
                 __asm nop __endasm;
             } while (--i);

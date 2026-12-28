@@ -31,8 +31,8 @@
 /*
  * Limits of the wait for the end of a program or erase command, so that a flash that doesn't answer or never gets
  * done can't stop the main loop, and USB with it. A 64 KB erase takes up to 2 s: 4 us a poll would do, and the CPU
- * alone needs 7 to 10 us for one at 24 MHz, depending on the compiler. A ready or busy flash never answers 0xFF, that is an
- * open bus.
+ * alone needs 7 to 10 us for one at 24 MHz, depending on the compiler. A ready or busy flash never answers 0xFF, that
+ * is an open bus.
  */
 #define SPI_BUSY_ROUNDS    (8u * CPU_X)    /* of 65,536 polls */
 #define SPI_NO_ANSWER      255u

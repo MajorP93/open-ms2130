@@ -502,7 +502,7 @@ static __xdata int32_t  aclk_dev;    /* aclk_adv of the interval */
 static uint8_t aclk_integrate(void) __reentrant {
     uint32_t c, h;
     if (aclk_dbg_per) {
-        c = aclk_dt * aclk_dbg_per;                       /* crystal clocks */
+        c = aclk_dt * aclk_dbg_per;                       /* CPU clocks */
         aclk_dbg_d = (int32_t)(c - (uint32_t)aclk_duf * ACLK_UF);
         /* > 2 ticks (readout) + 0.4 % off: SOFFN wrapped (> 2 s gap) or stopped (U1/U2) */
         h = 2uL * aclk_dbg_per + (c >> 8);
@@ -515,7 +515,7 @@ static uint8_t aclk_integrate(void) __reentrant {
     return 1u;
 }
 
-/* Integrate it, exactly, in crystal clocks. aclk_dev x per / 2^20 = what the device clock gained on the crystal, in
+/* Integrate it, exactly, in CPU clocks. aclk_dev x per / 2^20 = what the device clock gained on the crystal, in
  * clocks x 16. Remainders are carried, so the sum stays exact */
 static void aclk_filter(void) {
     static __xdata int32_t v;                /* one operation at a time, as in aclk_count() */
