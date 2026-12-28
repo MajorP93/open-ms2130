@@ -654,8 +654,6 @@ void hdmirx_init(const __xdata uint8_t *edid) {
     hdmirx_core_setup();
 
     /* 3. Synopsys HDMI RX PHY Gen3 I2C init */
-    XREG(0xE2E0) = 0x28;
-    XREG(0xE2E1) = 0x2F;
     dwc_hdmi_write32(HDMI_PHY_I2C_CTRL, 0x00000042uL);
     delay_ms_approx(2u);
     /* Without bit 1 the PHY often finds no clock below ~50 MHz (480p) when
