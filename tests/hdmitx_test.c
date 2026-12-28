@@ -12,14 +12,11 @@
 static uint8_t regs[0x10000];
 static uint8_t *simreg(unsigned addr);
 #define XREG(addr) (*simreg(addr)) /* lets the simulated hardware react before every access */
-#define MS2130_REGS_H              /* SFR declarations only SDCC understands */
-#define HDMI_CS_RGB       0u
-#define HDMI_CS_YCBCR422  1u
-#define HDMI_CS_YCBCR444  2u
-#define HDMI_CS_YCBCR420  3u
-#define HDMI_PDEC_AVI_HB  0xE3A0u
-#define HDMI_PDEC_AVI_PB  0xE3A4u
-/* hw.c's PLL registers (pll_start() isn't tested here) */
+/* SDCC's SFR declarations: nothing here uses them */
+#define __at(a)
+#define __sfr  extern volatile uint8_t
+#define __sbit extern volatile uint8_t
+#include "../src/ms2130_regs.h"
 #define REG_PLL_GATE XREG(0xF00E)
 #define REG_PLL_PWR0 XREG(0xF026)
 #define REG_PLL_PWR1 XREG(0xF027)
@@ -44,6 +41,8 @@ uint16_t settings_crc16(uint16_t crc, const uint8_t *p, uint8_t n) {
 /* --- stand-ins for hdmirx.c --- */
 static uint8_t locked, cs_now, bpc_now = 8;
 static uint16_t clk_now;
+static void sim_write32(unsigned addr, uint32_t v);
+void dwc_hdmi_write32(uint16_t addr, uint32_t v) { sim_write32(addr, v); }
 uint8_t hdmirx_is_locked(void) { return locked; }
 uint8_t hdmirx_get_colorspace(void) { return cs_now; }
 uint8_t hdmirx_get_bpc(void) { return bpc_now; }
@@ -59,8 +58,8 @@ static uint8_t monitor[256];
 static int nack, dead, flip, bursts;   /* bursts left to fail with NACK / no answer / a wrong bit */
 
 static void hardware(void) {
-    if (last_addr == RX_PKT_CLR + 3)          /* write 1 to clear, the last byte writes the word */
-        for (int k = 0; k < 4; k++) regs[RX_PKT_STS + k] &= (uint8_t)~regs[RX_PKT_CLR + k];
+    if (last_addr == HDMI_PDEC_ICLR + 3)          /* write 1 to clear, the last byte writes the word */
+        for (int k = 0; k < 4; k++) regs[HDMI_PDEC_ISTS + k] &= (uint8_t)~regs[HDMI_PDEC_ICLR + k];
     if (last_addr == TX_PACKET_DATA && fifo_n < 64) fifo[fifo_n++] = regs[TX_PACKET_DATA];
     if (last_addr == TX_PACKET) fifo_n = 0;
     if (last_addr == TX_PACKET_DATA && fifo_n == regs[TX_PACKET + 2] + 1) {
@@ -89,6 +88,7 @@ static void hardware(void) {
 }
 
 static uint8_t *simreg(unsigned addr) { hardware(); last_addr = addr; return &regs[addr]; }
+static void sim_write32(unsigned addr, uint32_t v) { for (unsigned i = 0; i < 4; i++) XREG(addr + i) = (uint8_t)(v >> (8 * i)); }
 
 static void run(int ticks) {
     while (ticks--) {
@@ -455,12 +455,12 @@ static void drm_source(const char *pb) {
     b[0] = (uint8_t)-s;
     regs[RX_DRM_HB] = 1; regs[RX_DRM_HB + 1] = 26;
     memcpy(&regs[RX_DRM_PB], b, 27);
-    regs[RX_PKT_STS + 3] |= 0x40;
+    regs[HDMI_PDEC_ISTS + 3] |= 0x40;
 }
 /* PQ, BT.2020 primaries, D65, 1000 / 0.005 nits, MaxCLL 1000, MaxFALL 400 */
 #define DRM_PQ "02 00 c2 33 c4 86 4c 1d b8 0b d0 84 80 3e 13 3d 42 40 e8 03 32 00 e8 03 90 01"
 
-static void run_hdr(int ticks) { while (ticks--) { regs[RX_PKT_STS + 3] |= 0x40; run(1); } } /* the source keeps sending */
+static void run_hdr(int ticks) { while (ticks--) { regs[HDMI_PDEC_ISTS + 3] |= 0x40; run(1); } } /* the source keeps sending */
 static int drm_out(void) { return (regs[0xFB0E] & 0x04) != 0; }
 static int drm_is_rx(void) { return packet[2][0] == 1 && packet[2][1] == 0x87 && packet[2][2] == 26 && !memcmp(&packet[2][3], &regs[RX_DRM_PB], 27); }
 
@@ -471,17 +471,17 @@ static void test_drm(void) {
     CHECK(hdmitx_dbg_out == OUT_ON && !drm_out() && drm_sends == 0);      /* SDR source */
     drm_source(DRM_PQ); run(1);
     CHECK(drm_out() && drm_is_rx() && drm_sends == 1 && (regs[0xFB0E] & 0x60) == 0x60);
-    CHECK(!(regs[RX_PKT_STS + 3] & 0x40));                                 /* "received" cleared */
-    for (int i = 0; i < 20; i++) { regs[RX_PKT_STS + 3] |= 0x40; run(1); CHECK(drm_out()); }
+    CHECK(!(regs[HDMI_PDEC_ISTS + 3] & 0x40));                                 /* "received" cleared */
+    for (int i = 0; i < 20; i++) { regs[HDMI_PDEC_ISTS + 3] |= 0x40; run(1); CHECK(drm_out()); }
     CHECK(drm_sends == 1);                                                 /* the same one: sent once */
-    regs[RX_DRM_PB + 5] ^= 0x10; regs[RX_PKT_STS + 3] |= 0x40; run(1);     /* bad checksum: keep the last */
+    regs[RX_DRM_PB + 5] ^= 0x10; regs[HDMI_PDEC_ISTS + 3] |= 0x40; run(1);     /* bad checksum: keep the last */
     CHECK(drm_out() && drm_sends == 1 && packet[2][3 + 5] != regs[RX_DRM_PB + 5]);
     drm_source("03 00"); run(1); CHECK(drm_out() && drm_is_rx() && drm_sends == 2); /* HLG */
     run(5); CHECK(drm_out());                                              /* the source stopped... */
     run(1); CHECK(!drm_out());                                             /* ...~0.6 s later it's off */
     run(10); CHECK(!drm_out() && drm_sends == 2);                          /* the stale copy stays unsent */
     drm_source(DRM_PQ); run(1); CHECK(drm_out() && drm_sends == 3);
-    regs[RX_DRM_HB + 1] = 13; regs[RX_PKT_STS + 3] |= 0x40; run(1);        /* wrong length: keep the last */
+    regs[RX_DRM_HB + 1] = 13; regs[HDMI_PDEC_ISTS + 3] |= 0x40; run(1);        /* wrong length: keep the last */
     CHECK(drm_out() && drm_sends == 3);
     source(RAW(148500), "00", "00"); run(1); drm_source(DRM_PQ); run(3);   /* DVI output: no InfoFrames */
     CHECK(hdmitx_dbg_out == OUT_ON && (regs[0xFB03] & 1) && !drm_out());
@@ -502,13 +502,13 @@ static void test_drm_mode_change(void) {
     reset(); make_monitor(); plug(1); source(RAW(248875), AVI_1440P60); run(8);
     drm_source(DRM_PQ); run_hdr(3); CHECK(hdmitx_dbg_out == OUT_ON && drm_out() && drm_sends == 1);
     sends = hdmitx_dbg_starts;
-    regs[RX_PKT_STS + 3] |= 0x40;                                          /* its last one, then 1080p60 in SDR */
+    regs[HDMI_PDEC_ISTS + 3] |= 0x40;                                          /* its last one, then 1080p60 in SDR */
     source(RAW(148500), "02 0d 10", "12 08 88 00 10 00 00 00 00 00 00 00 00");
     for (int i = 0; i < 12; i++) { run(1); CHECK(!drm_out() && drm_sends == 1); }
-    CHECK(hdmitx_dbg_out == OUT_ON && hdmitx_dbg_starts == sends + 1 && !(regs[RX_PKT_STS + 3] & 0x40));
+    CHECK(hdmitx_dbg_out == OUT_ON && hdmitx_dbg_starts == sends + 1 && !(regs[HDMI_PDEC_ISTS + 3] & 0x40));
     run_hdr(1); CHECK(drm_out() && drm_sends == 2);                        /* HDR again: sent at once */
     /* the same when only the input drops out for a moment */
-    regs[RX_PKT_STS + 3] |= 0x40; locked = 0; run(1); locked = 1;
+    regs[HDMI_PDEC_ISTS + 3] |= 0x40; locked = 0; run(1); locked = 1;
     for (int i = 0; i < 12; i++) { run(1); CHECK(!drm_out() && drm_sends == 2); }
 }
 

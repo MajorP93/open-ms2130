@@ -235,14 +235,14 @@ void spi_flash_write_page_fast(uint32_t addr, const __xdata uint8_t *buf) {
 }
 #endif
 
+#ifndef BOARD_MS2130S   /* it never erases more than a sector at a time: flash_update.c */
 void spi_flash_chip_erase(void) {
     SPI_OP_BEGIN();
     spi_write_enable();
     spi_begin(SPI_CMD_CHIP_ERASE);
     spi_end_busy();
 }
-
-#ifdef BOARD_MS2130S
+#else
 /* Sector erase without the wait, which can take longer than the main loop should stand still */
 void spi_flash_erase_start(uint32_t addr) {
     SPI_OP_BEGIN();
@@ -273,9 +273,11 @@ void spi_flash_sector_erase(uint32_t addr) {
     spi_erase_cmd(SPI_CMD_SECTOR_ERASE, addr);
 }
 
+#ifndef BOARD_MS2130S
 void spi_flash_block_erase(uint32_t addr) {
     spi_erase_cmd(SPI_CMD_BLOCK_ERASE, addr);
 }
+#endif
 
 void spi_flash_read_jedec(__xdata uint8_t *id) {
     SPI_OP_BEGIN();
@@ -309,7 +311,9 @@ static void spi_mode_reset(void) {
  */
 uint8_t spi_flash_raw_read(const __xdata uint8_t *out, uint8_t nout, uint8_t skip,
                            __xdata uint8_t *in, uint8_t nin) {
-    static const __code uint8_t raw_ops[9] = { 0x9F, 0x4B, 0x5A, 0x90, 0x05, 0x35, 0x15, 0xAB, 0xFF };
+    static const __code uint8_t raw_ops[9] = {
+        SPI_CMD_READ_JEDEC, SPI_CMD_READ_UID, 0x5A /* SFDP */, 0x90, SPI_CMD_READ_SR, 0x35, 0x15, 0xAB, 0xFF
+    };
     uint8_t i, op = out[0];
     if (nout == 0u || nout > 5u) return 0u;
     for (i = 0u; raw_ops[i] != op; i++) {

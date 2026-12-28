@@ -741,9 +741,11 @@ uint8_t hdmirx_get_bpc(void) {
     }
 }
 
+#ifndef BOARD_MS2130S
 uint16_t hdmirx_get_pixclk_raw(void) {
     return hdmirx_dc_to_px(hdmi_clk_rate);
 }
+#endif
 
 uint8_t hdmirx_get_input_size(__xdata uint16_t *w, __xdata uint16_t *h) {
     uint16_t iw = hdmirx_dc_to_px(XREG16(HDMI_MD_HACT_PX));
