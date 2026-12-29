@@ -214,7 +214,11 @@ sudo pacman -S sdcc python
 
 # Debian / Ubuntu
 sudo apt install sdcc python3
+
+# Fedora
+sudo dnf install sdcc python3
 ```
+Fedora installs the SDCC programs with an `sdcc-` prefix, so check with `sdcc-sdcc --version` and name them for every `make` there: `make SDCC=sdcc-sdcc SDAS=sdcc-sdas8051`. (Adding `/usr/libexec/sdcc` to `PATH` instead does not work: the compiler then cannot find its preprocessor.)
 
 ## Build & Flash
 ```bash
