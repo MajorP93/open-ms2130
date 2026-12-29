@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
-/* Host test for video_compute_matched_timing() in src/video_timing.c: the output rate for an input and a request, how
- * it is locked to the input, and totals that the timing generator and the genlock can take.
+/* Host test for src/video_timing.c. video_compute_matched_timing(): the output rate for an input and a request, how
+ * it is locked to the input, and totals that the timing generator and the genlock can take. video_calc_geometry():
+ * the width that is stored of inputs wider than 1920.
  * Only what it reaches has a stand-in (LINK_REACHED in the Makefile). */
 #include "test_common.h"
 
@@ -12,9 +13,12 @@ uint8_t cur_is_mjpeg, frc_low_latency, sd_level, usb_level, big_slow, gl_dbg_sta
 uint16_t rd_htot = 3350, rd_dbg_htot = 3350;
 static uint32_t in_ticks;                       /* input period, 24 MHz ticks */
 static uint8_t superspeed = 1;
+sdram_cal_t sdram_dbg_cal[5];
+uint8_t vid_dbg_pll2_mode;
 uint32_t hdmirx_get_frame_ticks(void) { return in_ticks; }
 uint8_t usb_hid_is_superspeed(void) { return superspeed; }
-uint16_t hdmirx_get_pixclk_raw(void) { return 0; }  /* unknown: no fast read over 1080p */
+static uint16_t in_raw;                         /* pixel clock, kHz x 64 / 375; 0 = unknown: no fast read over 1080p */
+uint16_t hdmirx_get_pixclk_raw(void) { return in_raw; }
 void usb_hid_drain(void) {}
 uint8_t video_is_60(void) { return 0; }
 static uint16_t size_w, size_h;                 /* input */
@@ -99,6 +103,46 @@ static void test_shape(void) {
     CHECK(shown(1920, 540, 1, 640, 480, 640, 480));
 }
 
+/* 210 MHz: every output over 1920 wide, and up to 1080p for inputs of which it shows more than half the width, on a chip
+ * whose sweep at that clock found enough taps */
+static void test_wants_210(void) {
+    static const struct { uint16_t in, out; uint8_t wide; } k[] = {
+        { 2560, 1920, 1 }, { 2560, 1600, 1 }, { 2560, 1280, 0 }, { 3440, 1920, 1 }, { 3840, 1920, 0 }, { 1920, 1920, 0 },
+    };
+    static const struct { uint8_t win, ok; } c[] = { { 20, 1 }, { 32, 1 }, { SDRAM_WIN_MIN, 1 }, { SDRAM_WIN_MIN - 1u, 0 }, { 0, 0 }, { 0xFF, 0 } };
+    unsigned i, j;
+    for (i = 0; i < sizeof k / sizeof k[0]; i++) {
+        for (j = 0; j < sizeof c / sizeof c[0]; j++) {
+            size_w = k[i].in; size_h = 1440; sdram_dbg_cal[SDRAM_210].win = c[j].win;
+            CHECK(video_wants_210(k[i].out) == (k[i].wide && c[j].ok) && video_wants_210(2560));
+        }
+    }
+}
+
+/* The width stored of an input for an output of up to 1080p, at 180 or 210 MHz */
+static unsigned stored(unsigned w, unsigned h, double mhz, double hz, unsigned out_w, unsigned out_h, uint8_t sd) {
+    size_w = (uint16_t)w; size_h = (uint16_t)h; in_raw = (uint16_t)(mhz * 64000 / 375);
+    sd_level = sd;
+    (void)fps(hz, out_w, out_h, 60, 0, 1);
+    CHECK(video_calc_geometry((uint16_t)out_w, (uint16_t)out_h) == VID_IN_LIVE);
+    CHECK(g_mem_w <= w && g_mem_w <= out_w);
+    in_raw = 0; sd_level = SDRAM_180;
+    return g_mem_w;
+}
+static void test_stored_width(void) {
+    /* 210 MHz: all the output can show. 180 MHz can't write that fast: half the input */
+    CHECK(stored(2560, 1440, 241.5, 60, 1920, 1080, SDRAM_210) == 1920);
+    CHECK(stored(2560, 1440, 241.5, 60, 1920, 1080, SDRAM_180) == 1280);
+    CHECK(stored(2560, 1080, 181.3, 60, 1920, 810, SDRAM_210) == 1920);
+    CHECK(stored(2560, 1440, 241.5, 60, 1280, 720, SDRAM_210) == 1280);
+    /* half of a 4K input is all of the output, and faster than vid_dbg_wide_mhz it stays at half */
+    CHECK(stored(3840, 2160, 297, 30, 1920, 1080, SDRAM_180) == 1920);
+    CHECK(stored(3440, 1440, 265, 50, 1920, 804, SDRAM_210) == 1720);
+    /* up to 1920 wide nothing changes */
+    CHECK(stored(1920, 1080, 148.5, 60, 1920, 1080, SDRAM_180) == 1920);
+    CHECK(stored(1920, 1080, 148.5, 60, 1920, 1080, SDRAM_210) == 1920);
+}
+
 static void test_others(void) {
     for (uint8_t low = 0; low <= 1; low++) {
         CHECK(NEAR(fps(60, 1920, 1080, 60, 0, low), 60) && match_n == 1);
@@ -115,6 +159,8 @@ static void test_others(void) {
 int main(void) {
     test_others();
     test_shape();
+    test_wants_210();
+    test_stored_width();
     test_120hz();
     printf("video_timing: ok\n");
     return 0;

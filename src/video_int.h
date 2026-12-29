@@ -52,6 +52,7 @@ void    video_frc_apply_buffers(void);
 
 /* --- video_want.c: clocks for a mode -------------------------------------------------- */
 void    video_want_fast(uint16_t out_w);    /* sets sd_level and usb_level */
+uint8_t video_wants_210(uint16_t out_w);
 uint8_t video_is_60(void);                  /* 2560x1440 at the input's rate */
 
 /* --- video_timing.c: output timing, input fit, scaler ---------------------------------- */
