@@ -118,6 +118,7 @@ __xdata __at(0xF6BF) volatile uint8_t REG_CHROMA_PROC;
 #define HDMI_ISTS3_I2CMP        0x70u    /* bits 30:28 = arbitration lost, no ACK, done */
 #define HDMI_MD_HCTRL1          0xE330u
 #define HDMI_MD_VCTRL           0xE33Cu
+#define HDMI_PDEC_STS           0xE360u /* bit 28: the link carries DVI, see hdmirx_link_stalled() */
 #define HDMI_PDEC_AUD_STS       0xE364u  /* bit 7 = audio sample packets arriving */
 #define HDMI_PDEC_ACR_CTS       0xE390u  /* 20-bit ACR CTS */
 #define HDMI_PDEC_ACR_N         0xE394u  /* 20-bit ACR N */
