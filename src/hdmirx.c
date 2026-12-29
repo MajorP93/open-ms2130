@@ -664,6 +664,9 @@ void hdmirx_init(const __xdata uint8_t *edid) {
     hdmirx_forget_mode();
 
 #ifdef BOARD_MS2130S
+    /* Only changes are passed on: without this a limited range source at the first lock kept the
+     * full range conversion that video_s.c starts with (washed out, white 217 instead of 235) */
+    video_set_input_colorspace(HDMI_CS_RGB, 0u);
     hdmirx_s_core_init();
 #else
     hdmi_last_band = 0xFFu;
@@ -810,12 +813,13 @@ uint16_t hdmirx_get_input_htot(void) {
     return hdmirx_dc_to_px((uint16_t)(dwc_hdmi_read32(HDMI_MD_HTOT - 2u) >> 16));
 }
 
-#ifndef BOARD_MS2130S
 uint8_t hdmirx_is_interlaced(void) {
-    hdmi_ilace = XREG(HDMI_MD_STS) & HDMI_MD_STS_ILACE;
-    return hdmi_ilace;
-}
+    uint8_t ilace = XREG(HDMI_MD_STS) & HDMI_MD_STS_ILACE;
+#ifndef BOARD_MS2130S
+    hdmi_ilace = ilace;
 #endif
+    return ilace;
+}
 
 uint16_t hdmirx_get_input_vtot(void) {
     return XREG16(HDMI_MD_VTL);
