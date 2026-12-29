@@ -23,6 +23,7 @@ uint32_t dwc3_mem_read32(uint16_t a) { (void)a; return 0; }
 uint8_t video_aspect_changed(void) { return 0; }
 #else
 uint8_t big_60_off;
+uint32_t video_header_clock(uint16_t w, uint32_t ival, uint8_t mjpeg) { return mjpeg ? 125333333u : w * 100000u + ival; }
 #endif
 
 uint8_t usb_hid_is_superspeed(void) { return superspeed; }
@@ -109,6 +110,22 @@ static void test_probe_after_commit(void) {
     CHECK(streams(1280, 720, UVC_IVAL_60FPS, 1));
 }
 
+#ifndef BOARD_MS2130S
+/* The descriptor has the clock of a normal stream, and a probe the one of its mode */
+static void test_header_clock(void) {
+    static const uint8_t hz[4] = { UVC_HEADER_CLOCK };
+    uint8_t b[UVC_PROBE_LEN];
+    CHECK((hz[0] | hz[1] << 8 | hz[2] << 16 | (uint32_t)hz[3] << 24) == 125333333u);
+    uvc_init();
+    set_cur(PROBE, YUY2, F720, UVC_IVAL_30FPS);
+    uvc_fill_probe(b, UVC_GET_CUR, 0);
+    CHECK(LE32(b + 26) == 1280u * 100000u + UVC_IVAL_30FPS);
+    set_cur(COMMIT, MJPEG, F1080, UVC_IVAL_60FPS);
+    uvc_fill_probe(b, UVC_GET_CUR, 1);
+    CHECK(LE32(b + 26) == 125333333u);
+}
+#endif
+
 static void test_defaults_and_ranges(void) {
     uvc_init();
     CHECK(reads(PROBE, UVC_GET_CUR, YUY2, F1080, UVC_IVAL_60FPS, UVC_FRAME_1080P_SIZE));
@@ -182,6 +199,9 @@ static void test_layout_control(void) {
 int main(void) {
     test_probe_after_commit();
     test_defaults_and_ranges();
+#ifndef BOARD_MS2130S
+    test_header_clock();
+#endif
     test_layout_control();
 #ifdef BOARD_MS2130S
     test_raw_formats();
