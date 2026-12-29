@@ -31,6 +31,7 @@ void video_pkt_flush_end(void);
 
 /* Recompute pre/post scaler ratios when HDMI input resolution changes */
 void video_update_scaler(void);
+void video_input_resized(void);       /* the same, for an input that changed its size */
 
 /* Recompute output htot/vtot/divider to match live HDMI input frame period */
 void video_update_framerate(void);
