@@ -563,8 +563,8 @@ static void hid_handle_edid(void) {
  *   result: RELOAD_OK, or why not (RELOAD_ERR_*).
  * The reload does not run from here: the host first reads this answer (GET_REPORT), and
  * usb_hid_poll() leaves once that transfer is complete (hid_reload_now). Any other SET_REPORT before that calls
- * it off. The card then leaves USB and comes back with the new firmware about a second
- * later (measured on an MS2131), or as the ROM's own device (534d:2130) if the loader does not
+ * it off. The card then leaves USB and comes back with the new firmware about 3.5 s
+ * later (measured on an MS2130), or as the ROM's own device (534d:2130) if the loader does not
  * accept the image, e.g. for a wrong checksum.
  *
  * Before it agrees, the firmware looks at the image in the flash, because a reload into an

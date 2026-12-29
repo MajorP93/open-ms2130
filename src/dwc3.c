@@ -622,6 +622,7 @@ void dwc3_bus_clock(uint8_t level) {
 
 #ifdef BOARD_MS2130S
 __xdata uint32_t usb_dbg_pipectl;   /* GUSB3PIPECTL after the core reset, before our change */
+#endif
 __xdata uint8_t usb_dbg_halted;
 
 void dwc3_stop(void) {
@@ -646,7 +647,6 @@ void dwc3_leave(void) {
     dwc3_disconnect();
     for (uint8_t n = 5u; n; n--) delay_ms(200u);
 }
-#endif
 
 void dwc3_core_init(void) {
     uint32_t r;
