@@ -660,6 +660,9 @@ void hdmirx_init(const __xdata uint8_t *edid) {
     hdmirx_forget_mode();
 
 #ifdef BOARD_MS2130S
+    /* Only changes are passed on: without this a limited range source at the first lock kept the
+     * full range conversion that video_s.c starts with (washed out, white 217 instead of 235) */
+    video_set_input_colorspace(HDMI_CS_RGB, 0u);
     hdmirx_s_core_init();
 #else
     hdmi_last_band = 0xFFu;
