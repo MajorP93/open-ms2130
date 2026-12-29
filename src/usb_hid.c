@@ -323,6 +323,12 @@ void ep0_no_data(void) {
     ep0_state = EP0_STATUS2_IN_WAIT;
 }
 
+/* The host starts EP 0x83 from scratch: it sends sequence number 0 next, and so must we */
+static void video_ep_reset(void) {
+    uvc_stream_stop();
+    dwc3_ep_bulk_in_clear_halt();
+}
+
 /* Standard requests. Returns 0 to stall. */
 static uint8_t ep0_std_request(void) {
     uint8_t  value  = ep0_setup[2];                 /* wValue, low byte */
@@ -389,8 +395,7 @@ static uint8_t ep0_std_request(void) {
                 && ep != USB_EP_VIDEO_IN && ep != USB_EP_AUDIO_IN) return 0u;
 #endif
             if (ep == USB_EP_VIDEO_IN) {
-                uvc_stream_stop();
-                dwc3_ep_bulk_in_clear_halt();
+                video_ep_reset();
             } else if (ep == USB_EP_AUDIO_IN) {
                 audio_stream_stop();
                 /* Never issue a command while the async End Transfer is pending;
@@ -404,10 +409,12 @@ static uint8_t ep0_std_request(void) {
             }
             break;
         case USB_REQ_SET_INTERFACE:
-#ifdef BOARD_MS2130S
             if (wIndex > USB_IF_HID || LE16(&ep0_setup[2]) > (wIndex == USB_IF_UAC_AS ? 1u : 0u)) return 0u;
-#endif
-            if (wIndex == USB_IF_UAC_AS) {
+            if (wIndex == USB_IF_UVC_VS) {
+                /* A program over libusb that ends without clearing the halt leaves this as the only sign. Ignored,
+                 * the next stream got nothing but errors (-71 on Linux) */
+                video_ep_reset();
+            } else if (wIndex == USB_IF_UAC_AS) {
                 audio_alt = value;
 #ifdef BOARD_MS2130S
                 ep5_wants_start = 0u;
