@@ -646,12 +646,29 @@ static void clocks_recheck(void) {
 
 /* Up to the next output VSYNC, at most ~100 ms. The frame that follows starts ~0.4 ms later */
 static void video_wait_vsync(void) {
-    uint16_t t = 1500u;
+    uint16_t t = 1500u + 300u * (CPU_X - 1u);    /* the USB poll in it gets shorter */
     XREG(REG_TG_LATCH_ADDR) = 0x01;
     while ((XREG(REG_TG_LATCH_ADDR) & 0x01u) && --t) {
         delay_10us(5u);
         usb_hid_poll();
     }
+}
+
+/*
+ * The input came back in another size. With the frame buffers of up to 1080p the output then stands still in about
+ * one of four hot-plugs (0xF620 bit 0 stays set, 0xF041 reads 0), whenever the scaler is written, until the bridge
+ * is reset. The watchdog did that 0.25 to 0.7 s later. In reset from the output VSYNC until the new values are in, it
+ * costs one or two frames and damages none (with the reset after them: one in two times)
+ */
+void video_input_resized(void) {
+    if (video_streaming && !vid_dbg_frc_big) video_wait_vsync();     /* it serves USB: the stream may end here */
+    if (!video_streaming || vid_dbg_frc_big) {
+        video_update_scaler();
+        return;
+    }
+    video_bridge_hold();
+    video_update_scaler();
+    video_bridge_restart();
 }
 
 void video_update_framerate(void) {

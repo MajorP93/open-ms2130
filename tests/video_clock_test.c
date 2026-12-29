@@ -110,6 +110,26 @@ static void test_fast_sdram_streams(void) {
     fastest(); lat_extreme = 1; sdram_dbg_cal[SDRAM_282].tap = 0xFF; video_want_fast(2560); CHECK(sd_level == SDRAM_210);
 }
 
+/* The clock of the payload headers follows the USB clock the mode would get, and asking changes nothing */
+static void test_header_clock(void) {
+    fastest(); match_in.w = 1234; cur_ival = 5; cur_is_mjpeg = 1; sd_level = SDRAM_210; usb_level = 0;
+    CHECK(video_header_clock(2560, IVAL(30), 0) == 160000000u);              /* fast-usb */
+    CHECK(video_header_clock(2560, IVAL(30), 1) == 125333333u);
+    CHECK(video_header_clock(1920, IVAL(60), 0) == 125333333u);
+    usb_turbo = 0;
+    CHECK(video_header_clock(2560, IVAL(60), 0) == 154666667u);
+    CHECK(video_header_clock(2560, IVAL(30), 0) == 125333333u);
+    CHECK(match_in.w == 1234 && cur_ival == 5 && cur_is_mjpeg == 1 && sd_level == SDRAM_210 && usb_level == 0);
+    /* The host was too slow for 60 fps: the running stream stays at 30, but the next one tries 60 again */
+    usb_turbo = 0; big_60_off = 1;
+    CHECK(video_header_clock(2560, IVAL(60), 0) == 154666667u && big_60_off == 1);
+    video_allow_60(); match_in.w = 2560; cur_ival = IVAL(60); cur_is_mjpeg = 0; video_want_fast(2560);
+    CHECK(usb_level == 2u);
+    /* half of the bus clock: 24 MHz / 3 x N / 3 with N = 2 x 0xD113 + 2 */
+    CHECK(8000000u * (2u * 0x2E + 2u) / 3u / 2u == 125333333u && 8000000u * (2u * 0x3B + 2u) / 3u / 2u == 160000000u
+          && 8000000u * (2u * 0x39 + 2u) / 3u / 2u + 1u == 154666667u);
+}
+
 /* --- video_is_60(): 2560x1440 at the input's rate --- */
 
 /* The same stream at 60 fps, with the settings off and latency tearfree: what it gets, it gets because it needs it */
@@ -354,6 +374,7 @@ static void test_frame_buffers(void) {
 int main(void) {
     test_fast_usb_streams();
     test_fast_sdram_streams();
+    test_header_clock();
     test_is_60();
     test_60_streams();
     test_power_down_gives_bus_clock_back();
