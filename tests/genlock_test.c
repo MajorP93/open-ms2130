@@ -372,7 +372,7 @@ static uint16_t vsync(int16_t phase) {
 static uint16_t vsync_late(int16_t lines) { return vsync(gl_dbg_tgt + lines / 4 * (int16_t)gl_line4); }
 
 /* Half of the error per frame. A frame gets shorter only as far as the blanking allows: vtot below the picture, the lines
- * in front of it and 4 more stops the output. An output that is early by more than 0.3 ms (up to 1080p) or 16 lines
+ * in front of it and 4 more stops the output. An output that is early by more than 0.3 ms (up to 1080p, low latency) or 16 lines
  * (above) gets the whole error at once: near the start of the input frame it would tear */
 static void test_steps(void) {
     defaults(&M_1080P60); match_n = 1; locked(&IN_1080P60);
@@ -387,6 +387,10 @@ static void test_steps(void) {
     CHECK(vsync_late(-32) == 1113u + 32u && gl_dbg_jumps == 1u);
     CHECK(vsync_late(0) == 1113u && vsync_late(0) == 1113u);            /* settling */
     CHECK(vsync_late(-400) == 1113u + 400u && gl_dbg_jumps == 2u);
+    CHECK(vsync_late(0) == 1113u && vsync_late(0) == 1113u);
+    frc_low_latency = 0;                                    /* tearfree is whole there too: no hurry */
+    CHECK(vsync_late(-400) == 1113u + 16u && gl_dbg_jumps == 2u);
+    frc_low_latency = 1;
     /* the blanking of 2560x1440 at 60 fps: 6 lines in front */
     defaults(&M_1440P60); match_n = 1; match_in.low = MATCH_60; vid_dbg_frc_big = 1; vid_top = 6;
     locked(&IN_1440P60);

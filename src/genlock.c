@@ -1028,9 +1028,9 @@ static void gl_on_output(void) {
                 return;
             }
         }
-        /* Up to 1080p an early output is close to the start of the input frame, where it tears, or shows an older
-         * frame. In small steps it stayed there for many frames (30 of 960 torn with audio and status reads) */
-        if (!vid_dbg_frc_big && !par_slide && !match_cad && gl_e < -GL_EARLY) gl_first = 1u;
+        /* Up to 1080p with low latency an early output is close to the start of the input frame, where it tears, or shows
+         * an older frame. In small steps it stayed there for many frames (30 of 960 torn with audio and status reads) */
+        if (frc_low_latency && !vid_dbg_frc_big && !par_slide && !match_cad && gl_e < -GL_EARLY) gl_first = 1u;
         gl_last = gl_e;
         /* Not a slide, and over 1080p only a frame that is read in two speeds or fast */
         if (par_dbg_ok && !gl_first && !par_slide && (!GL_BIG || rd_state == RD_RUNS)) {

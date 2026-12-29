@@ -1369,7 +1369,7 @@ static void print_build(const status_t *s) {
 static const char *latency_name(const status_t *s) {
     if (s->proto < 4) return "low-latency single-buffer (fixed, firmware predates the toggle)";
     if (s->extreme) return "extreme: low, with all latency options on";
-    return s->low_latency ? "low (shortest latency, can tear below the input's rate)" : "tearfree (two buffers)";
+    return s->low_latency ? "low (shortest latency, can tear)" : "tearfree (two buffers)";
 }
 
 static const char *in_state_name(uint8_t st) {
@@ -1972,8 +1972,8 @@ static void usage(const char *p) {
         "                lines print '*'\n"
         "  latency [low|tearfree|extreme] [--save]\n"
         "                Show or set the FRC buffer mode: tearfree (built-in default) = two\n"
-        "                buffers, low = one buffer for outputs below the input's rate, ~1 frame\n"
-        "                less latency there, can tear. The same up to 1080p at the input's rate.\n"
+        "                buffers, whole frames; low = right behind the input, ~1 frame less\n"
+        "                latency, can tear (rarely at the input's rate).\n"
         "                At 2560x1440: low = newest input frame and the first copy of 30 fps\n"
         "                games (YUY2), tearfree = one input frame older. extreme = low with every\n"
         "                other latency option on (first-copy, fast-sdram, fast-usb), whatever their own\n"

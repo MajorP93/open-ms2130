@@ -626,9 +626,10 @@ void video_compute_matched_timing(void) {
  *
  * Locked 1:1 with two buffers, the bit makes the output read the frame that is being written, right behind the
  * write, instead of the one before it: 16.6 ms instead of 33.3 at 1080p60. The next frame goes into the other buffer, so
- * the read may be a whole input period late. Without the bit it is overtaken when it is ~0.5 ms late, as with
- * one buffer: with audio and status reads 7 of 2340 frames were torn from one buffer, and none now. Only an output that
- * starts within ~0.1 ms of the input frame tears, and the genlock keeps it 0.5 ms behind.
+ * the read may be a whole input period late: with audio and status reads 7 of 2340 frames were torn from one buffer, and
+ * none like this. But an output that starts within ~0.1 ms of the input frame tears (65 of 90 frames), and only the
+ * genlock keeps it 0.5 ms behind. So that is for low latency. Tearfree leaves the bit clear: whole in any phase, as long
+ * as the host keeps up.
  */
 static uint8_t match_locked(void) {
     return (match_n == 1u && match_gl && !match_cad) ? 1u : 0u;
@@ -643,7 +644,7 @@ uint8_t video_one_buffer(void) {
 
 void video_apply_frc_drop(void) {
     video_frc_apply_buffers();
-    if (!vid_dbg_frc_big && !video_one_buffer() && (match_frc_drop || match_locked())) REG_FRC_SYNC |= FRC_SYNC_DROP;
+    if (!vid_dbg_frc_big && !video_one_buffer() && (match_frc_drop || (frc_low_latency && match_locked()))) REG_FRC_SYNC |= FRC_SYNC_DROP;
     else REG_FRC_SYNC &= (uint8_t)~FRC_SYNC_DROP;
     /* Watchdog ticks (~10 Hz, but loop-count based: allow 2x) per output frame */
     wd_frame_ticks = (uint8_t)(match_tout / 1200000uL + 1uL);

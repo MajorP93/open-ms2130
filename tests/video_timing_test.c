@@ -124,9 +124,18 @@ static void check_frc(double in_hz, unsigned w, unsigned h, double want, uint8_t
     CHECK(video_one_buffer() == one && REG_FRC_SYNC == (drop ? 0x22 : 0x20) && match_k == k && frc_applied == 1u);
 }
 static void test_frc(void) {
-    /* locked 1:1, both settings: two buffers, and the bit makes the output read the frame that is being written */
-    check_frc(60, 1920, 1080, 60, 0, 0, 1, 1);     check_frc(60, 1920, 1080, 60, 1, 0, 1, 1);
-    check_frc(50, 1280, 720, 60, 0, 0, 1, 1);      check_frc(30, 1920, 1080, 60, 1, 0, 1, 1);
+    /* locked 1:1: two buffers with both settings. With low latency the bit makes the output read the frame that is being
+     * written, and tearfree reads the one before it, which is whole in any phase */
+    check_frc(60, 1920, 1080, 60, 0, 0, 0, 1);     check_frc(60, 1920, 1080, 60, 1, 0, 1, 1);
+    check_frc(50, 1280, 720, 60, 0, 0, 0, 1);      check_frc(30, 1920, 1080, 60, 1, 0, 1, 1);
+    /* the same on USB 2.0 where the output is locked (most modes at the input's rate), else low latency has one buffer */
+    superspeed = 0;
+    check_frc(60, 1280, 720, 60, 0, 0, 0, 1);      CHECK(match_gl);
+    check_frc(60, 1280, 720, 60, 1, 0, 1, 1);      CHECK(match_gl);
+    check_frc(60, 720, 480, 60, 0, 0, 0, 1);       CHECK(!match_gl);
+    check_frc(60, 720, 480, 60, 1, 1, 0, 1);       CHECK(!match_gl);
+    check_frc(60, 1920, 1080, 30, 0, 0, 1, 1);     check_frc(60, 1920, 1080, 30, 1, 1, 0, 1);  /* no fast read */
+    superspeed = 1;
     /* a fraction of the input's rate: a fast read with both, one buffer with low latency */
     check_frc(60, 1920, 1080, 30, 0, 0, 1, 2);     check_frc(60, 1920, 1080, 30, 1, 1, 0, 2);
     check_frc(60, 1920, 1080, 20, 0, 0, 1, 3);     check_frc(60, 1920, 1080, 20, 1, 1, 0, 3);
