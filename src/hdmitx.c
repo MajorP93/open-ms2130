@@ -569,8 +569,8 @@ static uint8_t limit_block(uint8_t r, uint8_t n) {
  * two blocks we read. Without one the source sends DVI and no sound, so the capture would be silent too.
  * hdmitx_limit_edid() adds the audio block. */
 static const __code uint8_t plain_cta[] = {
-    0x02, 0x03, 4u + 6u + 3u, 0xC0,             /* basic audio, IT timings underscanned, RGB only */
-    0x65, 0x03, 0x0C, 0x00, 0x10, 0x00,         /* HDMI 1.4 */
+    0x02, 0x03, 4u + 8u + 3u, 0xC0,             /* basic audio, IT timings underscanned, RGB only */
+    0x67, 0x03, 0x0C, 0x00, 0x10, 0x00, 0x00, 165u / 5u, /* HDMI 1.4, 165 MHz: single link DVI */
     0xE2, 0x00, 0x4A                            /* RGB range selectable, underscanned */
 };
 
@@ -584,6 +584,8 @@ uint8_t hdmitx_limit_edid(void) {
     if (hdmitx_edid[126] == 0u || hdmitx_edid[128] != 0x02 || end < 132u || end == 255u) {
         for (i = 0u; i < 128u; i++) hdmitx_edid[(uint8_t)(128u + i)] = (i < sizeof(plain_cta)) ? plain_cta[i] : 0u;
         end = (uint8_t)(128u + sizeof(plain_cta));
+        /* A source keeps to 165 MHz for a DVI display, but not for an HDMI one: the block has to say so */
+        if (!tx_dvi) hdmitx_edid[139] = TMDS_MAX_5MHZ;
     }
     hdmitx_edid[126] = 1u;
     hdmitx_edid[131] |= 0x40; /* basic audio, for the capture and the 3.5 mm jack */
