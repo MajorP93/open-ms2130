@@ -338,6 +338,9 @@ void hdmitx_init(void) {
     tx_held = 0u;
     hdmitx_dbg_reads = 0u;
     hdmitx_dbg_errors = 0u;
+#ifdef BOARD_MS2131
+    hdmitx_dbg_led_low = 0u;
+#endif
 
     hdmitx_dbg_out = OUT_OFF;
     hdmitx_dbg_starts = 0u;
@@ -349,6 +352,36 @@ void hdmitx_init(void) {
 uint8_t hdmitx_has_monitor(void) {
     return tx_monitor;
 }
+
+#ifdef BOARD_MS2131
+/*
+ * The LED for a monitor on HDMI OUT is on P2.6, lit by a low pin. On boards with an MS7124 as the audio chip the
+ * pin is an input instead: the plug detection of the 3.5 mm output, high with a plug in and low without one.
+ * So it is never driven high: dark = an input, which an LED pulls up. If it reads low then, it is not an LED,
+ * and is left alone until the next start.
+ */
+#ifndef LED_LOW /* tests/hdmitx_test.c simulates the pin */
+__sbit __at(0xA6) LED_OUT;   /* P2.6 */
+__sbit __at(0xB6) LED_OUT_D; /* P3.6: 0 = P2.6 is an output */
+#define LED_LOW()     do { LED_OUT = 0; LED_OUT_D = 0; } while (0)
+#define LED_RELEASE() (LED_OUT_D = 1)
+#define LED_LINE()    LED_OUT
+#endif
+#define LED_LOW_POLLS 250u          /* main loop passes in a row: the LED takes a while to pull the pin up */
+__xdata uint8_t hdmitx_dbg_led_low; /* passes so far; LED_LOW_POLLS = P2.6 is not an LED */
+
+void hdmitx_led_poll(void) {
+    if (hdmitx_dbg_led_low == LED_LOW_POLLS) return;
+    if (tx_monitor) {
+        hdmitx_dbg_led_low = 0u;
+        LED_LOW();
+        return;
+    }
+    LED_RELEASE();
+    if (LED_LINE()) hdmitx_dbg_led_low = 0u;
+    else hdmitx_dbg_led_low++;
+}
+#endif
 
 /*
  * HDR off only takes things out of the EDID, so it needs no monitor: limit the EDID kept from

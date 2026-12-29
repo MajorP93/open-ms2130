@@ -15,6 +15,14 @@ static uint8_t *simreg(unsigned addr);
 #define REG_PLL_PWR1 XREG(0xF027)
 #define REG_PLL_RST  XREG(0xF028)
 #include "../src/hw.c"
+
+#ifdef BOARD_MS2131
+/* P2.6: our latch and direction against what the board does with the pin */
+static int led_driven, led_board_high;      /* driven = low, the only way the code can drive it */
+#define LED_LOW()     (led_driven = 1)
+#define LED_RELEASE() (led_driven = 0)
+#define LED_LINE()    (led_driven ? 0 : led_board_high)
+#endif
 #include "../src/hdmitx.c"
 
 /* --- stand-ins for edid.c / settings.c --- */
@@ -579,6 +587,23 @@ static void show(const char *name, const uint8_t *e) {
     printf("\n");
 }
 
+#ifdef BOARD_MS2131
+static void led_polls(int n) { while (n--) hdmitx_led_poll(); }
+#endif
+static void test_led(void) {
+#ifdef BOARD_MS2131
+    tx_monitor = 0; led_board_high = 1; led_polls(1000); CHECK(!led_driven);        /* an LED: dark, lit, dark */
+    tx_monitor = 1; led_polls(1000); CHECK(led_driven);
+    tx_monitor = 0; led_polls(1); CHECK(!led_driven);
+    led_board_high = 0; led_polls(100); led_board_high = 1; led_polls(1);           /* slow to rise after it was lit */
+    tx_monitor = 1; led_polls(1); CHECK(led_driven);
+    tx_monitor = 0; led_board_high = 0; led_polls(300);                             /* plug detection, no plug */
+    tx_monitor = 1; led_polls(1000); CHECK(!led_driven);
+    led_board_high = 1; tx_monitor = 0; led_polls(1000); tx_monitor = 1; led_polls(1); CHECK(!led_driven);  /* a plug goes in */
+    hdmitx_init(); CHECK(hdmitx_dbg_led_low == 0);                                  /* until the next start */
+#endif
+}
+
 int main(int argc, char **argv) {
     if (argc > 1) {
         for (int a = 1; a < argc && a < 3; a++) {
@@ -591,7 +616,7 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
-    test_forward(); test_bad_links(); test_replug(); test_simple_monitors(); test_420(); test_audio_block(); test_random(); test_output();
+    test_forward(); test_bad_links(); test_replug(); test_simple_monitors(); test_420(); test_audio_block(); test_random(); test_output(); test_led();
     test_output_changes(); test_blank();
     test_hdr_edid(); test_hdr_off_sticks(); test_drm(); test_drm_mode_change();
     printf("hdmitx: all tests passed\n");
