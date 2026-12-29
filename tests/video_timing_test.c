@@ -25,7 +25,8 @@ static uint16_t size_w, size_h;                 /* input */
 static uint8_t interlaced;
 uint8_t hdmirx_get_input_size(uint16_t *w, uint16_t *h) { *w = size_w; *h = size_h; return 1; }
 uint8_t hdmirx_is_interlaced(void) { return interlaced; }
-uint16_t hdmirx_get_input_htot(void) { return (uint16_t)(size_w + 280u); }
+static uint16_t size_htot;                      /* 0 = 280 more than the width */
+uint16_t hdmirx_get_input_htot(void) { return size_htot ? size_htot : (uint16_t)(size_w + 280u); }
 uint32_t u32_abs_diff(uint32_t a, uint32_t b) { return a > b ? a - b : b - a; }
 #include "../src/video_timing.c"
 
@@ -117,15 +118,21 @@ static void test_wants_210(void) {
             CHECK(video_wants_210(k[i].out) == (k[i].wide && c[j].ok) && video_wants_210(2560));
         }
     }
+    /* over vid_dbg_wide_mhz half the width is stored anyway (2560x1440 at 65 Hz) */
+    size_w = 2560; sdram_dbg_cal[SDRAM_210].win = 20;
+    in_raw = 241.5 * 64000 / 375; CHECK(video_wants_210(1920));
+    in_raw = 261.8 * 64000 / 375; CHECK(!video_wants_210(1920) && video_wants_210(2560));
+    in_raw = 0;
 }
 
 /* The width stored of an input for an output of up to 1080p, at 180 or 210 MHz */
 static unsigned stored(unsigned w, unsigned h, double mhz, double hz, unsigned out_w, unsigned out_h, uint8_t sd) {
+    uint8_t st;
     size_w = (uint16_t)w; size_h = (uint16_t)h; in_raw = (uint16_t)(mhz * 64000 / 375);
     sd_level = sd;
     (void)fps(hz, out_w, out_h, 60, 0, 1);
-    CHECK(video_calc_geometry((uint16_t)out_w, (uint16_t)out_h) == VID_IN_LIVE);
-    CHECK(g_mem_w <= w && g_mem_w <= out_w);
+    st = video_calc_geometry((uint16_t)out_w, (uint16_t)out_h);
+    CHECK((st == VID_IN_LIVE || st == VID_IN_FITTED) && g_mem_w <= w && g_mem_w <= out_w);
     in_raw = 0; sd_level = SDRAM_180;
     return g_mem_w;
 }
@@ -141,6 +148,13 @@ static void test_stored_width(void) {
     /* up to 1920 wide nothing changes */
     CHECK(stored(1920, 1080, 148.5, 60, 1920, 1080, SDRAM_180) == 1920);
     CHECK(stored(1920, 1080, 148.5, 60, 1920, 1080, SDRAM_210) == 1920);
+    /* a fast one after a wide one, in a stream that keeps the 210 MHz: as narrow as in a new stream */
+    size_htot = 2640;
+    CHECK(stored(1920, 1080, 297, 100, 1920, 1080, SDRAM_180) == 960);
+    CHECK(stored(1920, 1080, 297, 100, 1920, 1080, SDRAM_210) == 960);
+    size_htot = 2720;                           /* and the wide one still gets the larger budget */
+    CHECK(stored(2560, 1440, 241.5, 60, 1920, 1080, SDRAM_210) == 1920);
+    size_htot = 0;
 }
 
 static void test_others(void) {

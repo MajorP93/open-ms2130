@@ -110,7 +110,7 @@ __xdata uint8_t  vid_dbg_fit = 1u;           /* 1 = narrow mem_w to fit, 0 = OUT
 __xdata uint16_t vid_dbg_bw_budget = 250u;   /* Mpx/s, output free-running / dropping frames */
 __xdata uint16_t vid_dbg_bw_1to1 = 290u;     /* Mpx/s, output frame-locked 1:1 to the input */
 __xdata uint16_t vid_dbg_wide_mhz = 250u;    /* fitting above this pixel clock (MHz) sets 0xF038 bit 5 */
-__xdata uint16_t vid_dbg_bw_fast = 360u;     /* Mpx/s with the SDRAM at 210 MHz (> 1920-wide outputs) */
+__xdata uint16_t vid_dbg_bw_fast = 360u;     /* Mpx/s with the SDRAM at 210 MHz (output or input > 1920 wide) */
 __xdata uint8_t  vid_dbg_in_state = VID_IN_NO_SIGNAL; /* last video_calc_geometry() result */
 __xdata uint16_t vid_dbg_mem_w;         /* stored (SDRAM) width of that result */
 __xdata uint16_t vid_dbg_load;          /* unfitted SDRAM load, Mpx/s (0 = unknown) */
@@ -141,13 +141,18 @@ static uint16_t fit_axis(uint32_t num, uint16_t den, uint16_t out) {
     return size;
 }
 
+/* The input's pixel clock is over vid_dbg_wide_mhz: the front end needs two pixels per clock */
+static uint8_t in_too_fast(void) {
+    return ((uint16_t)((uint32_t)hdmirx_get_pixclk_raw() * 3uL >> 9) > vid_dbg_wide_mhz) ? 1u : 0u;
+}
+
 /* 1 = this output needs the SDRAM at 210 MHz: over 1920 wide always, and a smaller one for an input like 2560x1440, which
  * it shows sharper then (video_calc_geometry), on a chip whose sweep at that clock found enough taps */
 uint8_t video_wants_210(uint16_t out_w) {
     static __xdata uint16_t w, h;
     if (out_w > 1920u || vid_dbg_pll2_mode == 2u) return 1u;
     if ((uint8_t)(sdram_dbg_cal[SDRAM_210].win - SDRAM_WIN_MIN) > 32u - SDRAM_WIN_MIN) return 0u;     /* 0xFF: not tested */
-    return (hdmirx_get_input_size(&w, &h) && w > 1920u && (w >> 1) < out_w) ? 1u : 0u;
+    return (hdmirx_get_input_size(&w, &h) && w > 1920u && (w >> 1) < out_w && !in_too_fast()) ? 1u : 0u;
 }
 
 static uint8_t video_calc_geometry(uint16_t out_w, uint16_t out_h) {
@@ -202,7 +207,7 @@ static uint8_t video_calc_geometry(uint16_t out_w, uint16_t out_h) {
      * Outputs wider than 1920 run the SDRAM at 210 MHz and store the full width
      * (2560x1440@60 -> 2560x1440, pixel-exact), limited only by the budget below. */
     if (g_in_w > 1920u && out_w <= 1920u && g_mem_w > (g_in_w >> 1)
-        && (!sd_level || (uint16_t)((uint32_t)hdmirx_get_pixclk_raw() * 3uL >> 9) > vid_dbg_wide_mhz)) g_mem_w = g_in_w >> 1;
+        && (!sd_level || in_too_fast())) g_mem_w = g_in_w >> 1;
 
     /* SDRAM load (needs the output timing: video_compute_matched_timing() ran first) */
     in_htot = hdmirx_get_input_htot();
@@ -217,7 +222,9 @@ static uint8_t video_calc_geometry(uint16_t out_w, uint16_t out_h) {
     /* A fast read (match_k) is locked to the input as well, never in a random phase */
     budget = (match_in.tin != 0uL && ((match_tout == match_in.tin && !match_frc_drop) || match_k > 1u))
            ? vid_dbg_bw_1to1 : vid_dbg_bw_budget;
-    if (sd_level) budget = vid_dbg_bw_fast;
+    /* Not for a smaller input that came after a wide one, in a stream that keeps the 210 MHz: what counts there is the
+     * pixel rate within a line. 1080p100 (297 MHz) is 344 Mpx/s on average, and 89 % of the pixels were wrong */
+    if (sd_level && (out_w > 1920u || g_in_w > 1920u)) budget = vid_dbg_bw_fast;
     /* A 240 MHz read is only used next to inputs up to vid_dbg_big_turbo_raw, and that is pixel-exact at any
      * htot: 252 MHz with htot 2640 and rd_dbg_htot_usb come to 473 */
     if (sd_level >= SDRAM_282) budget += (match_f006 == 1u) ? 120u : 90u;
