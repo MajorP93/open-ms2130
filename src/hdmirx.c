@@ -416,8 +416,11 @@ static __xdata uint8_t  hdmi_avi_ok;      /* the source has sent AVI InfoFrames 
 static __xdata uint8_t  hdmi_avi_polls;   /* polls without one */
 static __xdata uint8_t  hdmi_avi_tries;   /* relocks since the last one */
 #define HDMI_DVI_POLLS 3u
-static __xdata uint8_t  hdmi_dvi_polls;   /* polls without one in which the receiver saw DVI; HDMI_DVI_POLLS = a DVI source */
+#else
+/* The bit is steady on the S. Two polls, as many as a lock takes: the first picture has the right colours */
+#define HDMI_DVI_POLLS 2u
 #endif
+static __xdata uint8_t  hdmi_dvi_polls;   /* polls without one in which the receiver saw DVI; HDMI_DVI_POLLS = a DVI source */
 
 /* Clock but no frames: see hdmirx_watch_frames() */
 #define HDMI_DEAD_POLLS 40u                   /* ~4 s without a sign of a frame */
@@ -476,14 +479,15 @@ static void hdmirx_poll_framerate(uint8_t first) {
 __xdata uint8_t hdmi_dbg_avi_q;    /* raw AVI Q1:Q0 (0 default, 1 limited, 2 full; 0xFF = DVI, no AVI) */
 __xdata uint8_t hdmi_dbg_avi_vic;  /* AVI VIC (0 = IT / PC timing) */
 
+uint8_t hdmirx_is_dvi(void) {
+    /* The InfoFrame registers still hold the last HDMI source's, or nothing yet */
+    return (hdmi_dvi_polls >= HDMI_DVI_POLLS || !(XREG(HDMI_PDEC_AVI_HB) & 0x7Fu)) ? 1u : 0u;
+}
+
 static uint8_t hdmirx_read_avi(void) {
     uint32_t pb;
-    uint32_t hb = dwc_hdmi_read32(HDMI_PDEC_AVI_HB);
     /* DVI sources transmit no AVI InfoFrames -> RGB (full range, PC convention) */
-#ifndef BOARD_MS2130S
-    if (hdmi_dvi_polls >= HDMI_DVI_POLLS) hb = 0uL;   /* the registers still hold the last HDMI source's */
-#endif
-    if ((hb & 0x00001FFFuL) == 0uL) {
+    if (hdmirx_is_dvi()) {
         hdmi_dbg_avi_q = 0xFFu;
         hdmi_dbg_avi_vic = 0u;
         return HDMI_CS_RGB;
@@ -973,6 +977,10 @@ static void hdmirx_s_poll(void) {
         hdmirx_s_acquire();
         return;
     }
+
+    (void)XREG(HDMI_PDEC_STS);               /* byte 0 latches the word */
+    if (!(XREG(HDMI_PDEC_STS + 3u) & 0x10u)) hdmi_dvi_polls = 0u;
+    else if (hdmi_dvi_polls < HDMI_DVI_POLLS) hdmi_dvi_polls++;
 
     ready = ((dwc_hdmi_read32(HDMI_MD_STS) & S_MD_READY) == S_MD_READY) ? 1u : 0u;
     errors = hdmirx_s_link_errors();

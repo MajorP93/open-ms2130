@@ -193,19 +193,29 @@ static void packet_begin(uint8_t en, uint8_t type, uint8_t ver, uint8_t len) {
     XREG(TX_PACKET + 2u) = len;
 }
 
+static uint8_t rx_avi_sum(void) {
+    (void)XREG(HDMI_PDEC_AVI_HB);           /* byte 0 latches the word */
+    return XREG(HDMI_PDEC_AVI_HB + 2u);
+}
+
+/* 1 = the monitor gets DVI: that is what the source sends, or all the monitor takes */
+static uint8_t out_dvi(void) {
+    return hdmirx_is_dvi();
+}
+
 /* Pass on the source's AVI InfoFrame as it is (payload bytes in order, for the read latch), and
  * send one for 2-channel audio. A DVI source sends none, so the monitor gets DVI too. */
 static void send_infoframes(void) {
-    uint8_t i, ver = XREG(HDMI_PDEC_AVI_HB) & 0x7F;
+    uint8_t i;
 
-    tx_avi = XREG(HDMI_PDEC_AVI_HB + 2u);
-    if (ver == 0u) {
+    tx_avi = rx_avi_sum();
+    if (out_dvi()) {
         XREG(TX_PACKET_EN) &= (uint8_t)~0x60;
         XREG(TX_MODE) |= TX_MODE_DVI;
         return;
     }
     XREG(TX_MODE) &= (uint8_t)~TX_MODE_DVI;
-    packet_begin(0x40, 0x82, ver, 13u);
+    packet_begin(0x40, 0x82, XREG(HDMI_PDEC_AVI_HB) & 0x7F, 13u);
     XREG(TX_PACKET_DATA) = tx_avi;
     for (i = 0u; i < 13u; i++) XREG(TX_PACKET_DATA) = XREG(HDMI_PDEC_AVI_PB + i);
     packet_begin(0x20, 0x84, 1u, 10u);
@@ -254,8 +264,7 @@ static void out_tick(void) {
             run_table(off_table);
             hdmitx_dbg_out = OUT_OFF;
             hdmitx_dbg_resyncs++;
-        } else if (XREG(HDMI_PDEC_AVI_HB) != 0u
-                   && (XREG(HDMI_PDEC_AVI_HB + 2u) != tx_avi || (XREG(TX_MODE) & TX_MODE_DVI))) {
+        } else if (rx_avi_sum() != tx_avi || (XREG(TX_MODE) & TX_MODE_DVI) != out_dvi()) {
             send_infoframes(); /* changed, or the first one came after the start */
         }
         return;

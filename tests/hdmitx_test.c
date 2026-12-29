@@ -32,10 +32,11 @@ uint16_t settings_crc16(uint16_t crc, const uint8_t *p, uint8_t n) {
 }
 
 /* --- stand-ins for hdmirx.c --- */
-static uint8_t locked, cs_now, bpc_now = 8;
+static uint8_t locked, cs_now, dvi_now, bpc_now = 8;
 static uint16_t clk_now;
 static void sim_write32(unsigned addr, uint32_t v);
 void dwc_hdmi_write32(uint16_t addr, uint32_t v) { sim_write32(addr, v); }
+uint8_t hdmirx_is_dvi(void) { return dvi_now || !regs[HDMI_PDEC_AVI_HB]; }
 uint8_t hdmirx_is_locked(void) { return locked; }
 uint8_t hdmirx_get_colorspace(void) { return cs_now; }
 uint8_t hdmirx_get_bpc(void) { return bpc_now; }
@@ -80,7 +81,15 @@ static void hardware(void) {
     regs[TX_DDC_STAT] = 2;
 }
 
-static uint8_t *simreg(unsigned addr) { hardware(); last_addr = addr; return &regs[addr]; }
+/* Reading byte 0 of a receiver register latches the word, the other bytes come from the latch */
+static uint8_t *simreg(unsigned addr) {
+    static uint8_t latch[4];
+    hardware();
+    last_addr = addr;
+    if (addr < HDMI_PDEC_AVI_HB || addr >= HDMI_PDEC_AVI_HB + 20) return &regs[addr];
+    if (!(addr & 3)) memcpy(latch, &regs[addr], 4);
+    return &latch[addr & 3];
+}
 static void sim_write32(unsigned addr, uint32_t v) { for (unsigned i = 0; i < 4; i++) XREG(addr + i) = (uint8_t)(v >> (8 * i)); }
 
 static void run(int ticks) {
@@ -353,6 +362,8 @@ static void test_output_changes(void) {
     CHECK(hdmitx_dbg_out == OUT_ON && (regs[0xFB03] & 1) && !(regs[0xFB0E] & 0x60));
     source(RAW(148500), "02 0d 00", "12 08 88 00"); run(1);                 /* AVI after the start, checksum 0 */
     CHECK(!(regs[0xFB03] & 1) && (regs[0xFB0E] & 0x60) == 0x60);
+    dvi_now = 1; run(1); CHECK((regs[0xFB03] & 1) && !(regs[0xFB0E] & 0x60));      /* DVI, the old AVI still in the registers */
+    dvi_now = 0; run(1); CHECK(!(regs[0xFB03] & 1) && (regs[0xFB0E] & 0x60) == 0x60);
     locked = 0; run(1); CHECK(is_off()); locked = 1; run(3); CHECK(hdmitx_dbg_out == OUT_ON);
     plug(0); run(5); CHECK(is_off());
     memset(phy, 0, sizeof phy);
