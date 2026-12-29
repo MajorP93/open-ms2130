@@ -67,11 +67,11 @@ static uint8_t interlaced;
 uint32_t dwc_hdmi_read32(uint16_t a) {
     if (a == 0xE194) return 36;             /* vertical back porch and sync */
     if (a == 0xE190) return 5uL << 16;
-    if (a == HDMI_MD_STS) return interlaced ? 0x7F0F : 0x7F07;
     CHECK(a == HDMI_MD_FRAME_TICKS);
     return ticks;
 }
 uint16_t hdmirx_get_input_vtot(void) { return in_vtot; }
+uint8_t hdmirx_is_interlaced(void) { return interlaced; }
 uint8_t hdmirx_is_locked(void) { return locked; }
 uint8_t hdmirx_get_input_size(uint16_t *w, uint16_t *h) { *w = in_w; *h = in_h; return locked && in_w >= 320; }
 uint16_t uvc_max_payload(void) { return ss ? 0x7400 : 0x3C00; }

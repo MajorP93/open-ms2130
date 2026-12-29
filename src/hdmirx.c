@@ -139,9 +139,15 @@ void delay_ms_approx(uint8_t ms) {
     usb_hid_poll();
     while (ms--) {
         for (k = 4u; k; k--) {
-            for (i = 0u; i < 2000u; i++) {
+            i = 2000u;
+#if CPU_X > 1u
+            /* Before every loop, because the USB poll can start the first stream, which changes the clock. Not in
+             * the loop: every pass would take several times as long */
+            if (cpu_x != 1u) i = 2000u * CPU_X;
+#endif
+            do {
                 __asm nop __endasm;
-            }
+            } while (--i);
             usb_hid_poll();
         }
     }
@@ -376,11 +382,16 @@ static __xdata uint16_t hdmi_poll_div;
 #define HDMI_POLL_PASSES 4000u
 #else
 #define HDMI_POLL_UFRAMES 832u
-#define HDMI_POLL_PASSES 8000u
+#define HDMI_POLL_PASSES (8000u * CPU_X)
 #endif
 static __xdata uint16_t hdmi_poll_uf;     /* DSTS.SOFFN at the last poll */
 static __xdata uint16_t hdmi_last_w;
 static __xdata uint16_t hdmi_last_h;
+#ifndef BOARD_MS2130S
+#define HDMI_ILACE_POLLS 5u               /* ~0.5 s */
+static __xdata uint8_t hdmi_ilace;        /* the last answer of hdmirx_is_interlaced(), the scaler is set up for it */
+static __xdata uint8_t hdmi_ilace_polls;  /* polls in a row that found another one */
+#endif
 static __xdata uint8_t  hdmi_last_cs;
 static __xdata uint8_t  hdmi_last_full;
 #ifndef BOARD_MS2130S
@@ -404,6 +415,8 @@ __xdata uint8_t hdmi_dbg_stalls;
 static __xdata uint8_t  hdmi_avi_ok;      /* the source has sent AVI InfoFrames since the lock */
 static __xdata uint8_t  hdmi_avi_polls;   /* polls without one */
 static __xdata uint8_t  hdmi_avi_tries;   /* relocks since the last one */
+#define HDMI_DVI_POLLS 3u
+static __xdata uint8_t  hdmi_dvi_polls;   /* polls without one in which the receiver saw DVI; HDMI_DVI_POLLS = a DVI source */
 #endif
 
 /* Clock but no frames: see hdmirx_watch_frames() */
@@ -467,6 +480,9 @@ static uint8_t hdmirx_read_avi(void) {
     uint32_t pb;
     uint32_t hb = dwc_hdmi_read32(HDMI_PDEC_AVI_HB);
     /* DVI sources transmit no AVI InfoFrames -> RGB (full range, PC convention) */
+#ifndef BOARD_MS2130S
+    if (hdmi_dvi_polls >= HDMI_DVI_POLLS) hb = 0uL;   /* the registers still hold the last HDMI source's */
+#endif
     if ((hb & 0x00001FFFuL) == 0uL) {
         hdmi_dbg_avi_q = 0xFFu;
         hdmi_dbg_avi_vic = 0u;
@@ -788,6 +804,14 @@ void hdmirx_get_raw_size(__xdata uint16_t *w, __xdata uint16_t *h) {
 uint16_t hdmirx_get_input_htot(void) {
     /* Upper half of the 32-bit word at 0xE14C: byte reads of it return 0 */
     return hdmirx_dc_to_px((uint16_t)(dwc_hdmi_read32(HDMI_MD_HTOT - 2u) >> 16));
+}
+
+uint8_t hdmirx_is_interlaced(void) {
+    uint8_t ilace = XREG(HDMI_MD_STS) & HDMI_MD_STS_ILACE;
+#ifndef BOARD_MS2130S
+    hdmi_ilace = ilace;
+#endif
+    return ilace;
 }
 
 uint16_t hdmirx_get_input_vtot(void) {
@@ -1208,8 +1232,13 @@ static uint8_t hdmirx_link_stalled(void) {
         hdmi_avi_ok = 1u;
         hdmi_avi_polls = 0u;
         hdmi_avi_tries = 0u;
+        hdmi_dvi_polls = 0u;
         return 0u;
     }
+    /* The bit alone says too little: it is also set for ~60 ms after an HDMI source comes back, and with a DVI
+     * source it drops for ~30 ms about once a second */
+    (void)XREG(HDMI_PDEC_STS);               /* byte 0 latches the word */
+    if ((XREG(HDMI_PDEC_STS + 3u) & 0x10u) && hdmi_dvi_polls < HDMI_DVI_POLLS) hdmi_dvi_polls++;
     if (!hdmi_avi_ok || hdmi_avi_tries >= HDMI_AVI_TRIES || ++hdmi_avi_polls < HDMI_AVI_POLLS) return 0u;
     hdmi_avi_polls = 0u;
     hdmi_avi_tries++;
@@ -1257,6 +1286,7 @@ void hdmirx_poll(void) {
             hdmirx_forget_frames();
             hdmi_avi_ok = 0u;
             hdmi_avi_polls = 0u;
+            hdmi_dvi_polls = 0u;
             hdmi_avi_tries = 0u;
             hdmi_dbg_bad_size = 0u;
             hdmirx_forget_mode();
@@ -1303,6 +1333,9 @@ void hdmirx_poll(void) {
                 if (hdmi_dbg_bad_size >= HDMI_BAD_SIZE_POLLS) uvc_on_input_changed();
                 hdmi_dbg_bad_size = 0u;
             }
+            /* Interlaced or not was read wrong or too early: set up the scaler again */
+            if ((XREG(HDMI_MD_STS) & HDMI_MD_STS_ILACE) == hdmi_ilace) hdmi_ilace_polls = 0u;
+            else if (++hdmi_ilace_polls >= HDMI_ILACE_POLLS) hdmi_last_w = 0u;
             if (size_ok && (iw != hdmi_last_w || ih != hdmi_last_h)) {
                 /* Reprogram the scaler before trusting 0xF618 below: it counts active pixels
                  * after the programmed pre-scaler input config (0xF604 / 0xF038 bit 5), so a
@@ -1312,7 +1345,9 @@ void hdmirx_poll(void) {
                 hdmirx_forget_mode();
                 hdmi_last_w = iw;
                 hdmi_last_h = ih;
-                video_update_scaler();
+                hdmi_ilace_polls = 0u;
+                (void)hdmirx_is_interlaced();
+                video_input_resized();
                 audio_on_hdmi_lock();
             } else if (!hdmi_dbg_no_frames) { /* the registers below are stale without frames */
                 /* 0xF618 reads 0x0001 while the pipeline is gated if no stream has run since

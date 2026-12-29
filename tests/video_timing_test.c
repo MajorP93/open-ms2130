@@ -17,6 +17,11 @@ uint8_t usb_hid_is_superspeed(void) { return superspeed; }
 uint16_t hdmirx_get_pixclk_raw(void) { return 0; }  /* unknown: no fast read over 1080p */
 void usb_hid_drain(void) {}
 uint8_t video_is_60(void) { return 0; }
+static uint16_t size_w, size_h;                 /* input */
+static uint8_t interlaced;
+uint8_t hdmirx_get_input_size(uint16_t *w, uint16_t *h) { *w = size_w; *h = size_h; return 1; }
+uint8_t hdmirx_is_interlaced(void) { return interlaced; }
+uint16_t hdmirx_get_input_htot(void) { return (uint16_t)(size_w + 280u); }
 uint32_t u32_abs_diff(uint32_t a, uint32_t b) { return a > b ? a - b : b - a; }
 #include "../src/video_timing.c"
 
@@ -61,6 +66,39 @@ static void test_120hz(void) {
     }
 }
 
+/* The size of the picture in the output frame */
+static int shown(unsigned w, unsigned h, uint8_t ilace, unsigned out_w, unsigned out_h, unsigned disp_w, unsigned disp_h) {
+    size_w = (uint16_t)w; size_h = (uint16_t)h; interlaced = ilace;
+    video_calc_geometry((uint16_t)out_w, (uint16_t)out_h);
+    if (g_disp_w == disp_w && g_disp_h == disp_h && g_mem_h <= size_h) return 1;
+    printf("%ux%u%c in %ux%u: %ux%u, stored %u lines\n", w, h, ilace ? 'i' : 'p', out_w, out_h, g_disp_w, g_disp_h, g_mem_h);
+    return 0;
+}
+
+/* A field has half of the picture's lines, but its shape: 1080i fills a 1080p frame, 480i and 576i are 3:2 and 5:4 like
+ * 480p and 576p. HDMI sends those two with every pixel twice, or four times */
+static void test_shape(void) {
+    in_ticks = 400000;
+    aspect_pillarbox = 1; aspect_native = 0;
+    CHECK(shown(1920, 1080, 0, 1920, 1080, 1920, 1080));
+    CHECK(shown(1920, 540, 0, 1920, 1080, 1920, 540));          /* really that flat */
+    CHECK(shown(1920, 540, 1, 1920, 1080, 1920, 1080));
+    CHECK(shown(1920, 540, 1, 1280, 720, 1280, 720));
+    CHECK(shown(1920, 540, 1, 640, 480, 640, 360));
+    CHECK(shown(720, 480, 0, 1920, 1080, 1620, 1080) && shown(1440, 240, 1, 1920, 1080, 1620, 1080));
+    CHECK(shown(720, 576, 0, 1920, 1080, 1350, 1080) && shown(1440, 288, 1, 1920, 1080, 1350, 1080));
+    CHECK(shown(720, 240, 1, 1920, 1080, 1620, 1080) && shown(2880, 288, 1, 1920, 1080, 1350, 1080));
+    CHECK(shown(1440, 240, 0, 1920, 1080, 1920, 320));          /* not interlaced: as it is */
+    CHECK(shown(1440, 240, 1, 640, 480, 640, 426));
+    aspect_native = 1;
+    CHECK(shown(1280, 720, 0, 1920, 1080, 1280, 720));
+    CHECK(shown(1920, 540, 1, 1920, 1080, 1920, 1080));
+    CHECK(shown(1920, 540, 1, 1280, 720, 1280, 720));
+    CHECK(shown(1440, 240, 1, 1920, 1080, 720, 480));
+    aspect_pillarbox = 0; aspect_native = 0;
+    CHECK(shown(1920, 540, 1, 640, 480, 640, 480));
+}
+
 static void test_others(void) {
     for (uint8_t low = 0; low <= 1; low++) {
         CHECK(NEAR(fps(60, 1920, 1080, 60, 0, low), 60) && match_n == 1);
@@ -76,6 +114,7 @@ static void test_others(void) {
 
 int main(void) {
     test_others();
+    test_shape();
     test_120hz();
     printf("video_timing: ok\n");
     return 0;
