@@ -53,8 +53,8 @@ endif
 SRCS := $(filter-out src/video.c src/video_clock.c src/video_want.c src/video_timing.c src/genlock.c,$(SRCS)) src/video_s.c src/flash_update.c src/restart.c
 else
 # Restart through the mask ROM's flash loader (src/reload.h), on both boards: two short pieces of code at
-# fixed addresses, which line up with the ROM's code. The image reaches up to the second one, so it is 0xF6EB
-# bytes of code whatever the firmware's own size; the bytes in between stay 0xFF, which the flash tool does
+# fixed addresses, which line up with the ROM's code. The image reaches up to the second one, so it is at least
+# 0xF6EB bytes of code whatever the firmware's own size; the bytes in between stay 0xFF, which the flash tool does
 # not write.
 # PACK_CHECK: `make verify` fails when the bytes are not there, or when the firmware has grown into them.
 SRCS += src/reload.c src/reload_catch.c
@@ -65,7 +65,17 @@ LDFLAGS += -Wl-bRLDGAP=0xF230
 SEG_hw = --codeseg RLDGAP
 SEG_main = --codeseg RLDGAP
 SEG_video_want = --codeseg RLDGAP
-PACK_CHECK = --pin F20B=F000000000000080FE --pin F6E3=90FFFF7401F080FE --code-len F6EB
+PACK_CHECK = --pin F20B=F000000000000080FE --pin F6E3=90FFFF7401F080FE
+ifeq ($(BOARD),ms2131)
+# The MS2131 has the largest firmware: edid.c goes behind the second piece (RLDEND). At most up to 0xFBCC, so that the
+# image ends before the flash page with the card's serial number (0xFC40).
+# Nearly full with SDCC 4.2.0 (36 B left): when edid.c grows, put a smaller file there instead.
+LDFLAGS += -Wl-bRLDEND=0xF6EB
+SEG_edid = --codeseg RLDEND
+PACK_CHECK += --max-code-len FBCC
+else
+PACK_CHECK += --code-len F6EB
+endif
 endif
 # The flash is nearly full, so each file gets the optimizations that make it smallest, as far as the
 # direct-addressed internal RAM allows: SDCC's spill locations (sloc) for gcse / loop invariants go in DSEG
