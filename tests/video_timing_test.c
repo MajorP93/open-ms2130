@@ -12,6 +12,7 @@
 uint8_t cur_is_mjpeg, frc_low_latency, sd_level, usb_level, big_slow, gl_dbg_state;
 uint16_t rd_htot = 3350, rd_dbg_htot = 3350;
 uint8_t wd_frame_ticks;
+__bit gl_behind;
 static uint32_t in_ticks;                       /* input period, 24 MHz ticks */
 static uint8_t superspeed = 1;
 sdram_cal_t sdram_dbg_cal[5];
@@ -186,6 +187,10 @@ static void test_frc(void) {
      * written, and tearfree reads the one before it, which is whole in any phase */
     check_frc(60, 1920, 1080, 60, 0, 0, 0, 1);     check_frc(60, 1920, 1080, 60, 1, 0, 1, 1);
     check_frc(50, 1280, 720, 60, 0, 0, 0, 1);      check_frc(30, 1920, 1080, 60, 1, 0, 1, 1);
+    gl_behind = 1;                                 /* tearfree with a host that is too slow: like low latency */
+    check_frc(60, 1920, 1080, 60, 0, 0, 1, 1);     check_frc(60, 1920, 1080, 60, 1, 0, 1, 1);
+    check_frc(60, 1280, 720, 120, 0, 0, 0, 1);     /* but never where the output is faster than the input */
+    gl_behind = 0;
     /* the same on USB 2.0 where the output is locked (most modes at the input's rate), else low latency has one buffer */
     superspeed = 0;
     check_frc(60, 1280, 720, 60, 0, 0, 0, 1);      CHECK(match_gl);
