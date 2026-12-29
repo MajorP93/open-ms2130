@@ -37,6 +37,11 @@ Same capacity rule as the settings sector (`src/edid.c`). If it holds a valid ED
 
 The header is programmed after the data, so a torn save leaves no valid header and the built-in EDID is used. Clearing (`edid default --save`, `settings reset`) erases the sector.
 
+## LEDs of the MS2131 (`P2.0`, `P2.6`, `P2.7`)
+A low pin lights its LED; `P3.x = 0` makes `P2.x` an output. `P2.0`: a stream is open. `P2.7`: HDMI input locked. `P2.6`: monitor on HDMI OUT.
+* **`P2.6` depends on the board.** On one with an MS7124 as the audio chip it is the plug detection of the 3.5 mm output: high with a plug in, low without. On a board with an MS7126 and an MS7127 it is the LED: as an input it stays high, whatever is in the two jacks. So `hdmitx_led_poll()` never drives it high, and leaves it alone if it reads low by itself, unless the codec at 0x1A answered: those boards have the LED.
+* On the board with the MS7126 and the MS7127, the LED of `P2.6` is next to the HDMI input and that of `P2.7` next to HDMI OUT. Nothing answers at the codec's I2C address there.
+
 ## Hardware SPI Flash Controller (SFRs `0xC7`–`0xCA`, `P2.2`)
 * `XDATA 0xF01F`: `0x00` before GPIO mux setup, `0x10` to enable hardware SPI.
 * `P2.2` (SFR bit `0xA2`): SPI `CS#` (0 = active, 1 = idle).
