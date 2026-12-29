@@ -954,6 +954,12 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
     }
     src_w = in_full_w = width;
     src_h = in_full_h = height;
+    /* Interlaced: the size is that of a field (1080i: 1920x540), and each is shown as a frame of the full
+     * height. 480i and 576i come with every pixel sent twice, or four times */
+    if ((uint8_t)dwc_hdmi_read32(HDMI_MD_STS) & 0x08u) {
+        in_full_h <<= 1;
+        if (in_full_w >= 1440u && in_full_h <= 576u) in_full_w = 720u;
+    }
     cur_mode = i;
     aspect_size();
     disp_w = want_w;

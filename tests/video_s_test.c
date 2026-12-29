@@ -63,9 +63,11 @@ static uint8_t *simreg(unsigned addr) {
 static uint16_t r16(unsigned a) { hardware(); return regs[a] | regs[a + 1] << 8; }
 
 static uint16_t in_vtot = 806;
+static uint8_t interlaced;
 uint32_t dwc_hdmi_read32(uint16_t a) {
     if (a == 0xE194) return 36;             /* vertical back porch and sync */
     if (a == 0xE190) return 5uL << 16;
+    if (a == HDMI_MD_STS) return interlaced ? 0x7F0F : 0x7F07;
     CHECK(a == HDMI_MD_FRAME_TICKS);
     return ticks;
 }
@@ -201,6 +203,16 @@ int main(void) {
     start(1024, 768, 166666);
     CHECK(r16(0xF628) == 768 && r16(0xF646) == 786 && !video_aspect_changed());
     video_stream_stop(); video_set_pillarbox(1);
+    static const struct { uint16_t w, h; uint8_t i; uint16_t ow, oh, dw, dh; } field[] = {   /* 1080i fills the frame, 480i is 3:2 */
+        { 1920, 540, 1, 1920, 1080, 1920, 1080 }, { 1920, 540, 1, 640, 480, 640, 360 }, { 1920, 540, 0, 1920, 1080, 1920, 540 },
+        { 1440, 240, 1, 1920, 1080, 1620, 1080 }, { 2880, 288, 1, 1920, 1080, 1348, 1080 } };
+    for (unsigned i = 0; i < sizeof(field) / sizeof(field[0]); i++) {
+        in_w = field[i].w; in_h = field[i].h; interlaced = field[i].i;
+        start(field[i].ow, field[i].oh, 166666);
+        CHECK(want_w == field[i].dw && want_h == field[i].dh && r16(0xF628) == field[i].dh && r16(0xF612) == in_h);
+        video_stream_stop();
+    }
+    interlaced = 0;
     in_w = 1280; in_h = 720;                                /* enlarged */
     start(1600, 1200, 333333);
     CHECK(r16(0xF616) == 720 && r16(0xF628) == 900 && r16(0xF646) == 920 && (regs[0xF634] & 7) == 1);
