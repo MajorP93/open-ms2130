@@ -387,6 +387,11 @@ static __xdata uint16_t hdmi_poll_div;
 static __xdata uint16_t hdmi_poll_uf;     /* DSTS.SOFFN at the last poll */
 static __xdata uint16_t hdmi_last_w;
 static __xdata uint16_t hdmi_last_h;
+#ifndef BOARD_MS2130S
+#define HDMI_ILACE_POLLS 5u               /* ~0.5 s */
+static __xdata uint8_t hdmi_ilace;        /* the last answer of hdmirx_is_interlaced(), the scaler is set up for it */
+static __xdata uint8_t hdmi_ilace_polls;  /* polls in a row that found another one */
+#endif
 static __xdata uint8_t  hdmi_last_cs;
 static __xdata uint8_t  hdmi_last_full;
 #ifndef BOARD_MS2130S
@@ -800,6 +805,13 @@ uint16_t hdmirx_get_input_htot(void) {
     /* Upper half of the 32-bit word at 0xE14C: byte reads of it return 0 */
     return hdmirx_dc_to_px((uint16_t)(dwc_hdmi_read32(HDMI_MD_HTOT - 2u) >> 16));
 }
+
+#ifndef BOARD_MS2130S
+uint8_t hdmirx_is_interlaced(void) {
+    hdmi_ilace = XREG(HDMI_MD_STS) & HDMI_MD_STS_ILACE;
+    return hdmi_ilace;
+}
+#endif
 
 uint16_t hdmirx_get_input_vtot(void) {
     return XREG16(HDMI_MD_VTL);
@@ -1320,6 +1332,9 @@ void hdmirx_poll(void) {
                 if (hdmi_dbg_bad_size >= HDMI_BAD_SIZE_POLLS) uvc_on_input_changed();
                 hdmi_dbg_bad_size = 0u;
             }
+            /* Interlaced or not was read wrong or too early: set up the scaler again */
+            if ((XREG(HDMI_MD_STS) & HDMI_MD_STS_ILACE) == hdmi_ilace) hdmi_ilace_polls = 0u;
+            else if (++hdmi_ilace_polls >= HDMI_ILACE_POLLS) hdmi_last_w = 0u;
             if (size_ok && (iw != hdmi_last_w || ih != hdmi_last_h)) {
                 /* Reprogram the scaler before trusting 0xF618 below: it counts active pixels
                  * after the programmed pre-scaler input config (0xF604 / 0xF038 bit 5), so a
@@ -1329,6 +1344,8 @@ void hdmirx_poll(void) {
                 hdmirx_forget_mode();
                 hdmi_last_w = iw;
                 hdmi_last_h = ih;
+                hdmi_ilace_polls = 0u;
+                (void)hdmirx_is_interlaced();
                 video_input_resized();
                 audio_on_hdmi_lock();
             } else if (!hdmi_dbg_no_frames) { /* the registers below are stale without frames */
