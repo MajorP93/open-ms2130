@@ -602,7 +602,7 @@ static void ms2130s_usb_clock_init(void) {
  */
 #define PLL1_N_LOW   0x01u               /* 0xD112 */
 #define PLL1_N_250   0x2Eu               /* 0xD113 */
-static const __code uint8_t pll1_cfg[6] = { 0x02, PLL1_N_LOW, PLL1_N_250, 0xF2, 0x02, 0x00 };
+static const __code uint8_t pll1_cfg[8] = { 0x02, PLL1_N_LOW, PLL1_N_250, 0xF2, 0x02, 0x00, 0x10, 0x04 };
 /* 0xD113 of the clocks (usb_level): MHz = 16 x (n + 1) / 3. 309 MHz: 2560x1440 at 60 fps (video_is_60) */
 __xdata uint8_t usb_dbg_pll1_n[3] = { PLL1_N_250, 0x3Bu, 0x39u };
 

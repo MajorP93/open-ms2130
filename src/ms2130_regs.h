@@ -57,6 +57,8 @@ __xdata __at(0xF008) volatile uint8_t REG_CLK_SYS0;
 __xdata __at(0xF00B) volatile uint8_t REG_CLK_USB1;
 __xdata __at(0xF00E) volatile uint8_t REG_PLL_GATE;
 __xdata __at(0xF01F) volatile uint8_t REG_SPI_MUX;
+#define REG_CPU_CLK             0xFF13u  /* bit 0: 8051 clock, 0 = 24 MHz crystal, 1 = PLL0 (hangs if that doesn't run) */
+#define REG_CPU_RESET           0xFFFFu  /* 1 = reset the 8051 */
 __xdata __at(0xF026) volatile uint8_t REG_PLL_PWR0;
 __xdata __at(0xF027) volatile uint8_t REG_PLL_PWR1;
 __xdata __at(0xF028) volatile uint8_t REG_PLL_RST;

@@ -57,6 +57,11 @@ void ep0_put16(uint16_t v) { (void)v; }
 void ep0_put32(uint32_t v) { (void)v; }
 void ep0_put_bytes(const uint8_t *p, uint8_t n) { (void)p; (void)n; }
 
+#include "../src/hw.h"
+#if CPU_X > 1u
+uint8_t cpu_clock_fast(void) { return 0; }
+void audio_cpu_clock_changed(void) {}
+#endif
 #include "../src/uvc.c"
 /* frame intervals (100 ns units) and sizes (YUY2) */
 #define UVC_IVAL_120FPS       83333uL

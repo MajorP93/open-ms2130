@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "ms2130_regs.h"
 #include "spi_flash.h"
+#include "hw.h"
 #ifdef BOARD_MS2130S
 #include "flash_update.h"
 #include "restart.h"
@@ -148,6 +149,10 @@ void main(void) {
     LED_OUT = 1;
     LED_IN_D = 0;
     LED_OUT_D = 0;
+#endif
+
+#if CPU_X > 1u
+    cpu_clock_init();
 #endif
 
     /* 1. Bring up hardware SPI & USB DWC3 / HID flasher interface FIRST */

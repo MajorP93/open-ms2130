@@ -2,6 +2,7 @@
 #include "usb_hid.h"
 #include "dwc3.h"
 #include "ms2130_regs.h"
+#include "board.h"
 #include "hid_cmd.h"
 #include "uvc.h"
 #include "audio.h"
@@ -985,10 +986,13 @@ void usb_hid_poll(void) {
     if (hid_reload_now && ep0_state == EP0_SETUP) {
         audio_stream_stop();
         uvc_stream_stop();
-        dwc3_bus_clock(0u);                  /* the loader expects the normal clock */
+        dwc3_bus_clock(0u);                  /* the loader expects the normal clocks */
         /* Off the bus first, as on the MS2130S (above). The loader leaves the USB core as it is, so the host saw a
          * card that went silent, and once the new firmware got no address any more (error -71) until a replug */
         dwc3_leave();
+#if CPU_X > 1u
+        XREG(REG_CPU_CLK) = 0u;
+#endif
         reload_go();
     }
     in_usb_poll = 0u;

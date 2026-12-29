@@ -288,6 +288,7 @@ If a write is interrupted, the card has no header page and starts the ROM loader
 - `src/main.c` — Safe-boot initialization order and non-blocking USB + HDMI poll loop
 - `src/board.h` — What each board has (HDMI OUT, audio codec)
 - `src/hw.c` / `.h` — Shared hardware helpers: register sequences from tables, PLL start-up, waits
+- `src/cpu_clock.c` — The 8051's clock on the MS2130: 48 MHz from the first video stream on
 - `src/spi_flash.c` / `.h` — Hardware SPI NOR flash controller (`SFR 0xC7`–`0xCA`, `P2.2`)
 - `src/dwc3.c` / `.h` — Synopsys DWC3 USB 3.0/2.0 core driver & async `DEPENDXFER` state machine
 - `src/usb_hid.c` / `.h` — USB 3.0/2.0 enumeration, EP0 control engine, event dispatcher

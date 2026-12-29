@@ -139,9 +139,15 @@ void delay_ms_approx(uint8_t ms) {
     usb_hid_poll();
     while (ms--) {
         for (k = 4u; k; k--) {
-            for (i = 0u; i < 2000u; i++) {
+            i = 2000u;
+#if CPU_X > 1u
+            /* Before every loop, because the USB poll can start the first stream, which changes the clock. Not in
+             * the loop: every pass would take several times as long */
+            if (cpu_x != 1u) i = 2000u * CPU_X;
+#endif
+            do {
                 __asm nop __endasm;
-            }
+            } while (--i);
             usb_hid_poll();
         }
     }
@@ -376,7 +382,7 @@ static __xdata uint16_t hdmi_poll_div;
 #define HDMI_POLL_PASSES 4000u
 #else
 #define HDMI_POLL_UFRAMES 832u
-#define HDMI_POLL_PASSES 8000u
+#define HDMI_POLL_PASSES (8000u * CPU_X)
 #endif
 static __xdata uint16_t hdmi_poll_uf;     /* DSTS.SOFFN at the last poll */
 static __xdata uint16_t hdmi_last_w;

@@ -314,6 +314,21 @@ static void test_reload(void) {
     CHECK(HID_STATUS_PROTO_VER == 22u);
 }
 
+/* "restart" is a write of the host to 0xFFFF. The 8051 must not run from its PLL then (MS2130), and no other write
+ * may touch its clock */
+static void test_cpu_reset(void) {
+    static const uint8_t other[8] = { HID_OP_WRITE_XDATA, 0xF0, 0x00, 1 }, reset[8] = { HID_OP_WRITE_XDATA, 0xFF, 0xFF, 1 };
+    start();
+    xreg[0xFF13] = 1;
+    memcpy(hid_cmd, other, 8);
+    hid_handle_set_report();
+    CHECK(xreg[0xF000] == 1 && xreg[0xFF13] == 1);
+    memcpy(hid_cmd, reset, 8);
+    hid_handle_set_report();
+    CHECK(xreg[0xFFFF] == 1 && xreg[0xFF13] == (CPU_X > 1u ? 0 : 1));
+    xreg[0xFFFF] = xreg[0xFF13] = xreg[0xF000] = 0;
+}
+
 /* --- status pages and settings keys (hid_fill_status(), hid_handle_config()) --- */
 /* What a status page reads from the other modules. All 0 or idle unless named below */
 uvc_state_t uvc_state;
@@ -571,6 +586,7 @@ int main(void) {
     test_full();
     test_short();
     test_blank();
+    test_cpu_reset();
     test_reload();
     test_status_latency();
     test_status_clocks();
