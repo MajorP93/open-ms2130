@@ -3,6 +3,7 @@
 #include "hw.h"
 #include "edid.h"
 #include "hdmirx.h"
+#include "codec.h"
 #include "ms2130_regs.h"
 #include "settings.h"
 
@@ -358,7 +359,7 @@ uint8_t hdmitx_has_monitor(void) {
  * The LED for a monitor on HDMI OUT is on P2.6, lit by a low pin. On boards with an MS7124 as the audio chip the
  * pin is an input instead: the plug detection of the 3.5 mm output, high with a plug in and low without one.
  * So it is never driven high: dark = an input, which an LED pulls up. If it reads low then, it is not an LED,
- * and is left alone until the next start.
+ * and is left alone until the next start. Where the codec answers, it is the LED for certain.
  */
 #ifndef LED_LOW /* tests/hdmitx_test.c simulates the pin */
 __sbit __at(0xA6) LED_OUT;   /* P2.6 */
@@ -378,7 +379,7 @@ void hdmitx_led_poll(void) {
         return;
     }
     LED_RELEASE();
-    if (LED_LINE()) hdmitx_dbg_led_low = 0u;
+    if (codec_dbg_present || LED_LINE()) hdmitx_dbg_led_low = 0u;
     else hdmitx_dbg_led_low++;
 }
 #endif

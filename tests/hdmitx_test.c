@@ -18,6 +18,7 @@ static uint8_t *simreg(unsigned addr);
 
 #ifdef BOARD_MS2131
 /* P2.6: our latch and direction against what the board does with the pin */
+uint8_t codec_dbg_present;
 static int led_driven, led_board_high;      /* driven = low, the only way the code can drive it */
 #define LED_LOW()     (led_driven = 1)
 #define LED_RELEASE() (led_driven = 0)
@@ -600,6 +601,8 @@ static void test_led(void) {
     tx_monitor = 0; led_board_high = 0; led_polls(300);                             /* plug detection, no plug */
     tx_monitor = 1; led_polls(1000); CHECK(!led_driven);
     led_board_high = 1; tx_monitor = 0; led_polls(1000); tx_monitor = 1; led_polls(1); CHECK(!led_driven);  /* a plug goes in */
+    tx_monitor = 0; hdmitx_dbg_led_low = 0; codec_dbg_present = 1; led_board_high = 0; led_polls(1000);  /* codec: always the LED */
+    tx_monitor = 1; led_polls(1); CHECK(led_driven); codec_dbg_present = 0; hdmitx_dbg_led_low = 9;
     hdmitx_init(); CHECK(hdmitx_dbg_led_low == 0);                                  /* until the next start */
 #endif
 }
