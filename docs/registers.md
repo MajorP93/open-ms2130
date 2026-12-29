@@ -256,7 +256,8 @@ All `0xE000`–`0xEFFF` registers are 32-bit little-endian (writes commit on byt
 Drives HDMI OUT. The DDC and PHY I2C masters are laid out like the Synopsys DesignWare HDMI TX (Linux `dw-hdmi`: `0x7E00` is `0xFD80` here, `0x3020` is `0xFDE0`). The start sequence is in `src/hdmitx.c`.
 
 * `0xFB03` bit 0: send DVI, without InfoFrames and sound. For a DVI source, and for a monitor without an extension block; the source gets a plain CTA block then, so that it still sends the sound for USB.
-* `0xFB10`–`0xFB12`: colour sent while `0xFB13` bit 0 and the picture mute (`0xFB07` bit 1) are set. It goes out as it is, in the format of the link: R, G, B, or Cr, Y, Cb with 4:4:4. With 4:2:2 `0xFB10` is both Cr and Cb, so only greys are possible.
+* `0xFB08` bits 2:0: colour depth (`5` = 10 bit, `6` = 12 bit); bits 7:6 = `3` for YCbCr 4:2:0 (libre213x's notes; the picture at an MS2130S was the same with `0`).
+* `0xFB10`–`0xFB12`: colour sent while `0xFB13` bit 0 and the picture mute (`0xFB07` bit 1) are set. It goes out as it is, in the format of the link: R, G, B, or Cr, Y, Cb with 4:4:4. With 4:2:2 `0xFB10` is both Cr and Cb, so only greys are possible. The same with 4:2:0, which is Y, Y, Cb or Cr.
 * `0xFB31`: `0x84` as in stock. A 32 kHz tone came out clean at an MS2130S on HDMI OUT, with `0x84` and with `0xC0`.
 * `0xFB02` bit 0: monitor connected; valid without an input signal. Needs `0xFD04` bit 2.
 * `0xFB09`–`0xFB0B`, `0xFB0D`: InfoFrame version, type and length, then checksum and payload, all written to `0xFB0D`. `0xFB0E`: bit 6 = send AVI, bit 5 = send audio, bit 2 = send DRM (HDR). `0xFB0F` bit 0: send a vendor InfoFrame (VSIF, type `0x81`) written through the same window (libre213x's notes; not used here).

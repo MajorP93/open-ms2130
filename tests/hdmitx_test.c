@@ -247,6 +247,31 @@ static int plain_cta_with_audio(void) {
     return applied[126] == 1 && !memcmp(&applied[128], want, sizeof want);
 }
 
+/* 4K60 as 4:2:0 fits into 300 MHz: offered if the monitor takes it, and passed on. MS2131S only */
+static void test_420(void) {
+#ifdef BOARD_MS2130S
+    static const struct { const char *blocks, *want; int dtds; } m[] = {
+        { "45 90 61 60 66 04 e2 0f 06", "42 90 04 23 09 07 01 e3 0e 61 60", 2 },             /* map: 97 and 96, not 102 */
+        { "43 90 61 04 e1 0f", "42 90 04 23 09 07 01 e2 0e 61", 1 },                         /* map without bits: all */
+        { "49 90 04 1f 13 05 14 02 03 61 e3 0f 00 01", "48 90 04 1f 13 05 14 02 03 23 09 07 01 e2 0e 61", 1 }, /* bit 8 */
+        { "41 90 42 04 65 e2 0f 04", "41 90 41 04 23 09 07 01 e2 0e 65", 1 },                /* two video blocks */
+        { "42 90 04 e4 0e 60 5f 66", "42 90 04 23 09 07 01 e3 0e 60 66", 1 },                /* only as 4:2:0 */
+        { "43 90 61 04", "42 90 04 23 09 07 01", 1 },                                        /* not at all */
+        { "42 90 61 e1 0f 67 03 0c 00 10 00 80 3c", "41 90 67 03 0c 00 10 00 80 3c 23 09 07 01", 6 } }; /* no room */
+    for (unsigned i = 0; i < sizeof m / sizeof *m; i++) {
+        filter_cta(m[i].blocks, m[i].dtds);
+        CHECK(audio_blocks(m[i].dtds, m[i].want) == 1 && hdmitx_edid[130] == 4 + (strlen(m[i].want) + 1) / 3);
+        uint8_t once[256]; memcpy(once, hdmitx_edid, 256);                /* again, as "hdr off" does */
+        CHECK(hdmitx_limit_edid() && !memcmp(once, hdmitx_edid, 256));
+    }
+    reset(); make_monitor(); plug(1); run(6); cs_now = HDMI_CS_YCBCR420; source(RAW(297000), AVI_1440P60); run(4);
+    CHECK(hdmitx_dbg_out == OUT_ON && regs[0xF03C] == 0 && (regs[0xFB08] & 0xC7) == 0xC0);
+    hdmitx_set_blank(1, 0); CHECK(regs[0xFB10] == 0x10 && regs[0xFB11] == 0x10 && regs[0xFB12] == 0x80);   /* Y, Y, C */
+    hdmitx_set_blank(2, 0); CHECK(regs[0xFB10] == 0xEB && regs[0xFB11] == 0xEB && regs[0xFB12] == 0x80); hdmitx_set_blank(0, 0);
+    cs_now = HDMI_CS_RGB; run(4); CHECK(hdmitx_dbg_out == OUT_ON && !(regs[0xFB08] & 0xC0));
+#endif
+}
+
 static void test_simple_monitors(void) {
     reset(); make_monitor(); monitor[126] = 0; memset(&monitor[128], 0xFF, 128); fix_sums(monitor); monitor[255] = 0; plug(1); run(6);
     CHECK(applies == 1 && plain_cta_with_audio());                  /* DVI: the source sends sound, the monitor gets DVI */
@@ -376,7 +401,12 @@ static void test_output_changes(void) {
     source(RAW(148500), AVI_1440P60); run(1); CHECK(is_off()); run(2); check_running("1080p60", 0x00A0, 0x0410, 0x000A);
     CHECK(hdmitx_dbg_starts == starts + 1);
     cs_now = HDMI_CS_YCBCR444; run(3); check_running("444", 0x00A0, 0x0410, 0x000A); CHECK(regs[0xF03C] == 5);
-    cs_now = HDMI_CS_YCBCR422; run(3); CHECK(regs[0xF03C] == 0x0A); cs_now = HDMI_CS_YCBCR420; run(3); CHECK(is_off());
+    cs_now = HDMI_CS_YCBCR422; run(3); CHECK(regs[0xF03C] == 0x0A); cs_now = HDMI_CS_YCBCR420; run(3);
+#ifdef BOARD_MS2130S
+    CHECK(hdmitx_dbg_out == OUT_ON && regs[0xF03C] == 0 && (regs[0xFB08] & 0xC0) == 0xC0);
+#else
+    CHECK(is_off());
+#endif
     cs_now = 0; run(3); CHECK(hdmitx_dbg_out == OUT_ON);
     source(RAW(340000), AVI_1440P60); run(3); CHECK(is_off());              /* too fast for the link */
     source(RAW(148500), "00", "00"); run(3);                                /* DVI source */
@@ -561,7 +591,7 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
-    test_forward(); test_bad_links(); test_replug(); test_simple_monitors(); test_audio_block(); test_random(); test_output();
+    test_forward(); test_bad_links(); test_replug(); test_simple_monitors(); test_420(); test_audio_block(); test_random(); test_output();
     test_output_changes(); test_blank();
     test_hdr_edid(); test_hdr_off_sticks(); test_drm(); test_drm_mode_change();
     printf("hdmitx: all tests passed\n");
