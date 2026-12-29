@@ -537,6 +537,7 @@ static const __code uint8_t vic_420[4] = { 97u, 96u, 102u, 101u };
 
 /* What the monitor takes as 4:2:0: video data block (tag 2), or extended tag 14 = modes only as 4:2:0,
  * 15 = map of the listed modes that can also be 4:2:0 (no map = all) */
+/* The capability map only counts after the video data block it refers to. With the map first, 4K60 is not offered. */
 static void note_420(uint8_t kind, uint8_t p, uint8_t n) {
     uint8_t i, k, at;
 
