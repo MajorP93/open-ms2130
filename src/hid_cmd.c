@@ -656,7 +656,7 @@ static void flash_erase_image(void) {
 }
 
 #pragma save
-#pragma nogcse /* needs too much internal RAM with it, see Makefile */
+#pragma nogcse /* not for the RAM: gcse makes it 67 to 85 B larger (MS2130, MS2131) */
 static void hid_handle_set_report(void) {
     uint8_t op = hid_cmd[0];
     uint8_t i;
