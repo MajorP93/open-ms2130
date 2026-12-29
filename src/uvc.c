@@ -475,6 +475,8 @@ static void uvc_cur_dims(void) {
 static __bit stream_active;
 static __bit switch_to_nosig;
 static __bit cut_frame_sent;    /* the payload of uvc_end_cut_frame() is on its way */
+static __bit cut_frame_fid;     /* its frame ID, read before the flush in video_stream_stop() sets it to 0 */
+static __bit cut_frame_zlp;     /* the empty packet before it is on its way */
 static __bit cut_frame_skip;    /* after a stall: start again at once, the payload might not get through either */
 
 /*
@@ -679,7 +681,12 @@ static void uvc_end_cut_frame(void) {
         return;
     }
     video_pkt_flush_end();                  /* the CPU is about to write to the packetizer's memory */
-    dwc3_mem_write32(DWC3_DMA_VID_BUF0, (dwc3_mem_read32(DWC3_DMA_VID_BUF0) & 0x0100u) | 0xC200u | UVC_HDR_LEN);
+    cut_frame_zlp = 1u;
+    dwc3_ep_bulk_in_start(DWC3_DMA_VID_BUF0, 0u);   /* ends a payload that was cut, or the header is taken for its last bytes */
+}
+
+static void uvc_send_cut_header(void) {
+    dwc3_mem_write32(DWC3_DMA_VID_BUF0, (cut_frame_fid ? 0xC300u : 0xC200u) | UVC_HDR_LEN);
     dwc3_mem_write32(DWC3_DMA_VID_BUF0 + 4u, 0uL);
     dwc3_mem_write32(DWC3_DMA_VID_BUF0 + 8u, 0uL);
     cut_frame_sent = 1u;
@@ -692,7 +699,9 @@ static void uvc_end_cut_frame(void) {
 static void uvc_switch_path(uint8_t audio) {
     switch_to_nosig = 1u;
     cut_frame_sent = 0u;
+    cut_frame_zlp = 0u;
     cut_frame_skip = audio ? 1u : 0u;
+    cut_frame_fid = ((uint8_t)((uint16_t)dwc3_mem_read32(DWC3_DMA_VID_BUF0) >> 8) & 1u) ? 1u : 0u;
     video_stream_stop();
     if (audio) audio_stream_stop();
     if (!dwc3_ep_bulk_in_is_ending()) uvc_end_cut_frame();
@@ -719,6 +728,7 @@ void uvc_stream_stop(void) {
     stream_active = 0u;
     switch_to_nosig = 0u;
     cut_frame_sent = 0u;
+    cut_frame_zlp = 0u;
     nosig_stream_stop();
     video_stream_stop();
 }
@@ -726,6 +736,11 @@ void uvc_stream_stop(void) {
 void uvc_stream_on_xfer_complete(void) {
     dwc3_ep_bulk_in_on_xfer_complete();
     if (!stream_active) return;
+    if (cut_frame_zlp) {
+        cut_frame_zlp = 0u;
+        uvc_send_cut_header();
+        return;
+    }
     if (cut_frame_sent) {
         cut_frame_sent = 0u;
         switch_to_nosig = 0u;
