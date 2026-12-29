@@ -507,12 +507,14 @@ static const __code uint32_t header_hz[3] = { 125333333uL, 160000000uL, 15466666
 uint32_t video_header_clock(uint16_t width, uint32_t frame_interval_100ns, uint8_t is_mjpeg) {
     uint16_t w = match_in.w;
     uint32_t ival = cur_ival;
-    uint8_t mj = cur_is_mjpeg, sd = sd_level, usb = usb_level, r;
+    uint8_t mj = cur_is_mjpeg, sd = sd_level, usb = usb_level, off = big_60_off, r;
     match_in.w = width;
     cur_ival = frame_interval_100ns;
     cur_is_mjpeg = is_mjpeg;
+    video_allow_60();                        /* as the start of that stream does */
     video_want_fast(width);
     r = usb_level;
+    big_60_off = off;
     match_in.w = w;
     cur_ival = ival;
     cur_is_mjpeg = mj;

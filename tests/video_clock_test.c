@@ -120,6 +120,11 @@ static void test_header_clock(void) {
     CHECK(video_header_clock(2560, IVAL(60), 0) == 154666667u);
     CHECK(video_header_clock(2560, IVAL(30), 0) == 125333333u);
     CHECK(match_in.w == 1234 && cur_ival == 5 && cur_is_mjpeg == 1 && sd_level == SDRAM_210 && usb_level == 0);
+    /* The host was too slow for 60 fps: the running stream stays at 30, but the next one tries 60 again */
+    usb_turbo = 0; big_60_off = 1;
+    CHECK(video_header_clock(2560, IVAL(60), 0) == 154666667u && big_60_off == 1);
+    video_allow_60(); match_in.w = 2560; cur_ival = IVAL(60); cur_is_mjpeg = 0; video_want_fast(2560);
+    CHECK(usb_level == 2u);
     /* half of the bus clock: 24 MHz / 3 x N / 3 with N = 2 x 0xD113 + 2 */
     CHECK(8000000u * (2u * 0x2E + 2u) / 3u / 2u == 125333333u && 8000000u * (2u * 0x3B + 2u) / 3u / 2u == 160000000u
           && 8000000u * (2u * 0x39 + 2u) / 3u / 2u + 1u == 154666667u);
