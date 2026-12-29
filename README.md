@@ -220,7 +220,7 @@ sudo apt install sdcc python3
 ```bash
 make
 ```
-Compiles the 8051 C firmware (~56 KB of code for the MS2130 and ~60 KB for the MS2131; the linker allows 64,512 bytes, `--code-size 0xFC00`; an image for either chip is always 63,263 bytes, because 8 bytes of it sit at a fixed address near the end) with `sdcc` and packs `build/open_ms2130.bin` in the MS2130 `3C C3` flash image format with verified header and code checksums (`make verify` re-checks an existing image).
+Compiles the 8051 C firmware (~56 KB of code for the MS2130 and ~60 KB for the MS2131; the linker allows 64,512 bytes, `--code-size 0xFC00`; an image for the MS2130 is always 63,263 bytes and one for the MS2131 up to 64,512, because 8 bytes of it sit at a fixed address near the end) with `sdcc` and packs `build/open_ms2130.bin` in the MS2130 `3C C3` flash image format with verified header and code checksums (`make verify` re-checks an existing image).
 
 Back up your existing firmware, then flash over USB with our own tool (Linux and macOS, needs the libusb-1.0 development files; for Windows see [below](#open-ms2130-flash-on-windows)):
 ```bash
