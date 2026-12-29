@@ -331,7 +331,7 @@ int main(void) {
         CHECK(!(regs[0xFE81] & 1) == (fmt != VID_FMT_NV12));
         CHECK(!(regs[0xF581] & 1) == !!(vid_dbg_mode & 0x2C) && !(regs[0xF861] & 1) == !(vid_dbg_mode & 0x0C));
         CHECK(!(regs[0xF04C] & 4) == !(vid_dbg_mode & 0x0C) && !(regs[0xF04C] & 2) == (fmt != VID_FMT_MJPEG));
-        CHECK((regs[0xF06D] & 0x20) == (fmt == VID_FMT_RGB24 ? 0 : 0x20) && (regs[0xF136] & 0xC) == (fmt == VID_FMT_RGB24 ? 8 : 0));
+        CHECK((regs[0xF06D] & 0x20) == (fmt == VID_FMT_RGB24 ? 0 : 0x20) && (regs[0xF136] & 0xC) == (fmt != VID_FMT_RGB24 ? 0 : vid_dbg_mode == 0x20 ? 0xC : 8));
         CHECK(!(regs[0xF06C] & 1) == !(vid_dbg_mode & 0x20));
         CHECK(!(regs[0xF065] & 1) == !(vid_dbg_mode & 0x40) && jpeg_on == (fmt == VID_FMT_MJPEG));
         if (vid_dbg_mode & 0x0C) CHECK((r16(0xF141) | r16(0xF143) << 16) == 1000000 / p[i].fps * 150);
@@ -378,6 +378,19 @@ int main(void) {
     video_set_input_colorspace(HDMI_CS_RGB, 0);
     start(1920, 1080, 166666);
     CHECK(regs[0xFC90] == (uint8_t)-18 && regs[0xFC91] == 149 && regs[0xFC92] == 151);
+    /* bit for bit from full range, but not with a picture control, a pattern, a blank or a scaled picture */
+#define EXACT(on) ((regs[0xF130] & 0x13) == ((on) ? 0x11 : 0) && (regs[0xF131] & 0x38) == ((on) ? 8 : 0x18) && (regs[0xF136] & 0xC) == ((on) ? 0xC : 8) \
+                   && regs[0xFC8E] == ((on) ? 0x11 : 0) && regs[0xFC8F] == ((on) ? 0x11 : 0))
+    CHECK((regs[0xF136] & 0xC) == 8 && !regs[0xFC8E]);
+    video_set_input_colorspace(HDMI_CS_RGB, 1); CHECK(EXACT(1));
+    video_set_bcsh(1, 128, 128, 0); CHECK(EXACT(0)); video_set_bcsh(0, 129, 128, 0); CHECK(EXACT(0));
+    video_set_bcsh(0, 128, 127, 0); CHECK(EXACT(0)); video_set_bcsh(0, 128, 128, -1); CHECK(EXACT(0));
+    video_set_bcsh(0, 128, 128, 0); CHECK(EXACT(1));
+    video_set_pattern(2); CHECK(EXACT(0)); video_set_pattern(0); CHECK(EXACT(1));
+    video_blank(1); CHECK(EXACT(0)); video_blank(0); CHECK(EXACT(1));
+    video_stream_stop();
+    start(1280, 720, 166666); CHECK(EXACT(0)); video_stream_stop();
+    video_set_input_colorspace(HDMI_CS_RGB, 0);
     video_stream_stop();
     fmt = VID_FMT_YUY2;
     start(1920, 1080, 166666);
