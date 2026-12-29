@@ -10,6 +10,7 @@
 
 uint8_t cur_is_mjpeg, frc_low_latency, sd_level, usb_level, big_slow, gl_dbg_state;
 uint16_t rd_htot = 3350, rd_dbg_htot = 3350;
+uint8_t wd_frame_ticks;
 static uint32_t in_ticks;                       /* input period, 24 MHz ticks */
 static uint8_t superspeed = 1;
 uint32_t hdmirx_get_frame_ticks(void) { return in_ticks; }
@@ -112,10 +113,42 @@ static void test_others(void) {
     }
 }
 
+/* Up to 1080p: one buffer or two, the FRC's drop bit, and how often the read fits into the output period */
+static unsigned frc_applied;
+void video_frc_apply_buffers(void) { frc_applied++; }
+static void check_frc(double in_hz, unsigned w, unsigned h, double want, uint8_t low, uint8_t one, uint8_t drop, uint8_t k) {
+    (void)fps(in_hz, w, h, want, 0, low);
+    REG_FRC_SYNC = 0x20;
+    frc_applied = 0;
+    video_apply_frc_drop();
+    CHECK(video_one_buffer() == one && REG_FRC_SYNC == (drop ? 0x22 : 0x20) && match_k == k && frc_applied == 1u);
+}
+static void test_frc(void) {
+    /* locked 1:1, both settings: two buffers, and the bit makes the output read the frame that is being written */
+    check_frc(60, 1920, 1080, 60, 0, 0, 1, 1);     check_frc(60, 1920, 1080, 60, 1, 0, 1, 1);
+    check_frc(50, 1280, 720, 60, 0, 0, 1, 1);      check_frc(30, 1920, 1080, 60, 1, 0, 1, 1);
+    /* a fraction of the input's rate: a fast read with both, one buffer with low latency */
+    check_frc(60, 1920, 1080, 30, 0, 0, 1, 2);     check_frc(60, 1920, 1080, 30, 1, 1, 0, 2);
+    check_frc(60, 1920, 1080, 20, 0, 0, 1, 3);     check_frc(60, 1920, 1080, 20, 1, 1, 0, 3);
+    /* tearfree only if the read takes one input period: not 1080p60 of 120 Hz with 30 fps */
+    check_frc(120, 1920, 1080, 30, 0, 0, 1, 1);    check_frc(120, 1920, 1080, 30, 1, 1, 0, 2);
+    /* 5 of 6 frames: the genlock picks them with low latency, in one buffer. Without it the output runs freely */
+    check_frc(60, 1920, 1080, 50, 1, 1, 0, 1);     check_frc(60, 1920, 1080, 50, 0, 0, 1, 1);
+    /* free-running and slower than the input: two buffers with both */
+    check_frc(50, 1920, 1080, 30, 0, 0, 1, 1);     check_frc(50, 1920, 1080, 30, 1, 0, 1, 1);
+    /* faster than the input, which is shown twice: with the bit the output stopped */
+    check_frc(60, 1280, 720, 120, 0, 0, 0, 1);     check_frc(60, 1280, 720, 120, 1, 1, 0, 1);
+    /* over 1080p there is one buffer anyway, and never the bit */
+    vid_dbg_frc_big = 1;
+    REG_FRC_SYNC = 0x22; (void)fps(60, 2560, 1440, 30, 0, 0); video_apply_frc_drop(); CHECK(REG_FRC_SYNC == 0x20);
+    vid_dbg_frc_big = 0;
+}
+
 int main(void) {
     test_others();
     test_shape();
     test_120hz();
+    test_frc();
     printf("video_timing: ok\n");
     return 0;
 }

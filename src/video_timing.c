@@ -353,7 +353,6 @@ void video_configure_scaler(void) {
     v = (cur_out_w > 1920u || (uint32_t)pre_h * (uint16_t)(g_mem_h + 1u) > 0x100000uL);
     if (v != vid_dbg_frc_big) {
         vid_dbg_frc_big = v;
-        video_frc_apply_buffers();
         video_apply_frc_drop();
     }
 }
@@ -545,9 +544,11 @@ void video_compute_matched_timing(void) {
      * div = input periods the read takes. Locked just behind the write of its frame, the next one reaches it
      * after 1 / (div - 1) of the picture: 1 is safe, 2 with some more blanking (below), and from 3 on (120 Hz
      * -> 10 fps) it tears. That one still reads fast: the slow read tore just as often, dropping frames
-     * didn't help in any phase, and it took 190 ms instead of 32 */
-    if ((low & (MATCH_SMALL | MATCH_SS | MATCH_LOW)) == (MATCH_SMALL | MATCH_SS | MATCH_LOW) && match_n > 1u) {
+     * didn't help in any phase, and it took 190 ms instead of 32.
+     * With two buffers (tearfree) too, if the read takes one input period: whole after 33 ms instead of 49 */
+    if ((low & (MATCH_SMALL | MATCH_SS)) == (MATCH_SMALL | MATCH_SS) && match_n > 1u) {
         for (div = 1u; div < match_n; div++) {
+            if (div > 1u && !(low & MATCH_LOW)) break;
             if (match_n % div) continue;
             match_num = div * match_in.tin;
             if (match_num < 380000uL                             /* 63 Hz */
@@ -619,13 +620,30 @@ void video_compute_matched_timing(void) {
  * the phase at stream start, every output frame was torn between two input frames. It must
  * stay clear otherwise: with it set, 60 Hz -> 720p120 repeated one frame forever.
  * (Measured with a Pi 5 page-flipping a frame counter; bit 5 of stock's 0x22 had no effect.)
- * Not with one buffer (> 1080p): the frame the FRC drops there is the one the output is about to read,
+ * Not with one buffer: the frame the FRC drops there is the one the output is about to read,
  * so it shows the one before it, one input period older, and has only ~0.6 ms until the frame after
- * overtakes it. The genlock picks the frames itself (see rd_hold). With low latency it is also off for
- * a fast read up to 1080p (match_k).
+ * overtakes it. The genlock picks the frames itself (see rd_hold).
+ *
+ * Locked 1:1 with two buffers, the bit makes the output read the frame that is being written, right behind the
+ * write, instead of the one before it: 16.6 ms instead of 33.3 at 1080p60. The next frame goes into the other buffer, so
+ * the read may be a whole input period late. Without the bit it is overtaken when it is ~0.5 ms late, as with
+ * one buffer: with audio and status reads 7 of 2340 frames were torn from one buffer, and none now. Only an output that
+ * starts within ~0.1 ms of the input frame tears, and the genlock keeps it 0.5 ms behind.
  */
+static uint8_t match_locked(void) {
+    return (match_n == 1u && match_gl && !match_cad) ? 1u : 0u;
+}
+
+/* The low-latency setting up to 1080p uses one buffer where that is faster than two: for a fraction of the input rate
+ * and for match_cad, where the genlock picks the frames. In a free-running output that drops frames, it only tore
+ * (30 fps from 50 Hz: 73 of 110 frames) */
+uint8_t video_one_buffer(void) {
+    return (frc_low_latency && !match_locked() && (match_n || !match_frc_drop)) ? 1u : 0u;
+}
+
 void video_apply_frc_drop(void) {
-    if (match_frc_drop && !vid_dbg_frc_big && !(frc_low_latency && match_k > 1u)) REG_FRC_SYNC |= FRC_SYNC_DROP;
+    video_frc_apply_buffers();
+    if (!vid_dbg_frc_big && !video_one_buffer() && (match_frc_drop || match_locked())) REG_FRC_SYNC |= FRC_SYNC_DROP;
     else REG_FRC_SYNC &= (uint8_t)~FRC_SYNC_DROP;
     /* Watchdog ticks (~10 Hz, but loop-count based: allow 2x) per output frame */
     wd_frame_ticks = (uint8_t)(match_tout / 1200000uL + 1uL);

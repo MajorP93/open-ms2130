@@ -93,7 +93,8 @@ void    video_timing_forget(void);          /* compute it the next time, even if
 uint8_t video_big_fast_base(void);
 void    video_configure_scaler(void);
 void    video_latch(void);
-void    video_apply_frc_drop(void);
+void    video_apply_frc_drop(void);           /* and where the buffers are, for the latency setting and the timing */
+uint8_t video_one_buffer(void);
 
 /* --- genlock.c ------------------------------------------------------------------------- */
 extern __xdata uint8_t  gl_dbg_state;       /* 0 off, 1 waiting for an input event, 2 locked */

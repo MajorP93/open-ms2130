@@ -207,10 +207,10 @@ void video_power_up(uint8_t f006_val) {
 
 /*
  * FRC buffer mode. Tear-free (default) = stock double-buffer layout, Buffer 1 at
- * 0x100000..0x1FFFFF: the FRC writes one buffer while the output reads the other, so
- * every UVC frame is one whole HDMI frame (+1 frame / ~17 ms at 60 Hz). Low-latency =
+ * 0x100000..0x1FFFFF: the FRC writes them in turn and the output reads the newest frame
+ * (video_apply_frc_drop). Low-latency, in some modes (video_one_buffer) =
  * Buffer 1 aliased onto Buffer 0: the output chases the input write pointer in a single
- * buffer (~34 ms end-to-end, but a tear can show where the read crosses the write).
+ * buffer (a tear can show where the read crosses the write).
  *
  * With > 1080p outputs (vid_dbg_frc_big) there is only one buffer in both modes, and the genlock keeps
  * the frames whole. Low-latency then allows a faster read (rd_*) and the search for the first copy of
@@ -231,7 +231,7 @@ void video_frc_apply_buffers(void) {
         return;
     }
     XREG(0xF586) = 0x0F;                /* Buffer 0: 0x000000..0x0FFFFF */
-    if (frc_low_latency) {
+    if (video_one_buffer()) {
         REG_SDRAM_BUF1_START_HI = 0x00; /* start first: 0x000000..0x1FFFFF */
         REG_SDRAM_BUF1_END_HI   = 0x0F; /* then end:    0x000000..0x0FFFFF */
     } else {

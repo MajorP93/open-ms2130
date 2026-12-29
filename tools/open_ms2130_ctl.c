@@ -640,8 +640,8 @@ static const char *pillarbox_saved(uint8_t v) {
 static const char *layout_name(uint8_t v) {
     return v == 2 ? "native" : v ? "pillarbox" : "stretch";
 }
-#define LAT_LOW_DESC "low (single-buffer, can tear)"
-#define LAT_TF_DESC "tearfree (double-buffer)"
+#define LAT_LOW_DESC "low (shortest latency)"
+#define LAT_TF_DESC "tearfree (two buffers)"
 #define LAT_EX_DESC "extreme (low, with first-copy, fast-sdram and fast-usb on)"
 static const char *latency_saved(uint8_t v) {
     return v == 2 ? LAT_EX_DESC : saved_name(v, LAT_LOW_DESC, LAT_TF_DESC);
@@ -1368,8 +1368,8 @@ static void print_build(const status_t *s) {
 
 static const char *latency_name(const status_t *s) {
     if (s->proto < 4) return "low-latency single-buffer (fixed, firmware predates the toggle)";
-    if (s->extreme) return "extreme: low-latency single-buffer (can tear), all latency options on";
-    return s->low_latency ? "low-latency single-buffer (can tear)" : "tear-free double-buffer (+1 frame)";
+    if (s->extreme) return "extreme: low, with all latency options on";
+    return s->low_latency ? "low (shortest latency, can tear below the input's rate)" : "tearfree (two buffers)";
 }
 
 static const char *in_state_name(uint8_t st) {
@@ -1971,8 +1971,9 @@ static void usage(const char *p) {
         "                Hex-dump SPI flash (both hex, LEN up to 100000) via the 0xF7 op; repeated\n"
         "                lines print '*'\n"
         "  latency [low|tearfree|extreme] [--save]\n"
-        "                Show or set the FRC buffer mode: low = single-buffer (~1 frame less\n"
-        "                latency, can tear), tearfree = double-buffer (built-in default).\n"
+        "                Show or set the FRC buffer mode: tearfree (built-in default) = two\n"
+        "                buffers, low = one buffer for outputs below the input's rate, ~1 frame\n"
+        "                less latency there, can tear. The same up to 1080p at the input's rate.\n"
         "                At 2560x1440: low = newest input frame and the first copy of 30 fps\n"
         "                games (YUY2), tearfree = one input frame older. extreme = low with every\n"
         "                other latency option on (first-copy, fast-sdram, fast-usb), whatever their own\n"
