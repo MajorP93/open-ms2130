@@ -408,9 +408,7 @@ static uint8_t ep0_std_request(void) {
             }
             break;
         case USB_REQ_SET_INTERFACE:
-#ifdef BOARD_MS2130S
             if (wIndex > USB_IF_HID || LE16(&ep0_setup[2]) > (wIndex == USB_IF_UAC_AS ? 1u : 0u)) return 0u;
-#endif
             if (wIndex == USB_IF_UVC_VS) {
                 /* A program over libusb that ends without clearing the halt leaves this as the only sign. Ignored,
                  * the next stream got nothing but errors (-71 on Linux) */

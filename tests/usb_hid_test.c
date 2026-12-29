@@ -565,6 +565,15 @@ static void test_video_ep_reset(void) {
         { { 0x01, USB_REQ_SET_INTERFACE, 0, 0, USB_IF_UAC_AS, 0 }, 0u },
         { { 0x01, USB_REQ_SET_INTERFACE, 0, 0, USB_IF_HID, 0 }, 0u },
     };
+    /* Alternate settings and interfaces that don't exist are refused, and touch nothing */
+    static const uint8_t bad[][8] = {
+        { 0x01, USB_REQ_SET_INTERFACE, 1, 0, USB_IF_UVC_VS, 0 },
+        { 0x01, USB_REQ_SET_INTERFACE, 0, 1, USB_IF_UVC_VS, 0 },
+        { 0x01, USB_REQ_SET_INTERFACE, 1, 0, USB_IF_UVC_VC, 0 },
+        { 0x01, USB_REQ_SET_INTERFACE, 2, 0, USB_IF_UAC_AS, 0 },
+        { 0x01, USB_REQ_SET_INTERFACE, 0, 0, USB_IF_HID + 1u, 0 },
+        { 0x01, USB_REQ_SET_INTERFACE, 0, 0, USB_IF_UVC_VS, 1 },
+    };
     unsigned i;
     start();
     for (i = 0; i < sizeof q / sizeof q[0]; i++) {
@@ -573,6 +582,14 @@ static void test_video_ep_reset(void) {
         video_stops = video_clears = 0;
         ep0_handle_setup();
         CHECK(stalls == 0u && video_stops == q[i].resets && video_clears == q[i].resets);
+        ep0_arm_setup();
+    }
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        memcpy(ep0_setup, bad[i], 8);
+        stalls = 0;
+        video_stops = video_clears = 0;
+        ep0_handle_setup();
+        CHECK(stalls == 1u && !video_stops && !video_clears && audio_alt == 0u);
         ep0_arm_setup();
     }
     memset(ep0_setup, 0, sizeof ep0_setup);
