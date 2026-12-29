@@ -234,9 +234,29 @@ static void test_audio_block(void) {
     CHECK(hdmitx_edid[131] & 0x40);                                                 /* basic audio */
 }
 
+static void source(uint16_t clk, const char *hb, const char *pb) {
+    memset(&regs[HDMI_PDEC_AVI_HB], 0, 20);
+    put(&regs[HDMI_PDEC_AVI_HB], hb); put(&regs[HDMI_PDEC_AVI_PB], pb);
+    clk_now = clk; locked = clk != 0;
+}
+#define AVI_1440P60 "02 0d cd", "12 08 88 00 00 00 00 00 00 00 00 00 00" /* as sent by a laptop */
+#define RAW(khz) ((uint16_t)((khz) * 64L / 375))
+
+static int plain_cta_with_audio(void) {
+    static const uint8_t want[] = { 2, 3, 17, 0xC0, 0x65, 3, 0x0C, 0, 0x10, 0, 0xE2, 0, 0x4A, 0x23, 9, 7, 1, 0, 0 };
+    return applied[126] == 1 && !memcmp(&applied[128], want, sizeof want);
+}
+
 static void test_simple_monitors(void) {
     reset(); make_monitor(); monitor[126] = 0; memset(&monitor[128], 0xFF, 128); fix_sums(monitor); monitor[255] = 0; plug(1); run(6);
-    CHECK(applies == 1 && applied[126] == 0);                       /* DVI: base block only */
+    CHECK(applies == 1 && plain_cta_with_audio());                  /* DVI: the source sends sound, the monitor gets DVI */
+    source(RAW(148500), AVI_1440P60); run(3);
+    CHECK(hdmitx_dbg_out == OUT_ON && (regs[0xFB03] & 1) && !(regs[0xFB0E] & 0x60));
+    plug(0); run(5); make_monitor(); plug(1); run(8);               /* then an HDMI one */
+    CHECK(applies == 2 && hdmitx_dbg_out == OUT_ON && !(regs[0xFB03] & 1) && (regs[0xFB0E] & 0x60) == 0x60);
+    reset(); make_monitor(); monitor[126] = 3; put(&monitor[128], "f0 02 02 02"); fix_sums(monitor); plug(1); run(6);
+    CHECK(applies == 1 && plain_cta_with_audio());                  /* block map: the CTA block is out of reach */
+    source(RAW(148500), AVI_1440P60); run(3); CHECK(hdmitx_dbg_out == OUT_ON && !(regs[0xFB03] & 1));
     reset(); make_monitor(); monitor[126] = 3; fix_sums(monitor); plug(1); run(6);
     CHECK(applies == 1 && applied[126] == 1);
     reset(); make_monitor(); monitor[1] = 0; fix_sums(monitor); plug(1); run(6);
@@ -269,14 +289,6 @@ static void test_random(void) {
         CHECK(audio || r + 4 > 255);                                  /* missing only if it can't fit */
     }
 }
-
-static void source(uint16_t clk, const char *hb, const char *pb) {
-    memset(&regs[HDMI_PDEC_AVI_HB], 0, 20);
-    put(&regs[HDMI_PDEC_AVI_HB], hb); put(&regs[HDMI_PDEC_AVI_PB], pb);
-    clk_now = clk; locked = clk != 0;
-}
-#define AVI_1440P60 "02 0d cd", "12 08 88 00 00 00 00 00 00 00 00 00 00" /* as sent by a laptop */
-#define RAW(khz) ((uint16_t)((khz) * 64L / 375))
 
 /* Register values read from an MS2131 with stock firmware and a picture on HDMI OUT */
 static void check_running(const char *name, uint16_t p06, uint16_t p10, uint16_t p15) {

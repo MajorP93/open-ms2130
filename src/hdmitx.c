@@ -95,6 +95,7 @@ static __xdata uint16_t tx_crc;      /* CRC-16 of the monitor EDID last passed o
 static __xdata uint8_t  tx_sad;      /* hdmitx_limit_edid(): the audio block is written */
 static __xdata uint8_t  tx_hdr;      /* 1 = pass the monitor's HDR support on to the source */
 static __xdata uint8_t  tx_stale;    /* the EDID passed on was made with the other tx_hdr */
+static __xdata uint8_t  tx_dvi;      /* the monitor has no extension block: DVI */
 static __xdata uint8_t  tx_held;     /* hdmitx_edid holds the monitor's EDID, limited */
 static __xdata uint8_t  tx_drm[DRM_LEN + 1u]; /* PB0..PB26 of the last DRM InfoFrame read */
 static __xdata uint8_t  rx_drm_left; /* ticks the last DRM InfoFrame still counts */
@@ -200,7 +201,7 @@ static uint8_t rx_avi_sum(void) {
 
 /* 1 = the monitor gets DVI: that is what the source sends, or all the monitor takes */
 static uint8_t out_dvi(void) {
-    return hdmirx_is_dvi();
+    return (tx_dvi || hdmirx_is_dvi()) ? 1u : 0u;
 }
 
 /* Pass on the source's AVI InfoFrame as it is (payload bytes in order, for the read latch), and
@@ -478,6 +479,7 @@ void hdmitx_poll(void) {
             uint16_t crc = settings_crc16(0xFFFFu, hdmitx_edid, 255u);
             tx_reading = 0u;
             tx_tries = 0u;
+            tx_dvi = hdmitx_edid[126] ? 0u : 1u;
             if (!hdmitx_limit_edid()) return;
             tx_held = 1u;
             /* Same monitor again (e.g. it woke up): don't make the source reconnect */
@@ -557,6 +559,15 @@ static uint8_t limit_block(uint8_t r, uint8_t n) {
     return 0xFFu;
 }
 
+/* Extension block for a monitor whose own we don't have: a DVI monitor, or the CTA block comes after the
+ * two blocks we read. Without one the source sends DVI and no sound, so the capture would be silent too.
+ * hdmitx_limit_edid() adds the audio block. */
+static const __code uint8_t plain_cta[] = {
+    0x02, 0x03, 4u + 6u + 3u, 0xC0,             /* basic audio, IT timings underscanned, RGB only */
+    0x65, 0x03, 0x0C, 0x00, 0x10, 0x00,         /* HDMI 1.4 */
+    0xE2, 0x00, 0x4A                            /* RGB range selectable, underscanned */
+};
+
 uint8_t hdmitx_limit_edid(void) {
     uint8_t r, w, i, n, k, end, d;
 
@@ -565,8 +576,8 @@ uint8_t hdmitx_limit_edid(void) {
 
     end = (uint8_t)(128u + hdmitx_edid[130]);
     if (hdmitx_edid[126] == 0u || hdmitx_edid[128] != 0x02 || end < 132u || end == 255u) {
-        hdmitx_edid[126] = 0u; /* DVI monitor, or an extension we don't know: base block only */
-        return 1u;
+        for (i = 0u; i < 128u; i++) hdmitx_edid[(uint8_t)(128u + i)] = (i < sizeof(plain_cta)) ? plain_cta[i] : 0u;
+        end = (uint8_t)(128u + sizeof(plain_cta));
     }
     hdmitx_edid[126] = 1u;
     hdmitx_edid[131] |= 0x40; /* basic audio, for the capture and the 3.5 mm jack */
