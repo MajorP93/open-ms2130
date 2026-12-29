@@ -655,8 +655,6 @@ static void hdmirx_s_core_init(void) {
 }
 #endif
 
-#pragma save
-#pragma nogcse /* needs too much internal RAM with it, see Makefile */
 void hdmirx_init(const __xdata uint8_t *edid) {
     hdmi_locked = 0u;
     hdmi_dbg_hpd_hold = 0u;
@@ -705,7 +703,6 @@ void hdmirx_init(const __xdata uint8_t *edid) {
     hdmi_dbg_hpd_raises = 0u;
     if (hdmirx_hpd_wanted()) hdmirx_set_hpd(1u);
 }
-#pragma restore
 
 /*
  * Deep colour (HDMI 1.4 10/12/16-bit, signalled in the GCP's CD field): the TMDS clock runs
