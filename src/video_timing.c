@@ -110,7 +110,7 @@ __xdata uint8_t  vid_dbg_fit = 1u;           /* 1 = narrow mem_w to fit, 0 = OUT
 __xdata uint16_t vid_dbg_bw_budget = 250u;   /* Mpx/s, output free-running / dropping frames */
 __xdata uint16_t vid_dbg_bw_1to1 = 290u;     /* Mpx/s, output frame-locked 1:1 to the input */
 __xdata uint16_t vid_dbg_wide_mhz = 250u;    /* fitting above this pixel clock (MHz) sets 0xF038 bit 5 */
-__xdata uint16_t vid_dbg_bw_fast = 360u;     /* Mpx/s with the SDRAM at 210 MHz (> 1920-wide outputs) */
+__xdata uint16_t vid_dbg_bw_fast = 360u;     /* Mpx/s with the SDRAM at 210 MHz (output or input > 1920 wide) */
 __xdata uint8_t  vid_dbg_in_state = VID_IN_NO_SIGNAL; /* last video_calc_geometry() result */
 __xdata uint16_t vid_dbg_mem_w;         /* stored (SDRAM) width of that result */
 __xdata uint16_t vid_dbg_load;          /* unfitted SDRAM load, Mpx/s (0 = unknown) */
@@ -139,6 +139,20 @@ static uint16_t fit_axis(uint32_t num, uint16_t den, uint16_t out) {
     if (out - size <= 4u) size = out;
     if (size < 64u) size = 64u;
     return size;
+}
+
+/* The input's pixel clock is over vid_dbg_wide_mhz: the front end needs two pixels per clock */
+static uint8_t in_too_fast(void) {
+    return ((uint16_t)((uint32_t)hdmirx_get_pixclk_raw() * 3uL >> 9) > vid_dbg_wide_mhz) ? 1u : 0u;
+}
+
+/* 1 = this output needs the SDRAM at 210 MHz: over 1920 wide always, and a smaller one for an input like 2560x1440, which
+ * it shows sharper then (video_calc_geometry), on a chip whose sweep at that clock found enough taps */
+uint8_t video_wants_210(uint16_t out_w) {
+    static __xdata uint16_t w, h;
+    if (out_w > 1920u || vid_dbg_pll2_mode == 2u) return 1u;
+    if ((uint8_t)(sdram_dbg_cal[SDRAM_210].win - SDRAM_WIN_MIN) > 32u - SDRAM_WIN_MIN) return 0u;     /* 0xFF: not tested */
+    return (hdmirx_get_input_size(&w, &h) && w > 1920u && (w >> 1) < out_w && !in_too_fast()) ? 1u : 0u;
 }
 
 static uint8_t video_calc_geometry(uint16_t out_w, uint16_t out_h) {
@@ -187,10 +201,13 @@ static uint8_t video_calc_geometry(uint16_t out_w, uint16_t out_h) {
     g_mem_h = (g_in_h < g_disp_h) ? g_in_h : g_disp_h;
     /* Wide-input (> 1920 px, 0xF038 bit 5): cap SDRAM line width to in_w / 2
      * (pre_h >= 2.0x) to stay within the MS2130 pre-scaler/SDRAM write rate
-     * (e.g. 2560x1440@60 -> 1280x1080 in SDRAM -> 1920x1080 out; 4K30 -> 1920x1080).
+     * (e.g. 4K30 -> 1920x1080). With the SDRAM at 210 MHz (video_want_fast) and one pixel per clock (bit 5 clear) an
+     * input up to vid_dbg_wide_mhz is stored at the full width: 2560x1440@60 -> 1920x1080 kept 89 % of the horizontal
+     * detail of small text instead of 53. At 180 MHz that corrupted 87 % of the pixels.
      * Outputs wider than 1920 run the SDRAM at 210 MHz and store the full width
      * (2560x1440@60 -> 2560x1440, pixel-exact), limited only by the budget below. */
-    if (g_in_w > 1920u && out_w <= 1920u && g_mem_w > (g_in_w >> 1)) g_mem_w = g_in_w >> 1;
+    if (g_in_w > 1920u && out_w <= 1920u && g_mem_w > (g_in_w >> 1)
+        && (!sd_level || in_too_fast())) g_mem_w = g_in_w >> 1;
 
     /* SDRAM load (needs the output timing: video_compute_matched_timing() ran first) */
     in_htot = hdmirx_get_input_htot();
@@ -205,7 +222,9 @@ static uint8_t video_calc_geometry(uint16_t out_w, uint16_t out_h) {
     /* A fast read (match_k) is locked to the input as well, never in a random phase */
     budget = (match_in.tin != 0uL && ((match_tout == match_in.tin && !match_frc_drop) || match_k > 1u))
            ? vid_dbg_bw_1to1 : vid_dbg_bw_budget;
-    if (sd_level) budget = vid_dbg_bw_fast;
+    /* Not for a smaller input that came after a wide one, in a stream that keeps the 210 MHz: what counts there is the
+     * pixel rate within a line. 1080p100 (297 MHz) is 344 Mpx/s on average, and 89 % of the pixels were wrong */
+    if (sd_level && (out_w > 1920u || g_in_w > 1920u)) budget = vid_dbg_bw_fast;
     /* A 240 MHz read is only used next to inputs up to vid_dbg_big_turbo_raw, and that is pixel-exact at any
      * htot: 252 MHz with htot 2640 and rd_dbg_htot_usb come to 473 */
     if (sd_level >= SDRAM_282) budget += (match_f006 == 1u) ? 120u : 90u;
@@ -279,8 +298,8 @@ void video_configure_scaler(void) {
     sc_v_post = (!sc_v_pre && post_v != 0x1000u);
 
     /* Wide-input (> 1920 px, e.g. 1440p/4K), a fitted very fast input, or YCbCr 4:2:0:
-     * half-clock flag (0xF038 bit 5) */
-    v = (g_in_w > 1920u || g_fit_wide);
+     * half-clock flag (0xF038 bit 5). Not for a wide input of which more than half is stored for a smaller output */
+    v = (g_fit_wide || (g_in_w > 1920u && (cur_out_w > 1920u || g_mem_w <= (g_in_w >> 1))));
     sc_h_pre = (pre_h != 0x1000u && !v);
     if (v || hdmirx_get_colorspace() == HDMI_CS_YCBCR420) REG_VID_IN_FMT |= 0x20u;
     else REG_VID_IN_FMT &= (uint8_t)~0x20u;
@@ -651,14 +670,15 @@ void video_apply_frc_drop(void) {
 }
 
 /* The input of a running stream can now fill 2560x1440 at 50 or 60 fps, but the stream started without (a console's
- * 24 or 30 Hz film) or without the USB clock for 60. Only a start can set them: the watchdog starts it again.
+ * 24 or 30 Hz film) or without the USB clock for 60. Or it is now a wide one that a smaller output shows sharper with
+ * the SDRAM at 210 MHz. Only a start can set them: the watchdog starts it again.
  * Which of the faster clocks it is doesn't matter */
 static void clocks_recheck(void) {
     static __xdata uint8_t sd, usb;
     sd = sd_level;
     usb = usb_level;
     video_want_fast(cur_out_w);
-    if (video_is_60() && sd_level >= SDRAM_282 && (sd < SDRAM_282 || (usb_level && !usb))) wd_dbg_force = 2u;
+    if ((video_is_60() && sd_level >= SDRAM_282 && (sd < SDRAM_282 || (usb_level && !usb))) || (sd_level && !sd)) wd_dbg_force = 2u;
     sd_level = sd;
     usb_level = usb;
 }

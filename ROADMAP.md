@@ -13,7 +13,7 @@ Planned features, compatibility work, and improvements over the stock firmware o
 - [x] **HDMI AVI InfoFrame & Auto Color-Space Conversion (CSC)**
   - Parses HDMI RX AVI InfoFrame packets (`0xE3A0`/`0xE3A4`, with DVI fallback to RGB) to detect RGB vs YCbCr 4:4:4 / 4:2:2 / 4:2:0 and automatically configures the MS2130 input CSC (`0xF038`/`0xF039`) live on lock and mode changes.
 - [x] **Wider Input Resolutions & EDID Modes**
-  - Expanded EDID (validated with `edid-decode`) & `hdmirx_get_input_size()` to support PC/BIOS/retro modes (`640×480`, `480p`, `576p`, `800×600`, `1024×768`, `1280×800`, `1280×1024`, `1440×900`, `1600×900`), **1440p60 (`2560×1440@60`)**, and **4K30 (`3840×2160@30`)** with multi-band TMDS PHY PLL locking (`0xFC05`/`0xFC08`), `0xF038` bit 5 wide-input mode + `mem_w <= in_w / 2` SDRAM bandwidth cap, and multi-ratio pre-scaler filters (`0xF601`/`0xF609`).
+  - Expanded EDID (validated with `edid-decode`) & `hdmirx_get_input_size()` to support PC/BIOS/retro modes (`640×480`, `480p`, `576p`, `800×600`, `1024×768`, `1280×800`, `1280×1024`, `1440×900`, `1600×900`), **1440p60 (`2560×1440@60`)**, and **4K30 (`3840×2160@30`)** with multi-band TMDS PHY PLL locking (`0xFC05`/`0xFC08`), `0xF038` bit 5 wide-input mode + `mem_w <= in_w / 2` SDRAM bandwidth cap (since 2026-12-29 the full output width up to 250 MHz, with the SDRAM at 210), and multi-ratio pre-scaler filters (`0xF601`/`0xF609`).
 - [ ] **Windows & macOS Descriptor Verification**
   - Audit and test UVC 1.10 / UAC 1.0 descriptors against Windows (`usbvideo.sys` / `usbaudio.sys`) and macOS CoreMediaIO for plug-and-play cross-platform compatibility.
 - [x] **Hardware MJPEG** (USB 2.0 usability: see *USB 2.0 High-Speed Streaming* below)

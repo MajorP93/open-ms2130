@@ -53,6 +53,8 @@ static uint32_t in_ticks;
 static uint16_t in_raw;
 uint32_t hdmirx_get_frame_ticks(void) { return in_ticks; }
 uint16_t hdmirx_get_pixclk_raw(void) { return in_raw; }
+static uint8_t wide;                            /* an input that needs it for a smaller output: see video_timing_test.c */
+uint8_t video_wants_210(uint16_t out_w) { return out_w > 1920u || vid_dbg_pll2_mode == 2u || wide; }
 static uint8_t saved[SETTINGS_NUM_FIELDS];
 uint8_t settings_get(uint8_t field) { return saved[field]; }
 static uint8_t superspeed, bus_fast;
@@ -110,6 +112,14 @@ static void test_fast_sdram_streams(void) {
     fastest(); sdram_turbo = 0; lat_extreme = 1; video_want_fast(2560); CHECK(sd_level == SDRAM_282);
     fastest(); sdram_dbg_cal[SDRAM_282].tap = 0xFF; video_want_fast(2560); CHECK(sd_level == SDRAM_210);
     fastest(); lat_extreme = 1; sdram_dbg_cal[SDRAM_282].tap = 0xFF; video_want_fast(2560); CHECK(sd_level == SDRAM_210);
+}
+
+/* Smaller outputs get 210 MHz for an input that is wider (which ones: video_timing_test.c), and nothing else */
+static void test_wide_input_sdram(void) {
+    fastest(); wide = 1; video_want_fast(1920);         CHECK(sd_level == SDRAM_210 && usb_level == 0u);
+    vid_dbg_pll2_mode = 1; video_want_fast(1920);       CHECK(sd_level == SDRAM_180);   /* 1 = never */
+    fastest(); wide = 1; video_want_fast(2560);         CHECK(sd_level == SDRAM_282 && usb_level == 1u);
+    wide = 0;
 }
 
 /* The clock of the payload headers follows the USB clock the mode would get, and asking changes nothing */
@@ -376,6 +386,7 @@ static void test_frame_buffers(void) {
 int main(void) {
     test_fast_usb_streams();
     test_fast_sdram_streams();
+    test_wide_input_sdram();
     test_header_clock();
     test_is_60();
     test_60_streams();
