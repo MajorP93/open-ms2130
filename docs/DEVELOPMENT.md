@@ -9,7 +9,7 @@ This guide documents the complete workflow, tools, live-register debugging techn
 ## 1. Prerequisites & Tools
 
 ### Required Toolchain
-- **SDCC 4.2.0 or newer** — 8051 C compiler (`--model-large`); the build also runs its `sdas8051` assembler directly (`SDAS=` to override). Code size of the MS2130 / MS2131 / MS2130S / MS2131S build: 55,842 / 59,825 / 50,691 / 54,877 B with 4.6.0 and 57,026 / 61,148 / 51,959 / 56,468 B with 4.2.0, of the 64,512-byte limit; releases are built with 4.6.0.
+- **SDCC 4.5.0 or newer** — 8051 C compiler (`--model-large`); the build also runs its `sdas8051` assembler directly (`SDAS=` to override). Code size of the MS2130 / MS2131 / MS2130S / MS2131S build: 58,104 / 62,311 / 51,183 / 56,166 B with 4.6.0 and 58,360 / 62,587 / 51,695 / 56,698 B with 4.5.0, of the 64,512-byte limit; releases are built with 4.6.0.
 - **Python 3** — used by `tools/pack_fw.py` and test scripts
 - **libusb-1.0** development files, for our flasher (`make flash-tool`) and `open-ms2130-ctl` (not for their Windows builds, `make flash-tool-win` and `make ctl-win`, which need mingw-w64)
 - **[`ms213x_flash`](https://github.com/steve-m/ms213x_flash)** — USB HID SPI NOR flasher (`ms213x_flash -r` / `-w`), an alternative without a board check
@@ -49,7 +49,7 @@ make BOARD=ms2131s test-boot
 make ctl-win flash-tool-win WIN_CC="x86_64-w64-mingw32-gcc -Werror"     # needs mingw-w64
 ```
 
-CI builds all four boards in two parallel jobs, one per compiler. Ubuntu 24.04 supplies SDCC 4.2.0 for minimum-version compatibility. The release job uses the checksum-verified upstream SDCC 4.6.0 archive. Run the firmware commands above with each version on `PATH` to reproduce both reports. The **Firmware and host tests** check requires both jobs to pass.
+CI builds all four boards in two parallel jobs, one per compiler. The compatibility job uses SDCC 4.5.0, the oldest supported version, and the release job 4.6.0. Both are upstream archives, verified by checksum. Run the firmware commands above with each version on `PATH` to reproduce both reports. The **Firmware and host tests** check requires both jobs to pass.
 
 Each passing run keeps its builds for 30 days as downloads on the run's summary page, including runs for pull requests. `open-ms2130-firmware` holds the SDCC 4.6.0 firmware for all four boards, `open_ms2130.bin`, `open_ms2131.bin`, `open_ms2130s.bin` and `open_ms2131s.bin`, with `SHA256SUMS`. `open-ms2130-ctl.exe` and `open-ms2130-flash.exe` are the Windows control and flash tools from the compatibility job. GitHub asks you to sign in before downloading.
 
@@ -60,7 +60,7 @@ The Actions run summary groups reports by SDCC version and shows the packed imag
 ### Coding Guidelines
 These rules are for everyone who changes this code, people and coding agents alike. Read them before the first edit, and go through the [checklist](#checklist-for-a-change) before you call a change done. "Must" and "never" have no exceptions other than the ones named here. If you need another one, say so in the pull request, with the reason and the measured numbers.
 
-The order of priorities is: **it works on the stick, the main loop stays fast, the code is easy to maintain, the image is small.** Flash is scarce (the MS2131 build with SDCC 4.2.0 has the least left), but never trade one of the first three for a few bytes.
+The order of priorities is: **it works on the stick, the main loop stays fast, the code is easy to maintain, the image is small.** Flash is scarce (the MS2131 build with SDCC 4.5.0 has the least left), but never trade one of the first three for a few bytes.
 
 #### 1. Look for what is there before you write something new
 - **Never write a second version of something.** Search first, for the register address, the constant and the task: `grep -rn "0xEF80\|InfoFrame" src/`. If a function does nearly what you need, extend it or give it a parameter.
@@ -136,7 +136,7 @@ make ctl-win flash-tool-win WIN_CC="x86_64-w64-mingw32-gcc -Werror"     # after 
 ```
 CI runs the same commands, the Windows builds included, so without mingw-w64 at hand wait for its result. `make flash-test` runs the Windows flash tool's code against a simulated Windows. The control tool's Windows test, `make ctl-win-test`, needs Wine and is not part of CI: run it after changes to the Windows part of `open-ms2130-ctl` or `tools/host_common.h`, or say in the pull request that it did not run.
 
-1. All four boards build with **both** SDCC 4.6.0 and 4.2.0. 4.2.0 needs more flash and more internal RAM, so a change can link with one and not with the other. Without 4.2.0 at hand, let CI check it and wait for the result.
+1. All four boards build with **both** SDCC 4.6.0 and 4.5.0. 4.5.0 needs more flash, and the two place variables in internal RAM differently, so a change can link with one and not with the other. Without 4.5.0 at hand, let CI check it and wait for the result.
 2. New behaviour has a test in `tests/` (start it with `#include "test_common.h"`), and a fixed bug has one that failed before, where the simulations reach it.
 3. A refactoring changes no behaviour. A bug found on the way gets a commit of its own.
 4. The code size of each board before and after is in the pull request, from the same SDCC version.
@@ -168,7 +168,7 @@ SDCC optimizes little across statements, so how the C is written decides much of
 - **No spills in long 32-bit math:** SDCC keeps temporaries in direct RAM, which is nearly full. Do one operation per statement on a `static __xdata` variable, as `aclk_filter()` in `src/audio.c` does.
 - **No `= 0` on XDATA variables:** SDCC's start-up clears XDATA, an initializer costs a byte of flash for each byte.
 - **`__xdata` pointers** in parameters. A plain pointer is 3 bytes, and each access through it calls a library function.
-- **Waits:** `delay_10us()` and `delay_ms()` (`src/hw.c`) wait at least that long. Poll a status bit where there is one, and use `dwc3_uframe()` to measure time. Don't write new `while (n--)` loops, also not for a timeout around a status bit that is polled for every byte (`spi_xfer()`): with `n` in XDATA, SDCC writes it back on every pass, so the length depends on the compiler, its flags and what `tools/outline.py` shares. The counters in `delay_10us()` are 8-bit locals in `__data`, which gives the same three instructions (`nop`, `djnz`, `djnz`) with SDCC 4.2.0 and 4.6.0 and any of the flags used here. `LOOPS_10US` was measured on an MS2130.
+- **Waits:** `delay_10us()` and `delay_ms()` (`src/hw.c`) wait at least that long. Poll a status bit where there is one, and use `dwc3_uframe()` to measure time. Don't write new `while (n--)` loops, also not for a timeout around a status bit that is polled for every byte (`spi_xfer()`): with `n` in XDATA, SDCC writes it back on every pass, so the length depends on the compiler, its flags and what `tools/outline.py` shares. The counters in `delay_10us()` are 8-bit locals in `__data`, which gives the same three instructions (`nop`, `djnz`, `djnz`) with SDCC 4.5.0 and 4.6.0 and any of the flags used here. `LOOPS_10US` was measured on an MS2130.
 - **CPU clock:** the 8051 runs at 24 MHz. An MS2130 changes to 48 with the first video stream (`cpu_clock_fast()`) and stays there until it restarts. Not at power-up: a card that could not run at 48 MHz would hang there on every replug, before USB is up, and could only be flashed with a programmer. Waits follow the clock that runs (`cpu_x`), limits on polls and loop passes scale with the fastest one (`CPU_X` in `board.h`). What it is for: a host that read the status all the time (~570 reads/s) made 1440p30 frames 3 ms late with `tearfree` and 10 ms with `low` at 24 MHz, at 48 less than 0.1 and 2 ms ([issue #13](https://github.com/columna1/open-ms213x/issues/13)). The MS2131 stays at 24 MHz and still has that.
 - **`__naked` functions:** SDCC looks up which registers a function further up in the same file uses, and finds none for a `__naked` one: a caller below it keeps values in `r0`–`r7` across the call. Put it below its callers or in another file, or let it save what it uses.
 - **Don't count loop passes to measure time:** the length of a main loop pass changes with the code and with what is streaming. Use `dwc3_uframe()` (125 us units), and a pass count only as a fallback for USB suspend, where it stands still.

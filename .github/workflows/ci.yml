@@ -20,10 +20,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - sdcc: '4.2.0'
+          - sdcc: '4.5.0'
             role: compatibility
+            sha256: 3395722e3f8a31ce6a14c75fc419f586a3573b939f85efee5c88cdd35820a240
           - sdcc: '4.6.0'
             role: release
+            sha256: f6b929c62ed3082a26087885e0f1f9bf41878602ef1f57e40b11b4a01bf4f366
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -32,22 +34,20 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install Ubuntu SDCC and host dependencies
+      - name: Install host dependencies
         if: matrix.role == 'compatibility'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends sdcc sdcc-libraries clang libusb-1.0-0-dev pkg-config \
-            gcc-mingw-w64-x86-64
+          sudo apt-get install -y --no-install-recommends clang libusb-1.0-0-dev pkg-config gcc-mingw-w64-x86-64
 
-      - name: Install upstream release compiler
-        if: matrix.role == 'release'
+      - name: Install the upstream compiler
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSL --retry 3 -o sdcc.tar.bz2 \
-            https://downloads.sourceforge.net/project/sdcc/sdcc-linux-amd64/4.6.0/sdcc-4.6.0-amd64-unknown-linux2.5.tar.bz2
-          echo 'f6b929c62ed3082a26087885e0f1f9bf41878602ef1f57e40b11b4a01bf4f366  sdcc.tar.bz2' | sha256sum -c -
+            https://downloads.sourceforge.net/project/sdcc/sdcc-linux-amd64/${{ matrix.sdcc }}/sdcc-${{ matrix.sdcc }}-amd64-unknown-linux2.5.tar.bz2
+          echo '${{ matrix.sha256 }}  sdcc.tar.bz2' | sha256sum -c -
           tar -xjf sdcc.tar.bz2
-          echo "$RUNNER_TEMP/sdcc-4.6.0/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/sdcc-${{ matrix.sdcc }}/bin" >> "$GITHUB_PATH"
 
       - name: Verify compiler and label memory reports
         run: |

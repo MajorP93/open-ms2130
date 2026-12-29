@@ -40,9 +40,6 @@ def parse(build):
         for line in Path(path).read_text(errors='replace').splitlines(keepends=True):
             if line[:1] not in ' \t\n;':
                 vectors = line.startswith('__interrupt_vect:')
-            elif vectors and line.lstrip().startswith('.area'):
-                # SDCC 4.2 follows the vectors with an unlabelled jump in GSFINAL.
-                vectors = False
             m = re.match(r'\s+ljmp\s+(_\w+)', line) if vectors else None
             if m and m.group(1) != '__sdcc_gsinit_startup':
                 handlers.add(m.group(1))
