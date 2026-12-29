@@ -57,7 +57,7 @@ The header is programmed after the data, so a torn save leaves no valid header a
   * `0xD145`: post-divider index `idx` → `post_div = 2 << idx` (`[2, 4, 8, 16, 32, 64, 128, 256]`)
   * `0xD147`: bit 0 = fractional mode enable (`1` = fractional, `0` = integer)
   * `0xD148`: integer multiplier (`M`); `0xD149`–`0xD14B`: 20-bit LE fractional multiplier (`F / 2^20`), `f_VCO = 24 MHz * (M + F / 2^20)`
-  * `0xD14F`: `0x00`; `0xD150`: write `0x01` to latch; `0xD156`: lock status (`(val & 0x07) == 0x07`)
+  * `0xD14F`: `0x00`; `0xD150`: write `0x01` to latch; `0xD156`: lock status, bit 0 = locked, ~0.35 ms after the latch. Bit 2 stays clear at this VCO (`0x03` = locked)
   * **Hardware constraint:** VPLL must be **at least** `2 × output_pixel_clock` (stock streams down to `0xF006 = 0x75`, 4 MHz, with the VPLL at `idx 4` = 80 MHz; ours does the same below 40 MHz). Originally written as "must track" (`960 MHz / (0xF006 + 1)`)** for the hardware MJPEG encoder to lock cleanly without vertical squishing or MCU slips. Setting `M = 106 (0x6A)`, `F = 0x0AAAAB` (`VCO = 2560.000 MHz`) yields exact `2×` across all standard dividers via `0xD145` alone: `idx 2` (`/8`) = `320 MHz` (`0xF006=0x02`, 160 MHz pclk), `idx 3` (`/16`) = `160 MHz` (`0xF006=0x05`, 80 MHz pclk), `idx 4` (`/32`) = `80 MHz` (`0xF006=0x0B`, 40 MHz pclk). Hold `0xF006 = 0xF0` while re-locking VPLL.
 
 ## Synopsys DWC3 USB 3.0 Core (SFR Bridges `0xD1`–`0xD6` & `0xD9`–`0xDE`)
@@ -169,8 +169,8 @@ Autonomously encodes baseline YUV 4:2:2 (16×8 MCU) JPEG frames with full `SOI`/
 Measured VBUS current with a locked 1080p60 input, pipeline idle (132 mA ungated):
 | Write (idle) | Saves | Restore |
 | :--- | :--- | :--- |
-| `0xF014 = 0x32`, `0xF015 \|= 0x01` (SDRAM clock idle) | 22 mA | With the VPLL and `0xF006` already running: `0xF003` bit 6, `0xF00B` bit 6, `0xF5ED` bit 0, ~40 ms, `0xF5CF` bit 5 clear, `0xF014 = 0x23`, `0xF015 &= ~0x01`, `0xF500` trigger (content is lost; `0xF5C1` and the FRC registers are kept). Gating also powers the SDRAM down (`0xF5CF` bit 5, `0xF5ED` bit 0) and resets its controller (`0xF00B` bit 6), as stock does. A clock-only restart, or a bring-up with the VPLL off, changes which `0xF5C1` taps work |
-| VPLL power-down: `0xD141 &= ~0x40`, `0xD140 \|= 0x07`, `0xF00E &= ~0x01`, `0xD141 &= ~0x02` | 9 mA | full `video_vpll_set()` relock (~80 ms fixed settle) |
+| `0xF014 = 0x32`, `0xF015 \|= 0x01` (SDRAM clock idle) | 22 mA | With the VPLL and `0xF006` already running: `0xF003` bit 6, `0xF00B` bit 6, `0xF5ED` bit 0, 1 ms, `0xF5CF` bit 5 clear, `0xF014 = 0x23`, `0xF015 &= ~0x01`, `0xF500` trigger (content is lost; `0xF5C1` and the FRC registers are kept). Gating also powers the SDRAM down (`0xF5CF` bit 5, `0xF5ED` bit 0) and resets its controller (`0xF00B` bit 6), as stock does. A clock-only restart, or a bring-up with the VPLL off, changes which `0xF5C1` taps work |
+| VPLL power-down: `0xD141 &= ~0x40`, `0xD140 \|= 0x07`, `0xF00E &= ~0x01`, `0xD141 &= ~0x02` | 9 mA | full `video_vpll_set()` relock (~0.5 ms) |
 | `0xF006 = 0x00` (output pixel clock) | ~1 mA | `video_apply_pixel_clock()` |
 | `0xF003 = 0x00` | 2 mA | saved value (`0xFF`) |
 | `0xF004 &= ~0x01` | ~0 | `\|= 0x01` |
