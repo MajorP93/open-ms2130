@@ -121,7 +121,7 @@ int main(void) {
     CHECK(regs[0xF586] == 2 && regs[0xF5BE] == 41 && regs[0xF5A4] == 0x12);
     CHECK((regs[0xF632] & 0x82) == 0x82 && (regs[0xF633] & 0x82) == 0x82);
     CHECK(!(regs[0xF607] & 3) && !(regs[0xF634] & 7) && !(regs[0xF635] & 7) && video_get_mem_w() == 640);
-    CHECK((regs[0xF604] & 0x3C) == 8 && (regs[0xF605] & 0xF0) == 0 && (regs[0xF581] & 0x21) == 0x21 && regs[0xF58B] == 0x80);
+    CHECK((regs[0xF604] & 0x3C) == 0x10 && (regs[0xF605] & 0xF0) == 0 && (regs[0xF581] & 0x21) == 0x21 && regs[0xF58B] == 0x80);
 
     /* blank and pattern: a blank before a pattern before the black of an input change; the live picture last */
 #define SHOWS(code) ((regs[0xFCB9] & 1) && (regs[0xFCBA] & 0x1F) == (code))

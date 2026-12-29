@@ -600,7 +600,9 @@ static void pipeline_configure(uint16_t out_w, uint16_t out_h, uint8_t fps) {
     }
     put16(0xF11Cu, mem_w);
     q = (uint8_t)((src_w - 1u) / mem_w);
-    mod8(0xF604u, 0x3Cu, !q ? 0x04u : (q < 2u) ? 0x08u : (q < 4u) ? 0x10u : (q < 8u) ? 0x20u : 0x30u);
+    /* Stock has 0x08 below 2x, whose edges overshoot by 12 % of the step: a dark and a bright line beside
+     * every edge. 0x10 has 2.6 % there, is as sharp, and keeps 1 pixel stripes free of patterns */
+    mod8(0xF604u, 0x3Cu, !q ? 0x04u : (q < 4u) ? 0x10u : (q < 8u) ? 0x20u : 0x30u);
     q = (uint8_t)((src_h - 1u) / mem_h);
     mod8(0xF605u, 0xF0u, !q ? 0x30u : (q < 4u) ? 0u : 0x40u);
     mod8(0xF606u, 0xFCu, (q < 4u) ? 0u : (q < 8u) ? 0x08u : 0x10u);
