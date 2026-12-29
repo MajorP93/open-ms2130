@@ -44,6 +44,8 @@ void pll_start(uint16_t base, uint8_t bit, uint8_t gate, const uint8_t *cfg) { (
 
 /* --- stand-ins for the neighbours --- */
 uint8_t cur_is_mjpeg, vid_dbg_frc_big;
+static uint8_t one_buffer;                      /* the choice itself is in video_timing_test.c */
+uint8_t video_one_buffer(void) { return one_buffer; }
 match_in_t match_in;
 uint32_t cur_ival;
 /* the HDMI input: its frame period in 24 MHz ticks and its pixel clock in kHz x 64 / 375 */
@@ -347,22 +349,22 @@ static void test_tap_for_clock(void) {
 static uint32_t buf1_start(void) { return ((uint32_t)REG_SDRAM_BUF1_START_HI << 16) | ((uint32_t)xreg[0xF595] << 8) | xreg[0xF594]; }
 static uint32_t buf1_end(void) { return ((uint32_t)REG_SDRAM_BUF1_END_HI << 16) | ((uint32_t)xreg[0xF588] << 8) | xreg[0xF587]; }
 static void test_frame_buffers(void) {
-    /* tearfree: the stock layout, one half of the SDRAM each */
-    vid_dbg_frc_big = 0; frc_low_latency = 0;
+    /* two buffers: the stock layout, one half of the SDRAM each */
+    vid_dbg_frc_big = 0; one_buffer = 0;
     video_frc_apply_buffers();
     CHECK(xreg[0xF586] == 0x0Fu && buf1_start() == 0x100000uL && buf1_end() == 0x1FFFFFuL);
-    /* low latency: buffer 1 is buffer 0, so the output reads what the input is writing */
-    frc_low_latency = 1;
+    /* one: buffer 1 is buffer 0, so the output reads what the input is writing */
+    one_buffer = 1;
     video_frc_apply_buffers();
     CHECK(xreg[0xF586] == 0x0Fu && buf1_start() == 0x000000uL && buf1_end() == 0x0FFFFFuL);
-    frc_low_latency = 0;
+    one_buffer = 0;
     video_frc_apply_buffers();
     CHECK(xreg[0xF586] == 0x0Fu && buf1_start() == 0x100000uL && buf1_end() == 0x1FFFFFuL);
-    /* over 1080p a frame needs more than a half: both are the whole SDRAM, with either setting */
+    /* over 1080p a frame needs more than a half: both are the whole SDRAM, either way */
     vid_dbg_frc_big = 1;
     video_frc_apply_buffers();
     CHECK(xreg[0xF586] == 0x1Fu && buf1_start() == 0x000000uL && buf1_end() == 0x1FFFFFuL);
-    frc_low_latency = 1;
+    one_buffer = 1;
     video_frc_apply_buffers();
     CHECK(xreg[0xF586] == 0x1Fu && buf1_start() == 0x000000uL && buf1_end() == 0x1FFFFFuL);
     /* and back to a stream up to 1080p */
