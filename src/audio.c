@@ -1382,14 +1382,13 @@ void audio_on_xfer_complete(void) {
 }
 
 void audio_on_xfer_not_ready(uint16_t cur_uframe) {
-#ifdef BOARD_MS2130S
     /*
      * A transfer starts up to 2 ms after its command, and the host's poll in between raises another event. That
      * is no starved stream: ending the transfer for it ended every restart before its first packet, until a
-     * control request happened to shift the timing. Without one the sound was gone for minutes.
+     * control request happened to shift the timing. Without one the sound was gone for minutes, or the recording
+     * broke off (Linux waits 0.55 s for sound).
      */
     if (dwc3_ep_isoch_in_before_start(cur_uframe)) return;
-#endif
     if (audio_streaming) {
         /* Active Isoch ring expired/starved (e.g. during 32 ms cross-band TMDS PHY relock):
          * cleanly issue DEPENDXFER so the next XFERNOTREADY (~1 ms later) re-arms EP 5

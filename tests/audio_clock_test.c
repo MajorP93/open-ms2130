@@ -71,6 +71,7 @@ void dwc3_ep_isoch_in_prepare_hw_ring(void) { trb[0] = trb[1] = 192; }
 void dwc3_ep_isoch_in_kick_hw_ring(uint16_t u) { (void)u; active = 1; }
 void dwc3_ep_isoch_in_stop(void) { active = 0; }
 void dwc3_ep_isoch_in_on_xfer_complete(void) { active = 0; }
+uint8_t dwc3_ep_isoch_in_before_start(uint16_t uf) { (void)uf; return 0; }
 void dwc3_ep_cmd0(uint8_t e, uint8_t c) { (void)e; (void)c; }
 uint8_t usb_hid_audio_alt(void) { return 1; }
 
