@@ -103,7 +103,7 @@ NOOPT_video_timing = --noinvariant --noinduction --nogcse
 # The line with spi_xfer: the loops that run for every byte of a firmware update.
 OUTLINE_KEEP = aclk_t0_isr evt_waiting evt_next video_genlock_poll gl_time gl_avi_event gl_arm par_poll par_sample par_wait rd_poll rd_hold rd_base_clock rd_long_line rd_restore \
             video_watchdog_poll \
-            hdmirx_poll audio_watchdog_poll audio_poll_rate \
+            hdmirx_poll hdmirx_watch hdmirx_input_wrong hdmirx_read_avi hdmirx_is_dvi hdmirx_muted audio_watchdog_poll audio_poll_rate \
             usb_hid_poll handle_dwc3_event uvc_poll nosig_poll uvc_stream_on_xfer_complete \
             dwc3_uframe dwc3_reg_read dwc3_reg_write dwc3_mem_read32 dwc3_mem_write32 \
             spi_xfer spi_read_end spi_flash_write_page dwc3_mem_read_bytes ep0_put ep0_flush \
@@ -112,7 +112,7 @@ OUTLINE_KEEP = aclk_t0_isr evt_waiting evt_next video_genlock_poll gl_time gl_av
             reload_switch reload_go reload_catch
 ifdef S_TEMPLATE
 # Every pass or every byte; wd_restart and restart_go move the stack, so they can't call anything
-OUTLINE_KEEP += wd_restart restart_go restart_go_rom hdmirx_s_watch audio_stall_poll uvc_stall_poll flash_trial_poll \
+OUTLINE_KEEP += wd_restart restart_go restart_go_rom audio_stall_poll uvc_stall_poll flash_trial_poll \
             spi_queue_wait spi_flash_read_page_fast spi_flash_write_page_fast dwc3_mem_read_page dwc3_mem_write_page
 endif
 RELS = $(patsubst src/%.c,$(B)/%.rel,$(SRCS))
@@ -278,6 +278,10 @@ test: $(wildcard tests/*_test.c tests/test_*.h) tests/nosig_check.py tests/pack_
 	$(B)/flash_update_test
 	$(B)/restart_test
 	$(B)/hdmirx_s_test
+	$(TEST_CC) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast $(LINK_REACHED) tests/hdmirx_test.c -o $(B)/hdmirx_test
+	$(B)/hdmirx_test
+	$(TEST_CC) $(AS_MS2130) -Wno-unknown-pragmas -Wno-unused -Wno-int-to-pointer-cast $(LINK_REACHED) tests/hdmirx_test.c -o $(B)/hdmirx_test_ms2130
+	$(B)/hdmirx_test_ms2130
 	$(B)/video_s_test
 	$(B)/audio_s_test
 	$(B)/audio_s31_test
@@ -320,7 +324,7 @@ test: $(B)/fw_version.h
 # Leave local research, backups and release artifacts alone.
 GENERATED = raw/* outline.stamp *.rel *.asm *.lst *.rst *.sym open_ms2130.ihx open_ms2130.lk open_ms2130.map \
             open_ms2130.mem open_ms2130.bin fw_version.h open-ms2130-ctl open-ms2130-ctl.exe \
-            ctl_win_test.exe hdmitx_test hdmitx_s_test codec_test codec_s_test audio_clock_test flash_tool_test spi_flash_test flash_update_test restart_test hdmirx_s_test video_s_test audio_s_test audio_s31_test nosig_test nosig_s_test nosig_frames/* \
+            ctl_win_test.exe hdmitx_test hdmitx_s_test codec_test codec_s_test audio_clock_test flash_tool_test spi_flash_test flash_update_test restart_test hdmirx_s_test hdmirx_test hdmirx_test_ms2130 video_s_test audio_s_test audio_s31_test nosig_test nosig_s_test nosig_frames/* \
             open-ms2130-flash open-ms2130-flash.exe settings_test audio_clock_test_ms2130 usb_hid_test usb_hid_test_ms2130 usb_hid_s_test uvc_test uvc_s_test \
             flash_tool_hid_test flash_select_test flash_win_select_test ctl_test \
             settings_test_ms2130 cpu_clock_test dwc3_test video_clock_test video_clock_test_ms2130 video_timing_test genlock_test
