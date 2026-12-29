@@ -95,6 +95,7 @@ static __xdata uint16_t tx_crc;      /* CRC-16 of the monitor EDID last passed o
 static __xdata uint8_t  tx_sad;      /* hdmitx_limit_edid(): the audio block is written */
 static __xdata uint8_t  tx_hdr;      /* 1 = pass the monitor's HDR support on to the source */
 static __xdata uint8_t  tx_stale;    /* the EDID passed on was made with the other tx_hdr */
+static __xdata uint8_t  tx_dvi;      /* the monitor has no extension block: DVI */
 static __xdata uint8_t  tx_held;     /* hdmitx_edid holds the monitor's EDID, limited */
 static __xdata uint8_t  tx_drm[DRM_LEN + 1u]; /* PB0..PB26 of the last DRM InfoFrame read */
 static __xdata uint8_t  rx_drm_left; /* ticks the last DRM InfoFrame still counts */
@@ -193,19 +194,29 @@ static void packet_begin(uint8_t en, uint8_t type, uint8_t ver, uint8_t len) {
     XREG(TX_PACKET + 2u) = len;
 }
 
+static uint8_t rx_avi_sum(void) {
+    (void)XREG(HDMI_PDEC_AVI_HB);           /* byte 0 latches the word */
+    return XREG(HDMI_PDEC_AVI_HB + 2u);
+}
+
+/* 1 = the monitor gets DVI: that is what the source sends, or all the monitor takes */
+static uint8_t out_dvi(void) {
+    return (tx_dvi || hdmirx_is_dvi()) ? 1u : 0u;
+}
+
 /* Pass on the source's AVI InfoFrame as it is (payload bytes in order, for the read latch), and
  * send one for 2-channel audio. A DVI source sends none, so the monitor gets DVI too. */
 static void send_infoframes(void) {
-    uint8_t i, ver = XREG(HDMI_PDEC_AVI_HB) & 0x7F;
+    uint8_t i;
 
-    tx_avi = XREG(HDMI_PDEC_AVI_HB + 2u);
-    if (ver == 0u) {
+    tx_avi = rx_avi_sum();
+    if (out_dvi()) {
         XREG(TX_PACKET_EN) &= (uint8_t)~0x60;
         XREG(TX_MODE) |= TX_MODE_DVI;
         return;
     }
     XREG(TX_MODE) &= (uint8_t)~TX_MODE_DVI;
-    packet_begin(0x40, 0x82, ver, 13u);
+    packet_begin(0x40, 0x82, XREG(HDMI_PDEC_AVI_HB) & 0x7F, 13u);
     XREG(TX_PACKET_DATA) = tx_avi;
     for (i = 0u; i < 13u; i++) XREG(TX_PACKET_DATA) = XREG(HDMI_PDEC_AVI_PB + i);
     packet_begin(0x20, 0x84, 1u, 10u);
@@ -254,8 +265,7 @@ static void out_tick(void) {
             run_table(off_table);
             hdmitx_dbg_out = OUT_OFF;
             hdmitx_dbg_resyncs++;
-        } else if (XREG(HDMI_PDEC_AVI_HB) != 0u
-                   && (XREG(HDMI_PDEC_AVI_HB + 2u) != tx_avi || (XREG(TX_MODE) & TX_MODE_DVI))) {
+        } else if (rx_avi_sum() != tx_avi || (XREG(TX_MODE) & TX_MODE_DVI) != out_dvi()) {
             send_infoframes(); /* changed, or the first one came after the start */
         }
         return;
@@ -350,7 +360,8 @@ static void hdr_off_now(void) {
 }
 
 /* Blank: a solid colour on HDMI OUT in place of the picture. Live only: a card always boots with its
- * output showing. Colours are R, G, B: the output is always RGB here. The fill colour is what the
+ * output showing. The fill is what the link carries, so the colours are
+ * in the format of the source. The fill colour is what the
  * transmitter sends while its picture mute (TX_MUTE_VIDEO) is set: the enable bit alone changes
  * nothing, and the mute alone gives black (checked on an MS2131, Dell G2724D).
  * TX_MUTE_AUDIO is taken to be the audio mute of HDMI OUT, which is NOT checked here: it is only
@@ -362,18 +373,23 @@ static __xdata uint8_t tx_blank_mute;       /* 1 = no audio either while blanked
 static const __code uint8_t fill_rgb[5][3] = {
     { 0x00, 0x00, 0x00 }, { 0xFF, 0xFF, 0xFF }, { 0xFF, 0x00, 0x00 }, { 0x00, 0xFF, 0x00 }, { 0x00, 0x00, 0xFF }
 };
+/* The same as Cr, Y, Cb (BT.709). In 4:2:2 the first byte is both Cr and Cb: only black and white are
+ * possible, and the colours are shown as black */
+static const __code uint8_t fill_ycc[5][3] = {
+    { 0x80, 0x10, 0x80 }, { 0x80, 0xEB, 0x80 }, { 0xF0, 0x3F, 0x66 }, { 0x1A, 0xAD, 0x2A }, { 0x76, 0x20, 0xF0 }
+};
 
 /* starting = 1 from the output start, as its last step: it releases the two mutes (either
  * bit set = black output), or keeps them set for a blank, so that a restart of the output never shows
  * a live frame in between. An output that is off or still powering up keeps its mutes as they are:
  * the start comes through here again. */
 static void blank_apply(uint8_t starting) {
-    uint8_t m;
+    uint8_t m, i, c;
 
     if (tx_blank) {
-        XREG(TX_FILL_RGB) = fill_rgb[tx_blank - 1u][0];
-        XREG(TX_FILL_RGB + 1u) = fill_rgb[tx_blank - 1u][1];
-        XREG(TX_FILL_RGB + 2u) = fill_rgb[tx_blank - 1u][2];
+        c = tx_blank - 1u;
+        if (tx_cs == HDMI_CS_YCBCR422 && c > 1u) c = 0u;
+        for (i = 0u; i < 3u; i++) XREG(TX_FILL_RGB + i) = (tx_cs == HDMI_CS_RGB) ? fill_rgb[c][i] : fill_ycc[c][i];
         XREG(TX_FILL_EN) |= 0x01;
     } else {
         XREG(TX_FILL_EN) &= (uint8_t)~0x01;
@@ -469,6 +485,7 @@ void hdmitx_poll(void) {
             uint16_t crc = settings_crc16(0xFFFFu, hdmitx_edid, 255u);
             tx_reading = 0u;
             tx_tries = 0u;
+            tx_dvi = hdmitx_edid[126] ? 0u : 1u;
             if (!hdmitx_limit_edid()) return;
             tx_held = 1u;
             /* Same monitor again (e.g. it woke up): don't make the source reconnect */
@@ -548,6 +565,15 @@ static uint8_t limit_block(uint8_t r, uint8_t n) {
     return 0xFFu;
 }
 
+/* Extension block for a monitor whose own we don't have: a DVI monitor, or the CTA block comes after the
+ * two blocks we read. Without one the source sends DVI and no sound, so the capture would be silent too.
+ * hdmitx_limit_edid() adds the audio block. */
+static const __code uint8_t plain_cta[] = {
+    0x02, 0x03, 4u + 8u + 3u, 0xC0,             /* basic audio, IT timings underscanned, RGB only */
+    0x67, 0x03, 0x0C, 0x00, 0x10, 0x00, 0x00, 165u / 5u, /* HDMI 1.4, 165 MHz: single link DVI */
+    0xE2, 0x00, 0x4A                            /* RGB range selectable, underscanned */
+};
+
 uint8_t hdmitx_limit_edid(void) {
     uint8_t r, w, i, n, k, end, d;
 
@@ -556,8 +582,10 @@ uint8_t hdmitx_limit_edid(void) {
 
     end = (uint8_t)(128u + hdmitx_edid[130]);
     if (hdmitx_edid[126] == 0u || hdmitx_edid[128] != 0x02 || end < 132u || end == 255u) {
-        hdmitx_edid[126] = 0u; /* DVI monitor, or an extension we don't know: base block only */
-        return 1u;
+        for (i = 0u; i < 128u; i++) hdmitx_edid[(uint8_t)(128u + i)] = (i < sizeof(plain_cta)) ? plain_cta[i] : 0u;
+        end = (uint8_t)(128u + sizeof(plain_cta));
+        /* A source keeps to 165 MHz for a DVI display, but not for an HDMI one: the block has to say so */
+        if (!tx_dvi) hdmitx_edid[139] = TMDS_MAX_5MHZ;
     }
     hdmitx_edid[126] = 1u;
     hdmitx_edid[131] |= 0x40; /* basic audio, for the capture and the 3.5 mm jack */
