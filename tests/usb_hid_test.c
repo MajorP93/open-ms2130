@@ -28,7 +28,9 @@ void uvc_init(void) {}
 void dwc3_core_init(void) {}
 static uint8_t bus_fast;
 void dwc3_bus_clock(uint8_t fast) { bus_fast = fast; }
-void uvc_stream_stop(void) {}
+static unsigned video_stops, video_clears;     /* and in this order */
+void uvc_stream_stop(void) { video_stops++; }
+void dwc3_ep_bulk_in_clear_halt(void) { CHECK(video_stops == ++video_clears); }
 void audio_stream_stop(void) {}
 void dwc3_ep_bulk_in_reset_state(void) {}
 void dwc3_ep_isoch_in_reset_state(void) {}
@@ -553,6 +555,30 @@ static void test_short_requests(void) {
     ep0_arm_setup();
 }
 
+/* Both requests reset the video endpoint on the host's side: the stream ends and the endpoint starts from scratch.
+ * The other interfaces leave the video alone */
+static void test_video_ep_reset(void) {
+    static const struct { uint8_t setup[8]; uint8_t resets; } q[] = {
+        { { 0x02, USB_REQ_CLEAR_FEATURE, 0, 0, USB_EP_VIDEO_IN, 0 }, 1u },
+        { { 0x01, USB_REQ_SET_INTERFACE, 0, 0, USB_IF_UVC_VS, 0 }, 1u },
+        { { 0x01, USB_REQ_SET_INTERFACE, 0, 0, USB_IF_UVC_VC, 0 }, 0u },
+        { { 0x01, USB_REQ_SET_INTERFACE, 0, 0, USB_IF_UAC_AS, 0 }, 0u },
+        { { 0x01, USB_REQ_SET_INTERFACE, 0, 0, USB_IF_HID, 0 }, 0u },
+    };
+    unsigned i;
+    start();
+    for (i = 0; i < sizeof q / sizeof q[0]; i++) {
+        memcpy(ep0_setup, q[i].setup, 8);
+        stalls = 0;
+        video_stops = video_clears = 0;
+        ep0_handle_setup();
+        CHECK(stalls == 0u && video_stops == q[i].resets && video_clears == q[i].resets);
+        ep0_arm_setup();
+    }
+    memset(ep0_setup, 0, sizeof ep0_setup);
+    ep0_arm_setup();
+}
+
 int main(void) {
     static const unsigned drained[] = { 1, 4, 63, 64, 65, 254, 255, 256, 257, 258, 259, 511, 512, 513, 1024 };
     unsigned i, numbered;
@@ -576,6 +602,7 @@ int main(void) {
     test_config_keys();
     test_short_data();
     test_short_requests();
-    printf("usb_hid event queue, blank, reload, status, settings keys, short data: ok\n");
+    test_video_ep_reset();
+    printf("usb_hid event queue, blank, reload, status, settings keys, short data, video endpoint reset: ok\n");
     return 0;
 }
