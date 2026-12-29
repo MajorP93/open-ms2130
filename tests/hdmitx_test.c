@@ -331,6 +331,15 @@ static void test_blank(void) {
     CHECK(hdmitx_dbg_out == OUT_ON && (regs[0xFB13] & 0x01) && (regs[0xFB07] & 0x06) == 0x06 && regs[0xFB10] == 0xFF && regs[0xFB12] == 0xFF);
     hdmitx_set_blank(9, 0); CHECK(tx_blank == 1); hdmitx_set_blank(0, 0);
     CHECK(!(regs[0xFB07] & 0x06));
+    /* YCbCr source: Cr, Y, Cb. The blank stays when the source changes its format */
+    hdmitx_set_blank(1, 0); cs_now = HDMI_CS_YCBCR444; run(4);
+    CHECK(hdmitx_dbg_out == OUT_ON && regs[0xFB10] == 0x80 && regs[0xFB11] == 0x10 && regs[0xFB12] == 0x80);
+    hdmitx_set_blank(3, 0); CHECK(regs[0xFB10] == 0xF0 && regs[0xFB11] == 0x3F && regs[0xFB12] == 0x66);
+    cs_now = HDMI_CS_YCBCR422; run(4);                                       /* no red there */
+    CHECK(hdmitx_dbg_out == OUT_ON && regs[0xFB10] == 0x80 && regs[0xFB11] == 0x10);
+    hdmitx_set_blank(2, 0); CHECK(regs[0xFB10] == 0x80 && regs[0xFB11] == 0xEB);
+    cs_now = HDMI_CS_RGB; run(4); CHECK(regs[0xFB10] == 0xFF && regs[0xFB12] == 0xFF); hdmitx_set_blank(0, 0);
+    CHECK(!(regs[0xFB07] & 0x06));
 }
 
 static int is_off(void) { return hdmitx_dbg_out == OUT_OFF && !(regs[0xFD00] & 5) && !(regs[0xFD01] & 3) && (regs[0xFD04] & 7) == 5 && !(regs[0xFB0E] & 0x60); }

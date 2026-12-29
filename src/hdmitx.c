@@ -360,7 +360,8 @@ static void hdr_off_now(void) {
 }
 
 /* Blank: a solid colour on HDMI OUT in place of the picture. Live only: a card always boots with its
- * output showing. Colours are R, G, B: the output is always RGB here. The fill colour is what the
+ * output showing. The fill is what the link carries, so the colours are
+ * in the format of the source. The fill colour is what the
  * transmitter sends while its picture mute (TX_MUTE_VIDEO) is set: the enable bit alone changes
  * nothing, and the mute alone gives black (checked on an MS2131, Dell G2724D).
  * TX_MUTE_AUDIO is taken to be the audio mute of HDMI OUT, which is NOT checked here: it is only
@@ -372,18 +373,23 @@ static __xdata uint8_t tx_blank_mute;       /* 1 = no audio either while blanked
 static const __code uint8_t fill_rgb[5][3] = {
     { 0x00, 0x00, 0x00 }, { 0xFF, 0xFF, 0xFF }, { 0xFF, 0x00, 0x00 }, { 0x00, 0xFF, 0x00 }, { 0x00, 0x00, 0xFF }
 };
+/* The same as Cr, Y, Cb (BT.709). In 4:2:2 the first byte is both Cr and Cb: only black and white are
+ * possible, and the colours are shown as black */
+static const __code uint8_t fill_ycc[5][3] = {
+    { 0x80, 0x10, 0x80 }, { 0x80, 0xEB, 0x80 }, { 0xF0, 0x3F, 0x66 }, { 0x1A, 0xAD, 0x2A }, { 0x76, 0x20, 0xF0 }
+};
 
 /* starting = 1 from the output start, as its last step: it releases the two mutes (either
  * bit set = black output), or keeps them set for a blank, so that a restart of the output never shows
  * a live frame in between. An output that is off or still powering up keeps its mutes as they are:
  * the start comes through here again. */
 static void blank_apply(uint8_t starting) {
-    uint8_t m;
+    uint8_t m, i, c;
 
     if (tx_blank) {
-        XREG(TX_FILL_RGB) = fill_rgb[tx_blank - 1u][0];
-        XREG(TX_FILL_RGB + 1u) = fill_rgb[tx_blank - 1u][1];
-        XREG(TX_FILL_RGB + 2u) = fill_rgb[tx_blank - 1u][2];
+        c = tx_blank - 1u;
+        if (tx_cs == HDMI_CS_YCBCR422 && c > 1u) c = 0u;
+        for (i = 0u; i < 3u; i++) XREG(TX_FILL_RGB + i) = (tx_cs == HDMI_CS_RGB) ? fill_rgb[c][i] : fill_ycc[c][i];
         XREG(TX_FILL_EN) |= 0x01;
     } else {
         XREG(TX_FILL_EN) &= (uint8_t)~0x01;
