@@ -1011,8 +1011,8 @@ static int restart_cmd(void) {
 /*
  * restart --reload: through the mask ROM's flash loader (HID op 0xA4), which loads the image in
  * the flash again: what a replug does. The firmware checks the image before it agrees, then
- * leaves once it has answered. While the loader reads the flash the card is still listed but
- * does not answer; then it leaves USB and comes back about a second later, as itself with
+ * leaves USB once it has answered, and comes back about 3.5 s later. Older firmware leaves later:
+ * it is still listed but does not answer while the loader reads the flash. It comes back as itself with
  * the new firmware, or as the ROM loader when the loader did not accept the image.
  */
 #define RELOAD_READY_TRIES 20   /* 10 s */

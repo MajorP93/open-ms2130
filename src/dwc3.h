@@ -166,12 +166,10 @@ void     dwc3_mem_write_page(uint16_t addr, const __xdata uint8_t *src);
 #endif
 void     dwc3_set_address(uint8_t addr);
 void     dwc3_core_init(void);
-#ifdef BOARD_MS2130S
 void     dwc3_stop(void);
 void     dwc3_disconnect(void); /* leave the bus before a new start; takes 200 ms */
 void     dwc3_leave(void);      /* the same, long enough for every host to notice; takes 1.2 s */
 extern __xdata uint8_t usb_dbg_halted; /* after a restart: 1 = the controller stopped by itself, 0 = reset */
-#endif
 
 extern __xdata uint8_t dwc3_forced_hs; /* High-Speed forced at boot */
 
