@@ -28,7 +28,7 @@ void flash_trial_poll(void);                        /* main loop */
 extern __xdata uint8_t trial_dbg_state;
 void flash_update_begin(void);                      /* HID 0xFE */
 void flash_update_abort(void);                      /* USB reset */
-/* A completed HID 0xF8 write. May change the first two bytes of buf. */
+/* A completed HID 0xF8 write. May change the magic and the mark in buf. */
 void flash_update_page(uint32_t addr, __xdata uint8_t *buf, uint16_t len, uint8_t fast);
 
 /* Progress for the fast flash requests in hid_cmd.c */
