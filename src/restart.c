@@ -59,19 +59,6 @@ void restart_tick(void) {
     restart_due = restart_load ? RESTART_DUE_ROM : RESTART_DUE_RAM;
 }
 
-/* The reset takes effect at once. The loop only runs if there was none: the watchdog then starts the
- * old firmware again, and the host sees that the card has not changed. */
-void restart_go_rom(void) __naked {
-#ifdef __SDCC
-    __asm
-        mov     _BOOT_FROM_RAM,#0
-        mov     _CPU_RESET,#1
-00001$:
-        sjmp    00001$
-    __endasm;
-#endif
-}
-
 /* Like the watchdog: no interrupts, bank 0, a fresh stack, and "return" to address 0 */
 void restart_go(void) __naked {
 #ifdef __SDCC

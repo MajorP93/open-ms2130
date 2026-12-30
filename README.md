@@ -141,7 +141,7 @@ build/open-ms2130-ctl latency tearfree --save # back to the default
 ```
 The saved mode is stored on the stick, so it also applies on another PC or OS. [llmon](https://github.com/columna1/llmon) selects `low` by itself while it runs.
 
-**Which one?** `low` for playing through the capture card. `tearfree` for recording and for everything that needs each frame whole, such as data sent as video. Up to `1920×1080` its frames are whole wherever the output starts relative to the input, as long as the PC takes the data in time. `low` tears if the output starts within ~0.1 ms of the input frame. The firmware keeps it 0.5 ms away, so at the source's rate that is rare: with a sound recording and three status reads a second, none of 2,340 frames at `1080p60` was torn.
+**Which one?** `low` for playing through the capture card. `tearfree` for recording and for everything that needs each frame whole, such as data sent as video. Up to `1920×1080` its frames are whole wherever the output starts relative to the input. A PC that takes longer than a frame period for each frame gets fewer frames, and on USB 3.0 those are whole too, except for single ones until the card has noticed. `low` tears if the output starts within ~0.1 ms of the input frame. The firmware keeps it 0.5 ms away, so at the source's rate that is rare: with a sound recording and three status reads a second, none of 2,340 frames at `1080p60` was torn.
 
 **30 fps console games in a 30 fps output.** A console sends a 30 fps game at 60 Hz, so every picture arrives twice, and the 30 fps output takes one of the two. Which one used to be random at every stream start, and the second copy is 17 ms older. With `low`, the firmware detects this and moves to the first copy: within about a second after a stream start, and about 4 frames (0.15 s) after the game drops a frame, once it has seen a third of a second of steady motion. It needs:
 - **YUY2** output (so USB 3.0). With MJPEG you still get the newest frame, but not the first-copy search.
@@ -305,7 +305,7 @@ If a write is interrupted, the card has no header page and starts the ROM loader
 - `src/genlock.c` — Output VSYNC locked to the input, first copy of 30 fps games, two-speed read, latency switch
 - `src/video_int.h` — What these five share
 - `src/video_common.c` / `.h` — What they share with the MS2130S driver `src/video_s.c`: test pattern and blank, JPEG tables
-- `src/video_s.c`, `src/flash_update.c` / `.h`, `src/restart.c` / `.h`, `src/watchdog.h` — MS2130S and MS2131S only: its video driver, trial boot and firmware update, restart and watchdog ([docs/MS2130S.md](docs/MS2130S.md))
+- `src/video_s.c`, `src/flash_update.c` / `.h`, `src/restart.c` / `.h`, `src/restart_rom.c`, `src/watchdog.h` — MS2130S and MS2131S only: its video driver, trial boot and firmware update, restart and watchdog ([docs/MS2130S.md](docs/MS2130S.md))
 - `src/hdmitx.c` / `.h`, `src/codec.c` / `.h` — MS2131 and MS2131S only: HDMI output with the monitor's EDID, audio codec of the 3.5 mm jacks
 - `src/nosig.c` / `.h` — Pre-rendered DWC3 SRAM **`NO SIGNAL`** / **`OUT OF RANGE`** screen (YUY2 rows and composed MJPEG) with animated live indicator & clean EOF handover to hardware DMA
 - `tools/nosig_jpeg.py` — Byte-exact reference model of the MJPEG `NO SIGNAL` encoder (`python3 tools/nosig_jpeg.py 1920 1080 0 out.jpg [1]`, `1` = OUT OF RANGE)
