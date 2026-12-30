@@ -2,6 +2,12 @@
 SDCC ?= sdcc
 SDAS ?= sdas8051
 PYTHON ?= python3
+# An SDCC from tools/get_sdcc.sh goes first, with its assembler and simulator. `make SDCC_DIR=` uses the one from PATH.
+SDCC_DIR ?= $(wildcard toolchain/sdcc-4.6.0)
+ifneq ($(SDCC_DIR),)
+$(if $(wildcard $(SDCC_DIR)/bin/sdcc),,$(error No bin/sdcc in SDCC_DIR=$(SDCC_DIR)))
+export PATH := $(abspath $(SDCC_DIR))/bin:$(PATH)
+endif
 # The flasher for `make flash`; add its options here, e.g. FLASH_ARGS='-s SERIAL'
 FLASH_ARGS ?=
 
@@ -64,7 +70,7 @@ else
 SRCS += src/reload.c src/reload_catch.c
 LDFLAGS += -Wl-bRLDSW=0xF20B -Wl-bRLDCATCH=0xF6E3
 # hw.c, main.c and video_want.c go between the two pieces (RLDGAP, 1,203 B from 0xF230 on): they are there on every board, and the MS2131
-# build with SDCC 4.2.0 needs the room below. No code is shared with them there (tools/outline.py only does CSEG).
+# needs the room below. No code is shared with them there (tools/outline.py only does CSEG).
 LDFLAGS += -Wl-bRLDGAP=0xF230
 SEG_hw = --codeseg RLDGAP
 SEG_main = --codeseg RLDGAP
@@ -73,7 +79,7 @@ PACK_CHECK = --pin F20B=F000000000000080FE --pin F6E3=90FFFF7401F080FE
 ifeq ($(BOARD),ms2131)
 # The MS2131 has the largest firmware: edid.c goes behind the second piece (RLDEND). At most up to 0xFBCC, so that the
 # image ends before the flash page with the card's serial number (0xFC40).
-# Nearly full with SDCC 4.2.0 (36 B left): when edid.c grows, put a smaller file there instead.
+# Nearly full (52 B left with SDCC 4.5.0): when edid.c grows, put a smaller file there instead.
 LDFLAGS += -Wl-bRLDEND=0xF6EB
 SEG_edid = --codeseg RLDEND
 PACK_CHECK += --max-code-len FBCC

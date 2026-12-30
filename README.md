@@ -207,18 +207,32 @@ The **Current scope** entry at the end is about the MS2130 and MS2131. What the 
 - **Current scope:** Uncompressed YUY2 and hardware-encoded MJPEG output (stock's 11 sizes from `640×480` to `1920×1080` plus `640×360`/`384×216`/`320×240`, at 10 to 60 fps plus `720p120`, and `2560×1440` at 15 to 60 fps, scaling HDMI inputs from `640×480` up to `3840×2160@30`) and 48 kHz 16-bit stereo PCM audio (32 and 44.1 kHz HDMI audio is resampled to 48 kHz by the hardware ASRC at the correct pitch, but with audible-quality limits (~−35 dBc images); 88.2 and 96 kHz go through the resampler too, at lower quality than 48 kHz; 176.4/192 kHz is not supported, and the EDIDs only advertise 32/44.1/48 kHz). Idle power gating is in (132 → 100 mA idle); further improvements are planned — see [ROADMAP.md](ROADMAP.md).
 
 ## Toolchain
-Install **SDCC 4.2.0 or newer** (Small Device C Compiler; releases are built with 4.6.0) and Python 3; check with `sdcc --version`, and if your distribution ships an older one, use the [SDCC release](https://sourceforge.net/projects/sdcc/files/) instead:
+Install **SDCC 4.5.0 or newer** (Small Device C Compiler; releases are built with 4.6.0) and Python 3; check with `sdcc --version`:
 ```bash
 # Arch Linux
 sudo pacman -S sdcc python
 
-# Debian / Ubuntu
+# Debian 13, Ubuntu 25.10 or newer (older ones: see below)
 sudo apt install sdcc python3
 
 # Fedora
 sudo dnf install sdcc python3
 ```
 Fedora installs the SDCC programs with an `sdcc-` prefix, so check with `sdcc-sdcc --version` and name them for every `make` there: `make SDCC=sdcc-sdcc SDAS=sdcc-sdas8051`. (Adding `/usr/libexec/sdcc` to `PATH` instead does not work: the compiler then cannot find its preprocessor.)
+
+**Debian 12 and Ubuntu 24.04** only have SDCC 4.2.0, which is too old. Let `tools/get_sdcc.sh` fetch the [SDCC release](https://sourceforge.net/projects/sdcc/files/) that our releases are built with (x86-64 PCs, 280 MB unpacked):
+```bash
+sudo apt install bzip2 curl make python3
+tools/get_sdcc.sh
+```
+It checks the download's SHA-256 and unpacks it into `toolchain/` in this repository, and `make` uses it from there. Your system, your shell's settings and an SDCC from `apt` stay as they are; delete `toolchain/` to undo it. Run `make clean` once if you have already built with another SDCC. This works on other x86-64 Linux systems too.
+
+**Any other Linux system with an SDCC that is too old**, such as Debian 12 on ARM, can build in a Debian 13 container:
+```bash
+printf 'FROM debian:13\nRUN apt-get update && apt-get install -y --no-install-recommends git make python3 sdcc sdcc-libraries\n' | docker build -t open-ms213x-build -
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src open-ms213x-build make
+```
+The first line is only needed once. The container only builds the firmware: build the tools and flash outside of it.
 
 ## Build & Flash
 ```bash
