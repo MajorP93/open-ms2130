@@ -241,6 +241,9 @@ static void test_audio_block(void) {
     filter_cta("43 10 04 1f 67 03 0c 00 10 00 80 3c", 6);                           /* one byte short */
     CHECK(audio_blocks(6, "43 10 04 1f 67 03 0c 00 10 00 80 3c") == 0 && hdmitx_edid[130] == 16);
     CHECK(hdmitx_edid[131] & 0x40);                                                 /* basic audio */
+    /* only modes over 300 MHz: no empty block stays behind */
+    filter_cta("42 75 76 67 03 0c 00 10 00 80 3c", 2);
+    CHECK(audio_blocks(2, "67 03 0c 00 10 00 80 3c 23 09 07 01") == 1);
 }
 
 static void source(uint16_t clk, const char *hb, const char *pb) {
@@ -313,6 +316,7 @@ static void test_random(void) {
         CHECK(hdmitx_edid[126] == 1 && end >= 132 && end <= 255);
         while (r < end) {
             int tag = hdmitx_edid[r] >> 5, len = hdmitx_edid[r] & 31;
+            CHECK(len || tag != 2);
             if (tag == 1) CHECK(len == 3 && !memcmp(&hdmitx_edid[r + 1], "\x09\x07\x01", 3) && !audio++);
             else CHECK(tag == 2 || tag == 3 || tag == 7);
             if (tag == 2) for (int i = 1; i <= len; i++) CHECK(!vic_too_fast(hdmitx_edid[r + i]));

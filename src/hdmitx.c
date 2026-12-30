@@ -627,7 +627,7 @@ static uint8_t limit_block(uint8_t r, uint8_t n) {
             uint8_t v = hdmitx_edid[(uint8_t)(p + i)];
             if (!vic_too_fast(v)) hdmitx_edid[(uint8_t)(p + k++)] = v;
         }
-        return k;
+        return k ? k : 0xFFu;                      /* none left: no empty block */
     }
     if (tag == 3u && n >= 5u && hdmitx_edid[p] == 0x03 && hdmitx_edid[(uint8_t)(p + 1u)] == 0x0C) {
         /* Deep colour: none, or with HDR on 10-bit (DC_30, DC_Y444 for 4:4:4), as HDR10 wants.
