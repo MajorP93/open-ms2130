@@ -42,7 +42,6 @@
 #define HID_OP_DBG_DWC3_MEM     0xD9u  /* open-ms213x debug: D9 hi lo -> resp[3..6] = DWC3 SRAM word (LE) */
 #define HID_OP_DBG_SPI          0xDAu  /* open-ms213x debug: DA nout o0..o3 skip -> resp[1..7] = 7 bytes read (read-only opcodes) */
 #define HID_OP_DBG_CODE         0xDCu  /* open-ms213x debug: DC hi lo -> resp[3..7] = 5 CODE bytes (MOVC) */
-#define HID_OP_FLASH_READ       0xF7u
 #define HID_OP_FLASH_WRITE      0xF8u
 #define HID_OP_FLASH_ERASE      0xFEu
 
@@ -52,7 +51,7 @@
 /* One report on the wire: Windows and Linux hidraw put the report ID in front of the
    8 data bytes (9 in all), libusb clients send and expect the 8 data bytes alone */
 #define HID_REPORT_ID 0x01u
-static __xdata uint8_t hid_cmd[HID_REPORT_LEN + 1u];
+__xdata uint8_t hid_cmd[HID_REPORT_LEN + 1u];
 static __xdata uint8_t hid_resp_buf[HID_REPORT_LEN];
 static __xdata uint8_t flash_page_buf[SPI_PAGE_SIZE];
 static __xdata uint8_t flash_uid[SPI_UID_LEN];

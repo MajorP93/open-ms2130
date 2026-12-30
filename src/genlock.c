@@ -975,6 +975,7 @@ __xdata uint8_t  gl_dbg_slips;       /* frames given up, - 1 per 16 frames (~4 a
  * are seen after 0.4..0.6 ms, and ignoring those let the output fall behind. Early by that much is no harm */
 #define GL_LATE_60   6u
 #define GL_FAST      (match_in.low & MATCH_60)
+uint8_t video_is_full_rate(void) { return GL_FAST; }
 #define GL_EARLY     150                     /* 0.3 ms before the target, which is 0.5 behind the input frame */
 
 /*
