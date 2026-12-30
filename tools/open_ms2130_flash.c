@@ -717,6 +717,12 @@ static unsigned image_len(const uint8_t *d, unsigned len, int s) {
     return d[0] == h >> 8 && d[1] == (h & 0xFF) && d[2] == c >> 8 && d[3] == (c & 0xFF) ? n : 0;
 }
 
+/* The firmware of an MS2130S or MS2131S marks its image in the flash once USB has worked (src/flash_update.h), in header
+ * bytes that the checksum leaves out. It is no part of the image: a backup with it would get no trial boot. */
+static void drop_mark(uint8_t *d) {
+    if (d[0x0C] == 0x4F && d[0x0D] == 0x4B) d[0x0C] = d[0x0D] = 0xFF;
+}
+
 /* The product ID in the image's USB device descriptors, 0 = none, or more than one */
 static uint16_t image_pid(const uint8_t *d, unsigned len) {
     uint16_t pid = 0;
@@ -748,6 +754,7 @@ static int load_image(const char *name, struct image *m) {
         fprintf(stderr, "%s: not a firmware image, or damaged (header, length or checksums)\n", name);
         return -1;
     }
+    if (m->s) drop_mark(m->d);
     m->pid = image_pid(m->d, n);
     return 0;
 }
@@ -792,7 +799,7 @@ static int read_page(unsigned page, uint8_t *p, int fast) {
 
 /* An MS2130S or MS2131S that runs from its flash: does the image have the header its ROM takes? The two cards seen so
  * far differ only in the stock build date at 0x0C, which the checksum leaves out. The magic isn't compared: open-ms213x
- * takes it out for the first seconds after a start. Blank = after a broken update, nothing to compare with. */
+ * takes it out for the first seconds of a new image. Blank = after a broken update, nothing to compare with. */
 static int same_header(const struct image *m, int fast) {
     uint8_t p[PAGE];
     if (read_page(0, p, fast)) return -1;
@@ -1014,6 +1021,7 @@ int main(int argc, char **argv) {
     }
     t1 = now();
     if (fast ? fast_read(got, len) : hid_read(got, 0, len)) goto done;
+    if (card.s) drop_mark(got);
     if (!out && !verify_only) fprintf(stderr, "Write %.1f s, ", t1 - t0);
     fprintf(stderr, "read %.1f s\n", now() - t1);
     if (out) {

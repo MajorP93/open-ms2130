@@ -67,6 +67,11 @@ def run_simulator(build, cmds, poll):
     return out.decode()
 
 
+MARK = [0x4f, 0x4b]     # in the header of an image that has had USB working (src/flash_update.h)
+# SPI bytes at the start: read the header's first 14 bytes, program the magic to 00 00, read again
+CLEAR_HEADER = bytes.fromhex("03 00 00 00" + "ff" * 14 + "06 02 00 00 00 00 00 05 ff 03 00 00 00 ff ff")
+
+
 def simulate(build, ss, dead_flash=False, hang=False, restart=False, reload=False):
     symbols = (build / "open_ms2130.map").read_text()
     poll = int(re.search(r"C:\s+([\dA-Fa-f]+)\s+_usb_hid_poll\b", symbols)[1], 16)
@@ -91,28 +96,42 @@ def simulate(build, ss, dead_flash=False, hang=False, restart=False, reload=Fals
             # bytes sent. The header reads as valid, then as cleared.
             # With dead_flash everything after the first header read answers FF.
             f'fill xram 0x6100 0x61ff {0xff if dead_flash else 0x5a}', put(0x6104, [0x3c, 0xc3]),
-            *([] if dead_flash else [put(0x6113, [0, 0])]),
+            *([] if dead_flash else [put(0x611f, [0, 0])]),
+            *([put(0x6110, MARK)] if hang else []),
             f'break {after_store:#x}',
             'commands 6 expression xram[0x6200+xram[0x6000]]=sfr[0xc9];'
             'expression sfr[0xc9]=xram[0x6100+xram[0x6000]];'
             f'expression xram[0x6100+xram[0x6000]]={0xff if dead_flash else 0x5a};'
             'expression xram[0x6000]=xram[0x6000]+1;run',
-            'run', 'dx 0x6200 0x6217', f'dx {cleared:#x} {cleared + 7:#x}', 'dx 0xd140 0xd157', 'dx 0xf738 0xf73f',
+            'run', 'dx 0x6200 0x6227', f'dx {cleared:#x} {cleared + 7:#x}', 'dx 0xd140 0xd157', 'dx 0xf738 0xf73f',
             'dx 0x5700 0x570f', 'dx 0x3800 0x380f',
             f'set mem xram 0x470c {4 if ss else 0}']
     if hang:
-        # Run on until the watchdog is armed, then loop forever at FFF0 shortly before it is due
+        # An image with the mark. Run on until the watchdog is armed, then loop forever at FFF0 shortly before
+        # it is due. "late": after USB has worked for a while
         ticks, why = (int(re.search(rf"D:\s+([\dA-Fa-f]+)\s+_{s}\b", symbols)[1], 16) for s in ("wd_ticks", "restart_dbg_why"))
         cmds.extend(['run'] * 6 + [put(ticks, [0xf0, 0x21]), 'set mem rom 0xfff0 0x80 0xfe', 'pc 0xfff0',
-                                  'run', 'dx 0x1fc0 0x1fd7', f'dx {why:#x} {why + 7:#x}'])
+                                  put(0x1fe8, [int(hang == 'late')]), 'fill xram 0x6100 0x61ff 0x5a', put(0x6104, [0x3c, 0xc3]),
+                                  put(0x6110, MARK), put(0x611f, [0, 0]), put(0x6000, [0]),
+                                  'run', 'dx 0x1fc0 0x1fd7', f'dx {why:#x} {why + 7:#x}',
+                                  'dx 0x6200 0x6227', f'dx {cleared:#x} {cleared + 7:#x}'])
         out = run_simulator(build, cmds, poll)
-        rows = {int(a, 16): bytes.fromhex(h) for a, h in
-                re.findall(r"^0x(....) ((?:[0-9a-f]{2} ){8})", out, re.M)}
+        found = re.findall(r"^0x(....) ((?:[0-9a-f]{2} ){8})", out, re.M)
+        rows = {int(a, 16): bytes.fromhex(h) for a, h in found}
+        # The power-up only read the header
+        first = {}
+        for a, h in found:
+            first.setdefault(int(a, 16), bytes.fromhex(h))
+        boot, again = (b"".join(r[a] for a in range(0x6200, 0x6228, 8)) for r in (first, rows))
+        assert boot[:18] == CLEAR_HEADER[:18] and 6 not in boot and not first[cleared][0], boot.hex()
         record = rows[0x1fc0] + rows[0x1fc8]
         assert record[:3] == bytes([0xa5, 0x5a, 1]), record.hex()
         assert record[8:10] == bytes([0xff, 0xf0]), record.hex()  # PC of the loop
-        assert rows[why][0] == 0x80
-        print("A simulated hang restarted the firmware and left its address")
+        if hang == 'late':
+            assert rows[why][0] == 0x80 and 6 not in again and not rows[cleared][0], again.hex()
+        else:
+            assert rows[why][0] == 0x81 and again[:33] == CLEAR_HEADER and rows[cleared][0] == 1, again.hex()
+        print(f"A simulated hang {'after' if hang == 'late' else 'before'} USB had worked restarted the firmware and left its address")
         return
     pos = 0
 
@@ -205,7 +224,7 @@ def simulate(build, ss, dead_flash=False, hang=False, restart=False, reload=Fals
         cmds.extend([put(trial, [5])] + header)
         report(ask)
         control(answer)
-        cmds.extend(header + [put(0x6113, [0, 0]), put(0x4704, [0, 0, 0, 0x80])])
+        cmds.extend(header + [put(0x611f, [0, 0]), put(0x4704, [0, 0, 0, 0x80])])
         for n in range(1, 4):
             cmds.extend([put(0x470c, struct.pack("<I", (1 << 22) | (n * 900) << 3 | (4 if ss else 0)))] + ['run'] * 20)
         cmds.extend(['dx 0x6008 0x600f', f'dx {why:#x} {why + 7:#x}', f'dx {clear:#x} {clear + 7:#x}'])
@@ -267,9 +286,8 @@ def simulate(build, ss, dead_flash=False, hang=False, restart=False, reload=Fals
         assert rows[0x5700][0][4:] == bytes.fromhex("00 00 00 80")  # DCTL.RUN_STOP
         print("Simulated boot with a dead flash reached USB")
         return
-    boot = b"".join(rows[addr][0] for addr in (0x6200, 0x6208, 0x6210))
-    assert boot[:21] == bytes.fromhex(
-        "03 00 00 00 ff ff 06 02 00 00 00 00 00 05 ff 03 00 00 00 ff ff"), boot.hex()
+    boot = b"".join(rows[addr][0] for addr in range(0x6200, 0x6228, 8))
+    assert boot[:33] == CLEAR_HEADER, boot.hex()
     assert rows[cleared][0][0] == 1
     assert rows[0xd140][0] == bytes.fromhex("20 02 00 20 00 03 00 00")
     assert rows[0xd148][0] == bytes.fromhex("64 00 00 00 00 00 00 00")
@@ -399,5 +417,5 @@ PID = '33' if sys.argv[2:] == ['ms2131s'] else '32'
 if __name__ == "__main__":
     build = Path(sys.argv[1] if len(sys.argv) > 1 else 'build-ms2130s')
     with ProcessPoolExecutor() as pool:  # searching the simulators' output takes most of the time
-        for run in [pool.submit(simulate, build, *args) for args in ((False,), (True,), (True, True), (True, False, True), (True, False, False, True), (False, False, False, True), (True, False, False, False, True))]:
+        for run in [pool.submit(simulate, build, *args) for args in ((False,), (True,), (True, True), (True, False, 'early'), (True, False, 'late'), (True, False, False, True), (False, False, False, True), (True, False, False, False, True))]:
             run.result()

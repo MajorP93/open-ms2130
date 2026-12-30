@@ -19,7 +19,13 @@ uint8_t restart_init(void) {
     if (restart_note[0] == 0x52u && restart_note[1] == 0x53u && restart_note[2] == 0x54u)
         restart_dbg_why = restart_note[3];
     restart_note[0] = 0u;
+    if (restart_dbg_why == RESTART_COLD) restart_note[4] = 0u;
+    else if (restart_dbg_why == RESTART_WATCHDOG && restart_note[4] != 1u) restart_dbg_why = RESTART_HUNG;
     return restart_dbg_why;
+}
+
+void restart_usb_works(void) {
+    restart_note[4] = 1u;
 }
 
 void restart_request(uint8_t val) {

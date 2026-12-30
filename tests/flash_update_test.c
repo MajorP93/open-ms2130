@@ -89,6 +89,8 @@ static const uint8_t *code_at(unsigned a) { CHECK(a < 0x1000 - 0x30); return &co
 
 static unsigned drains;
 void usb_hid_drain_long(void) { drains++; }
+static int usb_works;
+void restart_usb_works(void) { usb_works = 1; }
 #include "../src/spi_flash.c"
 #include "../src/flash_update.c"
 #include "../src/settings.c"
@@ -109,6 +111,11 @@ static void put_page(unsigned page) {
     flash_update_page(page * 256u, buf, 256, fast);
 }
 static void update(unsigned from, unsigned to) { for (unsigned p = from; p < to; p++) put_page(p); }
+/* What the flash holds after the trial: the image with the mark */
+static int marked(void) {
+    return flash[0x0C] == FLASH_MARK0 && flash[0x0D] == FLASH_MARK1
+        && !memcmp(flash, image, 0x0C) && !memcmp(flash + 0x0E, image + 0x0E, IMAGE_LEN - 0x0E);
+}
 static int bootable(void) { return flash[0] == 0x3C && flash[1] == 0xC3; }
 
 static void test_trial(void) {
@@ -151,7 +158,7 @@ static int steps(int n) {
         unsigned w = writes;
         flash_trial_poll();
         CHECK(writes - w <= 2);              /* one page per main loop pass, the magic with the last */
-        CHECK(!bootable() || !memcmp(flash, image, IMAGE_LEN));
+        CHECK(!bootable() || (flash_update_state == FLASH_UPDATE_DONE ? !memcmp(flash, image, IMAGE_LEN) : marked()));
     }
     return i;
 }
@@ -171,7 +178,7 @@ static void test_restore(void) {
     flash_trial_tick(0); configured();
     flash_trial_tick(0);                                 /* once begun it carries on */
     total = steps(1000); ops = writes;
-    CHECK(trial_dbg_state == TRIAL_DONE && bootable() && !memcmp(flash, image, IMAGE_LEN));
+    CHECK(trial_dbg_state == TRIAL_DONE && bootable() && marked());
     CHECK(erases[0] == 1 && ops == 1 + 1 + 16 + 1);
     for (unsigned s = 1; s < FLASH_SIZE / 4096; s++) CHECK(!erases[s]);
     flash_trial_tick(1); flash_trial_poll(); CHECK(writes == ops);
@@ -188,7 +195,7 @@ static void test_restore(void) {
     CHECK(busy);
     uint8_t b[4]; spi_flash_read(0x5000, b, 4);
     CHECK(!busy && !memcmp(b, image + 0x5000, 4));
-    steps(1000); CHECK(trial_dbg_state == TRIAL_DONE && !memcmp(flash, image, IMAGE_LEN));
+    steps(1000); CHECK(trial_dbg_state == TRIAL_DONE && marked());
     /* an update at any point wins */
     for (unsigned n = 0; n <= total; n++) {
         boot(); configured(); steps(n);
@@ -200,6 +207,50 @@ static void test_restore(void) {
     for (unsigned k = DEAD; k <= STUCK; k++) for (unsigned w = 1; w < ops; w++) {
         boot(); configured(); fault = k; fail_at = w; steps(300);
         CHECK(!bootable() && trial_dbg_state != TRIAL_DONE);
+    }
+}
+
+static void start(uint8_t why) {                         /* what the startup code clears, then main() */
+    trial_dbg_cleared = 0; trial_dbg_state = TRIAL_OFF; trial_ticks = 0; spi_erasing = 0; usb_works = 0;
+    flash_trial_clear_header(why);
+}
+
+/* One trial per image, not one per boot */
+static void test_mark(void) {
+    boot(); configured(); steps(1000); CHECK(marked() && bootable());
+    reset();
+    for (int i = 0; i < 50; i++) {
+        start(RESTART_COLD); CHECK(trial_dbg_state == TRIAL_OFF && !trial_dbg_cleared);
+        if (i & 1) {
+            for (int k = 0; k < 29; k++) flash_trial_tick(1);
+            CHECK(!usb_works); flash_trial_tick(1); CHECK(usb_works);
+            steps(20);
+        }
+    }
+    CHECK(!writes && bootable());
+    /* Restarts with USB known to work leave it alone, a hang before that takes it out of the ROM's hands... */
+    start(RESTART_REQUEST); start(RESTART_WATCHDOG); CHECK(!writes && trial_dbg_state == TRIAL_OFF);
+    start(RESTART_HUNG); CHECK(writes == 1 && !bootable() && trial_dbg_state == TRIAL_WAIT);
+    start(RESTART_HUNG); CHECK(writes == 1 && trial_dbg_state == TRIAL_WAIT);
+    /* ...until a host has used the card after all, also across one more restart */
+    start(RESTART_REQUEST);
+    for (int i = 0; i < 30; i++) flash_trial_tick(1);
+    steps(1000); CHECK(usb_works && trial_dbg_state == TRIAL_DONE && bootable() && marked());
+    /* A backup with the mark is written without it, one with the stock date as it is */
+    for (int stock = 0; stock < 2; stock++) {
+        uint8_t was[2] = { image[0x0C], image[0x0D] };
+        image[0x0C] = stock ? 0x14 : FLASH_MARK0; image[0x0D] = stock ? 0x19 : FLASH_MARK1;
+        usb_works = 0; flash_update_begin(); CHECK(usb_works);
+        update(0, 0x181); CHECK(bootable() && flash_update_state == FLASH_UPDATE_DONE);
+        CHECK(flash[0x0C] == (stock ? 0x14 : 0xFF) && flash[0x0D] == (stock ? 0x19 : 0xFF));
+        start(RESTART_COLD); CHECK(!bootable() && trial_dbg_state == TRIAL_WAIT);
+        image[0x0C] = was[0]; image[0x0D] = was[1];
+    }
+    /* Half a mark is none */
+    for (int i = 0; i < 2; i++) {
+        reset(); memcpy(flash, image, IMAGE_LEN);
+        flash[0x0C] = FLASH_MARK0; flash[0x0D] = FLASH_MARK1; flash[0x0C + i] ^= 1;
+        start(RESTART_COLD); CHECK(!bootable());
     }
 }
 
@@ -273,9 +324,9 @@ static void test_settings(void) {
         for (int i = 0; i < 200 && trial_dbg_state != TRIAL_DONE; i++) {
             if (i == at) CHECK(settings_set(SETTING_FORCE_USB2, (uint8_t)(at & 1)) == SETTINGS_OK);
             flash_trial_poll();
-            CHECK(!bootable() || !memcmp(flash, image, IMAGE_LEN));
+            CHECK(!bootable() || marked());
         }
-        CHECK(trial_dbg_state == TRIAL_DONE && bootable() && !memcmp(flash, image, IMAGE_LEN));
+        CHECK(trial_dbg_state == TRIAL_DONE && bootable() && marked());
         settings_init(); CHECK(settings_get(SETTING_FORCE_USB2) == (at & 1));
     }
     /* An update leaves them alone, and a dead flash is reported */
@@ -310,6 +361,7 @@ int main(void) {
         test_update();
         test_refused();
         test_faults();
+        test_mark();
         test_settings();
     }
     puts("flash_update_test passed");

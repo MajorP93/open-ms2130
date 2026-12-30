@@ -15,18 +15,21 @@
  * own trial boot (flash_update.c). With an image it does not accept, the ROM starts its USB loader.
  *
  * A note above the linker's area, which the startup code does not clear, tells main() about it:
- * three magic bytes and the reason. It is cleared at once, so it counts for one start.
+ * three magic bytes and the reason. It is cleared at once, so it counts for one start. The byte behind
+ * it is 1 once USB has worked since the power-up, and stays over restarts.
  */
 #define RESTART_NOTE     0x1FE4u
 #define RESTART_COLD     0u    /* power-up */
 #define RESTART_REQUEST  1u
 #define RESTART_WATCHDOG 0x80u
+#define RESTART_HUNG     0x81u /* the watchdog, and USB had not worked since the power-up */
 extern __xdata uint8_t restart_dbg_why;   /* how this run began: one of these */
 #define RESTART_DUE_RAM  1u
 #define RESTART_DUE_ROM  2u
 extern __xdata uint8_t restart_due;       /* time to go: usb_hid_poll() does it between two requests */
 
 uint8_t restart_init(void);          /* first in main(): returns restart_dbg_why */
+void restart_usb_works(void);        /* a host has used the card for a while, or writes a new image */
 void restart_request(uint8_t val);   /* the host wrote val to 0xFFFF */
 void restart_reload(void);           /* load the image in the flash and start that */
 void restart_tick(void);             /* ~10 Hz */

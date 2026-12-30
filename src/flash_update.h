@@ -8,9 +8,14 @@
 #define FLASH_HEADER_LEN 0x30u
 #define FLASH_MAGIC0     0x3Cu
 #define FLASH_MAGIC1     0xC3u
+/* MS2130S only: "this image has had USB working" in the header bytes that its checksum leaves out. The stock build
+ * date is there in stock images (0x14 first), FF in a new one of ours */
+#define FLASH_MARK_AT    0x0Cu
+#define FLASH_MARK0      0x4Fu
+#define FLASH_MARK1      0x4Bu
 
 /* MS2130S only: trial boot and HID firmware update (docs/MS2130S.md) */
-void flash_trial_clear_header(uint8_t restart);     /* before USB. 0 at power-up */
+void flash_trial_clear_header(uint8_t why);         /* before USB, with restart_init()'s answer */
 void flash_trial_tick(uint8_t configured);          /* ~10 Hz */
 void flash_trial_poll(void);                        /* main loop */
 #define TRIAL_OFF    0u /* header not cleared by this boot, or an update took over */

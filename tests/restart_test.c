@@ -2,7 +2,7 @@
 /* Host test for src/restart.c: when a requested restart runs, and what it leaves for the next start */
 #include "test_common.h"
 
-static uint8_t restart_note[4];
+static uint8_t restart_note[5];
 #define restart_note restart_note
 #include "../src/flash_update.h"
 
@@ -28,8 +28,17 @@ int main(void) {
     memset(restart_note, 0xFF, 4); CHECK(restart_init() == RESTART_COLD);
     memset(restart_note, 0, 4); CHECK(restart_init() == RESTART_COLD);
     memcpy(restart_note, magic, 3); restart_note[3] = RESTART_WATCHDOG;
-    CHECK(restart_init() == RESTART_WATCHDOG);
+    CHECK(restart_init() == RESTART_HUNG);      /* USB has not worked since the power-up */
     CHECK(restart_init() == RESTART_COLD);      /* the note counts once */
+    restart_usb_works();
+    for (int i = 0; i < 3; i++) {               /* known over any number of restarts */
+        memcpy(restart_note, magic, 3); restart_note[3] = i == 1 ? RESTART_REQUEST : RESTART_WATCHDOG;
+        CHECK(restart_init() == (i == 1 ? RESTART_REQUEST : RESTART_WATCHDOG));
+    }
+    CHECK(restart_init() == RESTART_COLD);      /* a power-up or a reload: from the start again */
+    memcpy(restart_note, magic, 3); restart_note[3] = RESTART_WATCHDOG; CHECK(restart_init() == RESTART_HUNG);
+    memset(restart_note, 0xA7, 5); memcpy(restart_note, magic, 3); restart_note[3] = RESTART_WATCHDOG;
+    CHECK(restart_init() == RESTART_HUNG);      /* only a 1 counts */
 
     CHECK(!ticks(50));                          /* nobody asked */
     restart_request(0); CHECK(!ticks(50));      /* MS2130: bit 0 is the reset */
