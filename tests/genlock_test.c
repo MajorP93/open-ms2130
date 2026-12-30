@@ -1411,6 +1411,7 @@ static void test_poll_search_frame(void) {
  * timing out again (low_retime). Over 1080p for the next output VSYNC, which gets the nominal length, and the genlock
  * changes the read clock itself */
 static void test_latency_in_stream(void) {
+    unsigned n;
     defaults(&M_1080P60); match_n = 1; in = &IN_1080P60; par_dbg_on = 0;
     stream_starts();
     low_retime = 0; frc_applied = 0;
@@ -1429,6 +1430,14 @@ static void test_latency_in_stream(void) {
     CHECK(frc_low_latency == 0u && frc_applied == 1u);
     (void)poll_to(412, 1, 0);
     CHECK(frc_low_latency == 1u && frc_applied == 2u && low_retime);
+    /* Only long passes, as with a host that asks all the time: at the 16th output VSYNC */
+    video_set_latency(VID_LAT_TEARFREE);
+    for (n = 1; n < 16u; n++) {
+        (void)poll_pass(3, OUT_VSYNC);
+        CHECK(frc_low_latency == 1u && video_get_latency() == VID_LAT_TEARFREE);
+    }
+    (void)poll_pass(3, OUT_VSYNC);
+    CHECK(frc_low_latency == 0u && frc_applied == 3u && !low_next);
     stream_stops();
     defaults_big(&M_1440P30_OF_60); in = &IN_1440P60; par_dbg_on = 0;
     vid_dbg_big_div = 3; vid_dbg_big_htot = 2636;

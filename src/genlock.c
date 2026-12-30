@@ -20,8 +20,11 @@ static void video_low_apply(uint8_t enabled);
 
 static __xdata uint8_t gl_cnt;           /* output frames; the genlock redoes its slow math at 0, 64, ... */
 #define LOW_WAITS 0x80u
-#define LOW_FROM  51u                        /* 0.1 ms after the input VSYNC ... */
-#define LOW_SPAN  100u                       /* ... for 0.2 ms: the shortest blanking is 0.33 ms (720p120, 1080p120) */
+#define LOW_STEP  0x02u                      /* added per output frame that it waits, ... */
+#define LOW_LIMIT 0x20u                      /* ... until this bit is set, after 16 */
+/* Longest time after the input VSYNC: 0.16 ms. At 120 Hz the picture starts after 0.28 ms, and the VSYNC may have been
+ * seen late */
+#define LOW_SPAN  80u
 static __xdata uint8_t low_next;          /* LOW_WAITS | setting that waits for video_low_apply() */
 __bit low_retime;  /* the latency setting changed the timing of a running <= 1080p stream */
 
@@ -1221,7 +1224,7 @@ void video_genlock_poll(void) {
         if (gl_age < GL_AGE_MAX) gl_age++;
     }
     /* Up to 1080p a new latency setting: in the input's blanking, see video_set_low_latency() */
-    if (low_next && !GL_BIG && !late && gl_dbg_state == 2u && (uint16_t)(gl_now - gl_t_in - LOW_FROM) < LOW_SPAN) {
+    if (low_next && !GL_BIG && !late && gl_dbg_state == 2u && (uint16_t)(gl_now - gl_t_in) < LOW_SPAN) {
         video_low_apply(low_next & 1u);
     }
     if (rd_state) rd_poll();
@@ -1237,7 +1240,7 @@ void video_genlock_poll(void) {
         if (rd_state == RD_PROBE_SLOW) gl_catch = 1u;   /* a probe ends PAR_LATE late: catch up at once */
         /* A hold goes on with match_cad (it is about the frame after the next) and after a switch to 30 fps (gl_first) */
         if (!(rd_state == RD_HELD && gl_first) && !(rd_state >= RD_HOLD && match_cad)) rd_restore();
-        if (low_next && (GL_BIG || gl_dbg_state != 2u)) {
+        if (low_next && (GL_BIG || gl_dbg_state != 2u || ((low_next += LOW_STEP) & LOW_LIMIT))) {
             /* First, and enough for one pass: serve USB before the next one */
             rd_restore();
             par_skip();
@@ -1333,9 +1336,10 @@ static void video_low_apply(uint8_t enabled) {
 
 /* With the genlock running the setting changes between two frames: in the middle of one, the FRC would start or stop
  * dropping input frames under the read. Over 1080p that is at the next output VSYNC. Up to 1080p it is in the input's
- * blanking (LOW_FROM), because in about half of the streams the FRC goes on writing in the other buffer at once: both
+ * blanking (LOW_SPAN), because in about half of the streams the FRC goes on writing in the other buffer at once: both
  * then held parts of two frames (1080p60, low -> tearfree: up to two damaged frames at every switch). The output is
- * between two pictures then, too, or in the bar above it. Such a stream still shows the picture before once more */
+ * between two pictures then, too, or in the bar above it. Such a stream still shows the picture before once more.
+ * A main loop that never comes by at the right time (a host that asks all the time) gets it at an output VSYNC */
 static void video_set_low_latency(uint8_t enabled) {
     enabled = enabled ? 1u : 0u;
     if (video_streaming) {
