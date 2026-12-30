@@ -592,11 +592,14 @@ void video_compute_matched_timing(void) {
     match_target_px = div_round(match_num, (uint16_t)(div + 1u));
 
     match_v        = match_in.h + 24u;          /* vde_start(20) + height + 4 front porch */
-    if (match_n && (low & (MATCH_SMALL | MATCH_SS)) == (MATCH_SMALL | MATCH_SS)) match_v += GL_ROOM;   /* not at High-Speed: see above */
+    /* At High-Speed only with low latency, which tears without the lock (720x480@60: all frames or none, by chance) */
+    if (match_n && (low & MATCH_SMALL) && (low & (MATCH_SS | MATCH_LOW))) match_v += GL_ROOM;
     /* A read over two input periods has to end before the next frame is written: that takes one period and
      * its picture, so the blanking has to be longer than half the input's. 120 Hz -> 1080p30 tore at line
-     * 1068 in 9 of 10 frames with 33 lines */
-    if (match_k > 1u && match_k != match_n) match_v = match_in.h + 10u + (match_in.h >> 4);
+     * 1068 in 9 of 10 frames with 33 lines. 120 Hz -> 1080p60, and 60 Hz -> 30 fps on USB 2.0, in every frame.
+     * Up to 320 lines the blanking above is as long */
+    if (match_in.h > 320u && (match_k > 1u ? match_k != match_n : (match_n == 2u && (low & MATCH_LOW))))
+        match_v = match_in.h + 10u + (match_in.h >> 4);
     if (low & MATCH_60) match_v = match_in.h + 45u;   /* lines as short as the write's */
     match_htot     = match_h_min;
     match_vtot     = match_v;
@@ -628,9 +631,7 @@ void video_compute_matched_timing(void) {
         if (!(match_v & 15u)) usb_hid_drain();
     }
     if (match_k > 1u) match_vtot *= match_k;
-    /* One buffer and a slow read of every n-th frame: the next one overtakes the read in any phase */
-    if (gl_dbg_small && match_n && match_vtot >= match_in.h + 24u + GL_ROOM
-        && (match_n == 1u || match_k > 1u || !frc_low_latency)) match_gl = 1u;
+    if (gl_dbg_small && match_n && match_vtot >= match_in.h + 24u + GL_ROOM) match_gl = 1u;
 }
 
 /*
@@ -656,9 +657,11 @@ static uint8_t match_locked(void) {
 
 /* The low-latency setting up to 1080p uses one buffer where that is faster than two: for a fraction of the input rate
  * and for match_cad, where the genlock picks the frames. In a free-running output that drops frames, it only tore
- * (30 fps from 50 Hz: 73 of 110 frames) */
+ * (30 fps from 50 Hz: 73 of 110 frames), and so did a slow read over three or more input periods (60 Hz -> 20 fps on
+ * USB 2.0: every frame) */
 uint8_t video_one_buffer(void) {
-    return (frc_low_latency && !match_locked() && (match_n || !match_frc_drop)) ? 1u : 0u;
+    if (!frc_low_latency || match_locked() || (match_n > 2u && match_k == 1u)) return 0u;
+    return (match_n || !match_frc_drop) ? 1u : 0u;
 }
 
 void video_apply_frc_drop(void) {
