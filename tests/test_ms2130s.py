@@ -33,7 +33,7 @@ class FirmwareTest(unittest.TestCase):
 
     def test_fixed_code(self):
         # The reset into the ROM (src/restart_rom.c): above 0x8000, where the header's length ends
-        reset = bytes.fromhex("75fa0075fe0180fe")
+        reset = bytes.fromhex("c2afe4f5d075810790000075fa0075fe0180fe")
         code = b"\x02\x00\x30".ljust(0xf800, b"\xff") + reset
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             image = pack_fw.pack_ms2130s(code)

@@ -54,7 +54,7 @@ SRCS := $(filter-out src/video.c src/video_clock.c src/video_want.c src/video_ti
 # That reset must be at an address where it was seen to work (src/restart_rom.c). The image has a fixed size, so this
 # makes it no longer, but the firmware must end below. `make verify` checks the bytes there.
 LDFLAGS += -Wl-bRSTROM=0xF800
-PACK_CHECK = --pin F800=75FA0075FE0180FE
+PACK_CHECK = --pin F800=C2AFE4F5D075810790000075FA0075FE0180FE
 else
 # Restart through the mask ROM's flash loader (src/reload.h), on both boards: two short pieces of code at
 # fixed addresses, which line up with the ROM's code. The image reaches up to the second one, so it is at least
