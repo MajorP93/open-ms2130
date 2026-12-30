@@ -131,14 +131,12 @@ static void test_leave(void) {
 }
 
 /* PLL1: 24 MHz / 3 x N / 3 with N = 2 x 0xD113 + 2 (0xD112 = 1), so MHz = 16 x (0xD113 + 1) / 3:
- * 0x2E = 250.7 MHz, 0x3B = 320.0 MHz, 0x39 = 309.3 MHz (2560x1440 at 60 fps). Moved one step (5.3 MHz) at a
- * time, with a wait after each, between any two of the three levels */
+ * 0x2E = 250.7 MHz, 0x3E = 336.0 MHz. Moved one step (5.3 MHz) at a time, with a wait after each */
 #define N_250 0x2Eu
-#define N_320 0x3Bu
-#define N_309 0x39u
+#define N_336 0x3Eu
 static void test_bus_clock(void) {
-    static const uint8_t n[3] = { N_250, N_320, N_309 };
-    static const uint8_t walk[] = { 0, 1, 1, 0, 2, 2, 1, 2, 0 };
+    static const uint8_t n[2] = { N_250, N_336 };
+    static const uint8_t walk[] = { 0, 1, 1, 0, 0, 1, 0 };
     unsigned i, steps = 0;
     uint8_t at = N_250;
     xreg[0xD113] = clock_was = N_250;                       /* as pll_start() leaves it */
@@ -150,9 +148,9 @@ static void test_bus_clock(void) {
         at = to;
         CHECK(xreg[0xD113] == to && clock_steps == steps && !clock_jumps);
     }
-    CHECK(steps == 13u + 13u + 11u + 2u + 2u + 11u);
+    CHECK(steps == 4u * 16u);
     /* the numbers themselves: 16 x (n + 1) / 3 MHz */
-    CHECK(16u * (N_250 + 1u) / 3u == 250u && 16u * (N_320 + 1u) / 3u == 320u && 16u * (N_309 + 1u) / 3u == 309u);
+    CHECK(16u * (N_250 + 1u) / 3u == 250u && 16u * (N_336 + 1u) / 3u == 336u);
 }
 
 /* The audio transfer starts at a 1 ms boundary after the event's microframe. The event may have waited: then the
