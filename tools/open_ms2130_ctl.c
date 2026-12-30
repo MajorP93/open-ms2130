@@ -49,6 +49,8 @@
 #define HID_GET_REPORT 0x01
 #define HID_SET_REPORT 0x09
 #define CTRL_TIMEOUT_MS 300
+#define CLAIM_WAIT_MS 2000     /* for the HID interface, if another program has it */
+#define CLAIM_STEP_MS 10
 #define FLASH_ADDR_END 0x1000000uL /* the 0xF7 op has a 24-bit address */
 #define FLASHREAD_MAX 0x100000uL   /* most for one flashread: 1 MB */
 #define OP_CONFIG 0xA2
@@ -575,7 +577,13 @@ static int open_device(const char *serial, int index, int list_only, int exclusi
         return -1;
     }
     libusb_set_auto_detach_kernel_driver(devh, 1);
+    /* Another program may hold it for one status, e.g. "watch": 0.6 s during a 2560x1440 stream at 60 fps, where the
+       card answers one request per frame */
     int r = libusb_claim_interface(devh, HID_IF);
+    for (int i = 0; r == LIBUSB_ERROR_BUSY && i < CLAIM_WAIT_MS / CLAIM_STEP_MS; i++) {
+        sleep_ms(CLAIM_STEP_MS);
+        r = libusb_claim_interface(devh, HID_IF);
+    }
     if (r < 0) {
         fprintf(stderr, "claim_interface(%d) failed: %s\n", HID_IF, libusb_strerror(r));
         libusb_close(devh);

@@ -13,6 +13,8 @@ void    hid_init(void);                 /* reads that ID, so before the host can
 void    hid_bus_reset(void);
 void    hid_report_received(void);      /* SET_REPORT: carries the command out */
 void    hid_send_report(void);          /* GET_REPORT: the last command's answer */
+extern __xdata uint8_t hid_cmd[];       /* the last command */
+#define HID_OP_FLASH_READ       0xF7u   /* from here on they are for the SPI flash */
 uint8_t hid_flash_request(void);        /* a vendor request (FLASH_REQ_*). 0 = stall it */
 void    hid_flash_page_received(void);
 extern __bit hid_reload_now;            /* 1 = the host has read the answer to HID_OP_RELOAD: time to go. A bit, because

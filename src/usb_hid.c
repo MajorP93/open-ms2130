@@ -5,6 +5,7 @@
 #include "board.h"
 #include "hid_cmd.h"
 #include "uvc.h"
+#include "video.h"
 #include "audio.h"
 #ifdef BOARD_MS2130S
 #include "watchdog.h"
@@ -140,7 +141,8 @@ enum {
     EP0_STATUS2_IN_WAIT,
     EP0_STATUS3_OUT_WAIT,
     EP0_STATUS3_IN_WAIT,
-    EP0_STATUS_ACTIVE
+    EP0_STATUS_ACTIVE,
+    EP0_HELD                /* a request waits for its turn (ep0_hold) */
 };
 
 enum {
@@ -546,6 +548,32 @@ static uint8_t ep0_class_request(void) {
     return 0u;
 }
 
+#ifndef BOARD_MS2130S
+/*
+ * 2560x1440 at 50 and 60 fps needs nearly all of USB 3.0, and a control request takes ~0.15 ms of it while sound is
+ * recorded. A program that reads the whole status sends ~60 in a row: the video lost ~10 ms, more than the 0.2 to 0.5
+ * a frame can make up for, so the picture stuttered at each of them (1440p60, 3 a second: 12 to 26 gaps in 5 s). So
+ * during such a stream they get their answer one by one, EP0_SPACING apart. The host just waits for the data stage.
+ * Only requests with one: without, the event that asks for the status stage could come in meanwhile. Not for the
+ * flash, where a whole image takes thousands of them. And not the picture and sound controls: those come one at a time,
+ * and Linux hands out no video frame while one waits (frames came up to 0.2 s late).
+ */
+#define EP0_SPACING 128u                     /* uframes: 16 ms, about one request per frame */
+static __xdata uint16_t ep0_last;            /* when the last one was answered */
+
+static uint8_t ep0_hold(void) {
+    uint16_t now;
+    if (!uvc_is_streaming() || !video_is_full_rate() || (ep0_setup[0] & USB_RT_TYPE_MASK) != USB_RT_TYPE_CLASS
+        || ep0_setup[4] != USB_IF_HID
+        || !ep0_setup[6]                     /* wLength: none has a multiple of 256 */
+        || hid_cmd[0] >= HID_OP_FLASH_READ) return 0u;
+    now = dwc3_uframe();
+    if (((now - ep0_last) & 0x3FFFu) < EP0_SPACING) return 1u;
+    ep0_last = now;
+    return 0u;
+}
+#endif
+
 static void ep0_handle_setup(void) {
     uint8_t type = ep0_setup[0] & USB_RT_TYPE_MASK;
 
@@ -702,6 +730,12 @@ static void handle_dwc3_event(uint32_t ev) {
             if (ep0_state == EP0_SETUP && ep == 0u) {
                 ep0_setup_armed = 0;
                 dwc3_mem_read_bytes(DWC3_DMA_EP0_SETUP, ep0_setup, 8u);
+#ifndef BOARD_MS2130S
+                if (ep0_hold()) {
+                    ep0_state = EP0_HELD;
+                    return;
+                }
+#endif
                 ep0_handle_setup();
             } else if (ep0_state == EP0_DATA_IN && ep == 1u) {
                 ep0_state = EP0_STATUS3_OUT_WAIT;
@@ -1001,6 +1035,7 @@ void usb_hid_poll(void) {
         handle_dwc3_event(ev);
         n = (evt_drained >= n) ? 0u : (uint8_t)(n - evt_drained);   /* the handler drained these */
     }
+    if (ep0_state == EP0_HELD && !ep0_hold()) ep0_handle_setup();
     /* HID_OP_RELOAD: the host has read the answer and that transfer's status stage is through */
     if (hid_reload_now && ep0_state == EP0_SETUP) {
         audio_stream_stop();

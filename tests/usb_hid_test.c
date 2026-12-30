@@ -622,7 +622,7 @@ static void test_reset_in_control(void) {
     static const struct { uint8_t state, armed, ends; } t[] = {
         { EP0_SETUP, 1, 0 }, { EP0_SETUP, 0, 0 }, { EP0_DATA_IN, 0, 1 }, { EP0_DATA_OUT, 0, 1 },
         { EP0_STATUS2_IN_WAIT, 0, 0 }, { EP0_STATUS3_OUT_WAIT, 0, 0 }, { EP0_STATUS3_IN_WAIT, 0, 0 },
-        { EP0_STATUS_ACTIVE, 0, 1 } };
+        { EP0_STATUS_ACTIVE, 0, 1 }, { EP0_HELD, 0, 0 } };
     unsigned i;
     for (i = 0; i < sizeof t / sizeof t[0]; i++) {
         start();
@@ -631,6 +631,45 @@ static void test_reset_in_control(void) {
         usb_hid_poll();
         CHECK(ep0_ends == t[i].ends && stalls == (t[i].state != EP0_SETUP) && ep0_state == EP0_SETUP && ep0_setup_armed);
     }
+}
+
+/* 2560x1440 at 50 and 60 fps: HID requests with a data stage are answered 16 ms apart, all others at once */
+static uint8_t full_rate;
+uint8_t video_is_full_rate(void) { return full_rate; }
+static uint16_t uframe;
+uint16_t dwc3_uframe(void) { return uframe; }
+static void request(uint8_t type, uint8_t req, uint8_t len) {
+    memset(ep0_setup, 0, sizeof ep0_setup);
+    ep0_setup[0] = type; ep0_setup[1] = req; ep0_setup[2] = 1; ep0_setup[3] = 3; ep0_setup[4] = USB_IF_HID; ep0_setup[6] = len;
+}
+static void test_spacing(void) {
+    const uint8_t set = USB_RT_TYPE_CLASS | 1u;     /* to the interface */
+    start();
+    hid_cmd[0] = 0xA1u;
+    full_rate = 1; uframe = 0x3FF0u; ep0_last = 0x3000u;
+    request(set, HID_REQ_SET_REPORT, 8);
+    CHECK(!ep0_hold() && ep0_last == 0x3FF0u);      /* the first one at once */
+    uframe = 0x0010u;                               /* 32 later: the time wraps */
+    CHECK(ep0_hold());
+    request(set, HID_REQ_SET_IDLE, 0);    CHECK(!ep0_hold());
+    request(1u, USB_REQ_GET_STATUS, 2);   CHECK(!ep0_hold());
+    request(set, HID_REQ_SET_REPORT, 8);
+    hid_cmd[0] = HID_OP_FLASH_READ; CHECK(!ep0_hold());
+    hid_cmd[0] = 0xA1u;                             CHECK(ep0_hold());
+    ep0_setup[4] = USB_IF_UVC_VC;                   CHECK(!ep0_hold());     /* picture controls: at once */
+    ep0_setup[4] = USB_IF_HID;
+    full_rate = 0; CHECK(!ep0_hold()); full_rate = 1;
+    streaming = 0; CHECK(!ep0_hold()); streaming = 1;
+    ep0_last = 0x3FF0u;
+    /* held: the poll answers it when its time has come */
+    ep0_state = EP0_HELD; ep0_setup_armed = 0; data_trbs = 0;
+    uframe = 0x006Fu; usb_hid_poll();     CHECK(ep0_state == EP0_HELD && !data_trbs);
+    uframe = 0x0070u; usb_hid_poll();     CHECK(ep0_state == EP0_DATA_OUT && data_trbs == 1u && ep0_last == 0x0070u);
+    /* or at once when the stream ends */
+    ep0_state = EP0_HELD; data_trbs = 0;
+    usb_hid_poll();                       CHECK(ep0_state == EP0_HELD);
+    streaming = 0; usb_hid_poll();        CHECK(ep0_state == EP0_DATA_OUT && data_trbs == 1u);
+    full_rate = 0;
 }
 
 int main(void) {
@@ -659,6 +698,7 @@ int main(void) {
     test_short_requests();
     test_video_ep_reset();
     test_reset_in_control();
-    printf("usb_hid event queue, blank, reload, status, settings keys, short data, video endpoint reset, bus reset: ok\n");
+    test_spacing();
+    printf("usb_hid event queue, blank, reload, status, settings keys, short data, video endpoint reset, bus reset, request spacing: ok\n");
     return 0;
 }

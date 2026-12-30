@@ -225,8 +225,9 @@ static void test_frc(void) {
     check_frc(60, 1920, 1080, 50, 1, 1, 0, 1);     check_frc(60, 1920, 1080, 50, 0, 0, 1, 1);
     /* free-running and slower than the input: two buffers with both */
     check_frc(50, 1920, 1080, 30, 0, 0, 1, 1);     check_frc(50, 1920, 1080, 30, 1, 0, 1, 1);
-    /* faster than the input, which is shown twice: with the bit the output stopped */
-    check_frc(60, 1280, 720, 120, 0, 0, 0, 1);     check_frc(60, 1280, 720, 120, 1, 1, 0, 1);
+    /* faster than the input, which is shown twice: with the bit the output stopped, and from one buffer every second
+     * frame was torn, because the read overtakes the write */
+    check_frc(60, 1280, 720, 120, 0, 0, 0, 1);     check_frc(60, 1280, 720, 120, 1, 0, 0, 1);
     /* over 1080p there is one buffer anyway, and never the bit */
     vid_dbg_frc_big = 1;
     REG_FRC_SYNC = 0x22; (void)fps(60, 2560, 1440, 30, 0, 0); video_apply_frc_drop(); CHECK(REG_FRC_SYNC == 0x20);
