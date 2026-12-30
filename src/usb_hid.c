@@ -554,8 +554,9 @@ static uint8_t ep0_class_request(void) {
  * recorded. A program that reads the whole status sends ~60 in a row: the video lost ~10 ms, more than the 0.2 to 0.5
  * a frame can make up for, so the picture stuttered at each of them (1440p60, 3 a second: 12 to 26 gaps in 5 s). So
  * during such a stream they get their answer one by one, EP0_SPACING apart. The host just waits for the data stage.
- * Only requests with one: without, the event that asks for the status stage could come in meanwhile. And not for
- * the flash, where a whole image takes thousands of them.
+ * Only requests with one: without, the event that asks for the status stage could come in meanwhile. Not for the
+ * flash, where a whole image takes thousands of them. And not the picture and sound controls: those come one at a time,
+ * and Linux hands out no video frame while one waits (frames came up to 0.2 s late).
  */
 #define EP0_SPACING 128u                     /* uframes: 16 ms, about one request per frame */
 static __xdata uint16_t ep0_last;            /* when the last one was answered */
@@ -563,7 +564,9 @@ static __xdata uint16_t ep0_last;            /* when the last one was answered *
 static uint8_t ep0_hold(void) {
     uint16_t now;
     if (!uvc_is_streaming() || !video_is_full_rate() || (ep0_setup[0] & USB_RT_TYPE_MASK) != USB_RT_TYPE_CLASS
-        || !ep0_setup[6] || hid_cmd[0] >= HID_OP_FLASH_READ) return 0u;     /* wLength: none has a multiple of 256 */
+        || ep0_setup[4] != USB_IF_HID
+        || !ep0_setup[6]                     /* wLength: none has a multiple of 256 */
+        || hid_cmd[0] >= HID_OP_FLASH_READ) return 0u;
     now = dwc3_uframe();
     if (((now - ep0_last) & 0x3FFFu) < EP0_SPACING) return 1u;
     ep0_last = now;

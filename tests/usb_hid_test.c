@@ -633,7 +633,7 @@ static void test_reset_in_control(void) {
     }
 }
 
-/* 2560x1440 at 50 and 60 fps: requests with a data stage are answered 16 ms apart, all others at once */
+/* 2560x1440 at 50 and 60 fps: HID requests with a data stage are answered 16 ms apart, all others at once */
 static uint8_t full_rate;
 uint8_t video_is_full_rate(void) { return full_rate; }
 static uint16_t uframe;
@@ -654,7 +654,10 @@ static void test_spacing(void) {
     request(set, HID_REQ_SET_IDLE, 0);    CHECK(!ep0_hold());
     request(1u, USB_REQ_GET_STATUS, 2);   CHECK(!ep0_hold());
     request(set, HID_REQ_SET_REPORT, 8);
-    hid_cmd[0] = HID_OP_FLASH_READ; CHECK(!ep0_hold()); hid_cmd[0] = 0xA1u;
+    hid_cmd[0] = HID_OP_FLASH_READ; CHECK(!ep0_hold());
+    hid_cmd[0] = 0xA1u;                             CHECK(ep0_hold());
+    ep0_setup[4] = USB_IF_UVC_VC;                   CHECK(!ep0_hold());     /* picture controls: at once */
+    ep0_setup[4] = USB_IF_HID;
     full_rate = 0; CHECK(!ep0_hold()); full_rate = 1;
     streaming = 0; CHECK(!ep0_hold()); streaming = 1;
     ep0_last = 0x3FF0u;
