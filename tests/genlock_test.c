@@ -677,6 +677,10 @@ static void test_latency_values(void) {
     CHECK(video_get_low_latency() == 0u && video_get_latency() == VID_LAT_TEARFREE);
     video_set_latency(VID_LAT_EXTREME);
     CHECK(!frc_applied && video_get_low_latency() == 1u && video_get_latency() == VID_LAT_EXTREME);
+    /* Without the genlock there is no VSYNC to wait for */
+    gl_dbg_state = 0; low_next = 0;
+    video_set_latency(VID_LAT_TEARFREE);
+    CHECK(frc_low_latency == 0u && frc_applied == 1u && !low_next);
     video_streaming = 0; gl_dbg_state = 0; low_next = 0;
 }
 
@@ -1403,17 +1407,27 @@ static void test_poll_search_frame(void) {
     par_reset();
 }
 
-/* The latency setting of a running stream: up to 1080p it is applied at once, and the ~10 Hz poll then works the
- * timing out again (low_retime). Over 1080p it waits for the next output VSYNC, which gets the nominal length,
- * and the genlock changes the read clock itself */
+/* The latency setting of a running stream waits: up to 1080p for the input's blanking, and the ~10 Hz poll then works the
+ * timing out again (low_retime). Over 1080p for the next output VSYNC, which gets the nominal length, and the genlock
+ * changes the read clock itself */
 static void test_latency_in_stream(void) {
     defaults(&M_1080P60); match_n = 1; in = &IN_1080P60; par_dbg_on = 0;
     stream_starts();
     low_retime = 0; frc_applied = 0;
+    (void)poll_to(20, 1, 0);
     video_set_latency(VID_LAT_TEARFREE);
-    CHECK(frc_low_latency == 0u && frc_applied == 1u && low_retime);
+    /* The input VSYNCs are at 10, 143.3 and 276.7. Not in the middle of an input frame, and not at an output VSYNC there */
+    CHECK(poll_to(60, 1, OUT_VSYNC));
+    (void)poll_to(143, 1, 0);
+    CHECK(frc_low_latency == 1u && !frc_applied && !low_retime && video_get_latency() == VID_LAT_TEARFREE);
+    (void)poll_to(145, 1, 0);
+    CHECK(frc_low_latency == 0u && frc_applied == 1u && low_retime && !low_next);
     low_retime = 0;
+    (void)poll_to(160, 1, 0);
     video_set_latency(VID_LAT_LOW);
+    (void)poll_to(278, 6, 0);                               /* a long pass: maybe too late, so the next one */
+    CHECK(frc_low_latency == 0u && frc_applied == 1u);
+    (void)poll_to(412, 1, 0);
     CHECK(frc_low_latency == 1u && frc_applied == 2u && low_retime);
     stream_stops();
     defaults_big(&M_1440P30_OF_60); in = &IN_1440P60; par_dbg_on = 0;
