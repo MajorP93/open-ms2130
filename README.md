@@ -305,7 +305,7 @@ If a write is interrupted, the card has no header page and starts the ROM loader
 - `src/genlock.c` — Output VSYNC locked to the input, first copy of 30 fps games, two-speed read, latency switch
 - `src/video_int.h` — What these five share
 - `src/video_common.c` / `.h` — What they share with the MS2130S driver `src/video_s.c`: test pattern and blank, JPEG tables
-- `src/video_s.c`, `src/flash_update.c` / `.h`, `src/restart.c` / `.h`, `src/watchdog.h` — MS2130S and MS2131S only: its video driver, trial boot and firmware update, restart and watchdog ([docs/MS2130S.md](docs/MS2130S.md))
+- `src/video_s.c`, `src/flash_update.c` / `.h`, `src/restart.c` / `.h`, `src/restart_rom.c`, `src/watchdog.h` — MS2130S and MS2131S only: its video driver, trial boot and firmware update, restart and watchdog ([docs/MS2130S.md](docs/MS2130S.md))
 - `src/hdmitx.c` / `.h`, `src/codec.c` / `.h` — MS2131 and MS2131S only: HDMI output with the monitor's EDID, audio codec of the 3.5 mm jacks
 - `src/nosig.c` / `.h` — Pre-rendered DWC3 SRAM **`NO SIGNAL`** / **`OUT OF RANGE`** screen (YUY2 rows and composed MJPEG) with animated live indicator & clean EOF handover to hardware DMA
 - `tools/nosig_jpeg.py` — Byte-exact reference model of the MJPEG `NO SIGNAL` encoder (`python3 tools/nosig_jpeg.py 1920 1080 0 out.jpg [1]`, `1` = OUT OF RANGE)
