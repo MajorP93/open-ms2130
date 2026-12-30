@@ -146,6 +146,12 @@ static int sim_sleep(const struct timespec *t, struct timespec *left) {
     if (t->tv_nsec < 0 || t->tv_nsec > 999999999L) { fprintf(stderr, "FAILED: a sleep that would not wait\n"); exit(1); }
     return 0;
 }
+/* Another program has the HID interface for the next claim_busy tries */
+static int claim_busy, claims;
+static int sim_claim(void) {
+    claims++;
+    return claim_busy && claim_busy-- ? LIBUSB_ERROR_BUSY : 0;
+}
 #define nanosleep sim_sleep
 #define libusb_control_transfer sim_transfer
 #define libusb_get_device_list sim_list
@@ -155,7 +161,7 @@ static int sim_sleep(const struct timespec *t, struct timespec *left) {
 #define libusb_close(h) (void)(h)
 #define libusb_get_string_descriptor_ascii sim_string
 #define libusb_set_auto_detach_kernel_driver(h, v) (void)(h)
-#define libusb_claim_interface(h, i) 0
+#define libusb_claim_interface(h, i) sim_claim()
 #define libusb_release_interface(h, i) (void)(h)
 #define libusb_get_bus_number(d) 1
 #define libusb_get_device_address(d) ((int)(intptr_t)(d))
@@ -304,6 +310,16 @@ static int printed(FILE *stream, const char *line, const char *text, int *code) 
 static int messages(const char *line, const char *text, int *code) { return printed(stderr, line, text, code); }
 /* The same for what a command prints as its result */
 static int output(const char *line, const char *text, int *code) { return printed(stdout, line, text, code); }
+
+/* "watch" has the HID interface for up to 0.6 s at a time. A command waits for it, but not for ever */
+static void test_busy_interface(void) {
+    int code;
+    claim_busy = 60;
+    CHECK(run("pillarbox off") == 0 && n_sent > 0 && !claim_busy);
+    claim_busy = 1000000; claims = 0;
+    CHECK(messages("pillarbox off", "claim_interface", &code) == 1 && code != 0 && n_sent == 0 && claims == 201);
+    claim_busy = 0;
+}
 
 /* A stick that cannot be opened is still one of several, and is reported once */
 static void test_locked_stick(void) {
@@ -791,6 +807,7 @@ int main(void) {
 
     test_several_sticks();
     test_locked_stick();
+    test_busy_interface();
     test_ms2131_manufacturer();
     test_list_error();
     test_one_list();

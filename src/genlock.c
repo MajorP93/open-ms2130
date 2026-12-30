@@ -20,7 +20,12 @@ static void video_low_apply(uint8_t enabled);
 
 static __xdata uint8_t gl_cnt;           /* output frames; the genlock redoes its slow math at 0, 64, ... */
 #define LOW_WAITS 0x80u
-static __xdata uint8_t low_next;          /* LOW_WAITS | setting that waits for the next output VSYNC */
+#define LOW_STEP  0x02u                      /* added per output frame that it waits, ... */
+#define LOW_LIMIT 0x20u                      /* ... until this bit is set, after 16 */
+/* Longest time after the input VSYNC: 0.16 ms. At 120 Hz the picture starts after 0.28 ms, and the VSYNC may have been
+ * seen late */
+#define LOW_SPAN  80u
+static __xdata uint8_t low_next;          /* LOW_WAITS | setting that waits for video_low_apply() */
 __bit low_retime;  /* the latency setting changed the timing of a running <= 1080p stream */
 
 /*
@@ -975,6 +980,7 @@ __xdata uint8_t  gl_dbg_slips;       /* frames given up, - 1 per 16 frames (~4 a
  * are seen after 0.4..0.6 ms, and ignoring those let the output fall behind. Early by that much is no harm */
 #define GL_LATE_60   6u
 #define GL_FAST      (match_in.low & MATCH_60)
+uint8_t video_is_full_rate(void) { return GL_FAST; }
 #define GL_EARLY     150                     /* 0.3 ms before the target, which is 0.5 behind the input frame */
 
 /*
@@ -1217,6 +1223,10 @@ void video_genlock_poll(void) {
         if (gl_no_avi < GL_AVI_MAX) gl_no_avi++;
         if (gl_age < GL_AGE_MAX) gl_age++;
     }
+    /* Up to 1080p a new latency setting: in the input's blanking, see video_set_low_latency() */
+    if (low_next && !GL_BIG && !late && gl_dbg_state == 2u && (uint16_t)(gl_now - gl_t_in) < LOW_SPAN) {
+        video_low_apply(low_next & 1u);
+    }
     if (rd_state) rd_poll();
     if (gl_due && !rd_state) {
         gl_due = 0u;
@@ -1230,7 +1240,7 @@ void video_genlock_poll(void) {
         if (rd_state == RD_PROBE_SLOW) gl_catch = 1u;   /* a probe ends PAR_LATE late: catch up at once */
         /* A hold goes on with match_cad (it is about the frame after the next) and after a switch to 30 fps (gl_first) */
         if (!(rd_state == RD_HELD && gl_first) && !(rd_state >= RD_HOLD && match_cad)) rd_restore();
-        if (low_next) {
+        if (low_next && (GL_BIG || gl_dbg_state != 2u || ((low_next += LOW_STEP) & LOW_LIMIT))) {
             /* First, and enough for one pass: serve USB before the next one */
             rd_restore();
             par_skip();
@@ -1324,15 +1334,21 @@ static void video_low_apply(uint8_t enabled) {
     if (!vid_dbg_frc_big) low_retime = 1u;   /* maybe another read speed or a cadence; done by the ~10 Hz poll */
 }
 
-/* With the genlock running (> 1080p) the setting changes at the next output VSYNC, between two
- * frames: in the middle of one, the FRC would start or stop dropping input frames under the read */
+/* With the genlock running the setting changes between two frames: in the middle of one, the FRC would start or stop
+ * dropping input frames under the read. Over 1080p that is at the next output VSYNC. Up to 1080p it is in the input's
+ * blanking (LOW_SPAN), because in about half of the streams the FRC goes on writing in the other buffer at once: both
+ * then held parts of two frames (1080p60, low -> tearfree: up to two damaged frames at every switch). The output is
+ * between two pictures then, too, or in the bar above it. Such a stream still shows the picture before once more.
+ * A main loop that never comes by at the right time (a host that asks all the time) gets it at an output VSYNC */
 static void video_set_low_latency(uint8_t enabled) {
     enabled = enabled ? 1u : 0u;
-    if (video_streaming && GL_BIG) {
-        uint8_t old = frc_low_latency;
-        frc_low_latency = enabled;           /* for this setting */
-        video_big_calc();
-        frc_low_latency = old;
+    if (video_streaming) {
+        if (GL_BIG) {
+            uint8_t old = frc_low_latency;
+            frc_low_latency = enabled;       /* for this setting */
+            video_big_calc();
+            frc_low_latency = old;
+        }
         if (gl_dbg_state) {
             low_next = LOW_WAITS | enabled;
             return;

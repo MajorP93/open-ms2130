@@ -656,12 +656,12 @@ static uint8_t match_locked(void) {
 }
 
 /* The low-latency setting up to 1080p uses one buffer where that is faster than two: for a fraction of the input rate
- * and for match_cad, where the genlock picks the frames. In a free-running output that drops frames, it only tore
- * (30 fps from 50 Hz: 73 of 110 frames), and so did a slow read over three or more input periods (60 Hz -> 20 fps on
- * USB 2.0: every frame) */
+ * and for match_cad, where the genlock picks the frames. In a free-running output (match_n = 0) it only tore: 30 fps
+ * from 50 Hz in 73 of 110 frames, and 720p120 from 60 Hz, which reads twice as fast as the input writes, in every
+ * second frame. So did a slow read over three or more input periods (60 Hz -> 20 fps on USB 2.0: every frame) */
 uint8_t video_one_buffer(void) {
     if (!frc_low_latency || match_locked() || (match_n > 2u && match_k == 1u)) return 0u;
-    return (match_n || !match_frc_drop) ? 1u : 0u;
+    return match_n ? 1u : 0u;
 }
 
 void video_apply_frc_drop(void) {
