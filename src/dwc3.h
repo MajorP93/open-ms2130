@@ -133,7 +133,7 @@ void     dwc3_ep_start_cfg(void);
 void     dwc3_ep_bulk_in_cfg(uint16_t mps, uint8_t max_burst);
 void     dwc3_ep_bulk_in_start(uint16_t buf_addr, uint16_t len);
 void     dwc3_ep_bulk_in_prepare_hw_ring(void);
-void     dwc3_bus_clock(uint8_t level);  /* USB core bus: 0 = 250 MHz, 1 = 320, 2 = 309 */
+void     dwc3_bus_clock(uint8_t level);  /* USB core bus: 0 = 250 MHz, 1 = 336 */
 void     dwc3_ep_bulk_in_kick_hw_ring(void);
 void     dwc3_ep_bulk_in_stop(void);
 void     dwc3_ep_bulk_in_clear_halt(void);
