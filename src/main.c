@@ -104,7 +104,7 @@ void main(void) {
     xinit_fixup();
 
 #ifdef BOARD_MS2130S
-    /* Until USB has worked for a while, the next power-up enters the ROM loader (flash_update.c).
+    /* Until a new image has had USB working for a while, the next power-up enters the ROM loader (flash_update.c).
      * USB first, then video, audio and HDMI input. */
     XREG(REG_AUD_PKT_CTRL) = AUD_PKT_STOP;   /* still running after a restart */
     XREG(REG_VID_PKT_CTRL) = VID_PKT_STOP;

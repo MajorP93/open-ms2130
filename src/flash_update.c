@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: MIT */
 #include "flash_update.h"
 #include "spi_flash.h"
+#include "restart.h"
 
 /*
  * MS2130S image in flash: 48-byte header, 96 KB code, header and code checksums (big endian).
- * The header magic decides whether the mask ROM may boot it. It is cleared at every boot and
- * written back when USB has proven to work, or when a whole new image with matching checksums
- * has been programmed.
+ * The header magic decides whether the mask ROM may boot it. It is written when a whole new image
+ * with matching checksums has been programmed. The image's first boot clears it, and writes it back
+ * with a mark (FLASH_MARK_AT) when USB has proven to work. An image with the mark is left alone.
  */
 #define LAST_PAGE    0x0180u     /* 0x18000: last 48 code bytes, then the checksums */
 #define ERASE_END    0x019000uL
@@ -25,22 +26,30 @@ static uint8_t magic_ok(const __xdata uint8_t *p) {
     return p[0] == FLASH_MAGIC0 && p[1] == FLASH_MAGIC1;
 }
 
+static uint8_t mark_ok(const __xdata uint8_t *p) {
+    return p[FLASH_MARK_AT] == FLASH_MARK0 && p[FLASH_MARK_AT + 1u] == FLASH_MARK1;
+}
+
 /*
- * Trial boot: the image runs from RAM, so clear its own header magic in flash before touching
+ * Trial boot of a new image: it runs from RAM, so clear its own header magic in flash before touching
  * USB. If USB never comes up, a replug finds no valid image and the ROM's USB loader (345f:0001)
  * takes over, without opening the case. Only write after reading the magic, and give up after two
  * failed writes: USB must come up even when the flash does not answer.
  *
- * After a restart (restart.c) a valid header stays: the program in RAM may no longer be the image
- * in flash, and then it could not write the header back. Nor is it needed, the next power-up has
- * its own trial. A header that this program had cleared before the restart is put back as usual.
+ * One with the mark has passed that, and a boot must not wear the flash. If it hangs before USB has
+ * worked in this run, the watchdog restarts it (RESTART_HUNG), and then its header is cleared as well.
+ *
+ * After any other restart (restart.c) a valid header stays: the program in RAM may no longer be the
+ * image in flash, and then it could not write the header back. A header that this program had cleared
+ * before the restart is put back as usual.
  */
-void flash_trial_clear_header(uint8_t restart) {
-    uint8_t seen = restart, failed = 0u;
+void flash_trial_clear_header(uint8_t why) {
+    uint8_t seen = why, failed = 0u;
     for (uint8_t n = 0; n < 8u; n++) {
-        spi_flash_read(0uL, trial_buf, 2u);
+        spi_flash_read(0uL, trial_buf, FLASH_MARK_AT + 2u);
         if (magic_ok(trial_buf)) {
-            if (restart || failed == 2u) return;
+            if (failed == 2u) return;
+            if (why != RESTART_HUNG && (why != RESTART_COLD || mark_ok(trial_buf))) return;
             seen = 1u;
             trial_buf[0] = 0u;
             trial_buf[1] = 0u;
@@ -57,7 +66,8 @@ void flash_trial_clear_header(uint8_t restart) {
 }
 
 /*
- * Once a host has kept the device configured for TRIAL_TICKS, make the image bootable again. The
+ * Once a host has kept the device configured for TRIAL_TICKS, USB works: note it for the watchdog's
+ * restart, and if this boot has cleared the header, make the image bootable again, with the mark. The
  * magic needs erased flash, so the first 4 KB are rewritten: the header as read back and the code
  * from RAM, after checking that flash holds the same. Between the erase and the magic, which goes
  * last, a power cut leads to the ROM loader as before. One page per main loop pass.
@@ -68,9 +78,11 @@ void flash_trial_clear_header(uint8_t restart) {
 #endif
 
 void flash_trial_tick(uint8_t configured) {
-    if (trial_dbg_state != TRIAL_WAIT) return;
+    if (trial_ticks >= TRIAL_TICKS) return;
     if (!configured) trial_ticks = 0u;
     else if (++trial_ticks >= TRIAL_TICKS) {
+        restart_usb_works();
+        if (trial_dbg_state != TRIAL_WAIT) return;
         trial_page = 0u;
         trial_dbg_state = TRIAL_CHECK;
     }
@@ -126,6 +138,8 @@ void flash_trial_poll(void) {
         if (spi_flash_erase_busy()) break;
         trial_hdr[0] = 0xFFu;
         trial_hdr[1] = 0xFFu;
+        trial_hdr[FLASH_MARK_AT] = FLASH_MARK0;
+        trial_hdr[FLASH_MARK_AT + 1u] = FLASH_MARK1;
         trial_page = 0u;
         trial_dbg_state = TRIAL_WRITE;
         break;
@@ -161,6 +175,7 @@ void flash_update_abort(void) {
  * takes: erase only the header's sector now, the others just before their first page. */
 void flash_update_begin(void) {
     trial_dbg_state = TRIAL_OFF;        /* the header is the new image's business now */
+    restart_usb_works();                /* and a hang of this program must not clear it */
     flash_update_next = NO_UPDATE;
     code_sum = 0u;
     flash_update_state = FLASH_UPDATE_FAILED;
@@ -204,6 +219,10 @@ void flash_update_page(uint32_t addr, __xdata uint8_t *buf, uint16_t len, uint8_
     if (page == 0u) {
         buf[0] = 0xFFu;
         buf[1] = 0xFFu;
+        if (mark_ok(buf)) {             /* a backup of a running card: a trial of its own again */
+            buf[FLASH_MARK_AT] = 0xFFu;
+            buf[FLASH_MARK_AT + 1u] = 0xFFu;
+        }
     } else if (((uint8_t)page & 0x0Fu) == 0u) {
         spi_flash_sector_erase(addr);
         if (spi_flash_error) return;
