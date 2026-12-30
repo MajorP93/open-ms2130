@@ -611,9 +611,10 @@ static void ms2130s_usb_clock_init(void) {
  * PLL1: the clock of the USB core's bus and SRAM and of the 0xF120 packetizer (not of the USB link: that has
  * its own). Fout = 24 MHz / 3 x N / 3 with N - 1 = 0xD113 << 1 | 0xD112: stock N = 94 = 250.7 MHz.
  * The packetizer moves 1.527 B per clock, so this is what limits a video stream: 383 MB/s at 250.7 MHz, 429 at
- * 283, 452 at 309, and from 320 MHz on the 458 MB/s that the USB link takes. An AMD host (B550) needs more for 2560x1440
- * at 60 fps: with USB audio as well a frame took 16.9 ms at 320 and 325 MHz, more than the 16.68 it has, and 16.6
- * from 331 on. So 336, one step above.
+ * 283, 452 at 309, and from 320 MHz on the 458 MB/s that the USB link takes. One PC (AMD B550, Windows 11) needs more
+ * for 2560x1440 at 60 fps: with USB audio as well a frame took 16.9 ms at 320 and 325 MHz, more than the 16.68 it
+ * has, and 16.6 from 331 on. So 336, one step above. No fix for every AMD host: a B650E board on Linux takes ~17.4 ms
+ * with USB audio, at 309 to 336 MHz.
  */
 #define PLL1_N_LOW   0x01u               /* 0xD112 */
 #define PLL1_N_250   0x2Eu               /* 0xD113 */

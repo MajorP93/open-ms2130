@@ -119,7 +119,7 @@ Measured in all three modes (Intel iGPU source on the same PC, MS2130, YUY2, med
 
 **Fast USB bus clock (off by default).** Without it, no more than 382 MB/s get out of the stick, less than USB 3.0 can take (~458 MB/s), so reading a `2560×1440` frame takes longer than the source needs to send it. The limit is the clock of the USB core's bus inside the chip, normally 250 MHz. `open-ms2130-ctl fast-usb on` runs it at 336 MHz, an overclock of 34 %, and the frame is read at 447 MB/s, about as fast as it comes in: **17.0 ms** instead of 20.7 with `fast-sdram on`, and 24.8 instead of 26.6 without it. The source alone needs 16.2 ms of that to send the frame. It works from the next stream start, needs no replug, and `--save` keeps it. The USB link itself isn't overclocked. A USB port or hub that can't take 447 MB/s gets a slower read after a second or two, down to the times without `fast-usb`.
 
-The USB bus always boots at 250 MHz. It switches to 336 MHz only for a `2560×1440` YUY2 stream: at 60 fps always, otherwise if it was started with `low` and `fast-usb on`, or with `extreme`. So far it has been tested on one MS2130 stick, which still worked at 517 MHz.
+The USB bus always boots at 250 MHz. It switches to 336 MHz only for a `2560×1440` YUY2 stream: at 60 fps always, otherwise if it was started with `low` and `fast-usb on`, or with `extreme`. So far 336 MHz has been tested on one MS2130 stick, which still worked at 517 MHz, and on two MS2131 cards.
 
 **To disable both overclocks**, close the capture app first. If USB stopped responding, unplug and reconnect the stick. Run these commands before reopening the stream. **`extreme` overrides both individual switches**, so leave that mode even if the switches already say `off`.
 
