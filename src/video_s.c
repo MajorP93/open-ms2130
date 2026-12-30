@@ -237,24 +237,20 @@ static const __code regop_t processing_table[] = {
     REG_END
 };
 
-/* 0xFCB9 bit 0 puts the pattern generator in place of the picture, 0xFCBA bits 4:0 select what it shows:
- * the MS2130's 0xF6E9 and 0xF6EA with the same codes (0 to 4 = black, blue, green, red, white). A blank goes
- * before a test pattern (video_common.c), and both before the black of video_blank(). */
-static __xdata uint8_t pic_hidden;          /* video_blank() */
-
 static void input_format(void);
 
+/* 0xFCB9 bit 0 puts the pattern generator in place of the picture, 0xFCBA bits 4:0 select what it shows:
+ * the MS2130's 0xF6E9 and 0xF6EA with the same codes (0 to 4 = black, blue, green, red, white).
+ * video_pattern_code() says which one */
 static void pic_apply(void) {
     uint8_t code = video_pattern_code();
-    if (code) {
-        code--;
-    } else if (!pic_hidden) {
+    if (!code) {
         clr8(0xFCB9u, 0x01u);
         input_format();
         return;
     }
     input_format();                 /* the generator makes YCbCr: no rgb_exact() for it */
-    mod8(0xFCBAu, 0x1Fu, code);
+    mod8(0xFCBAu, 0x1Fu, code - 1u);
     set8(0xFCB9u, 0x01u);
 }
 
@@ -850,8 +846,7 @@ static void pipeline_start(const __code vmode_t *m, uint8_t fps) {
     set8(0xF500u, 0x01u);
     if (buffered) buffer_run(base, 1u);
     wait_ms(40u);                           /* black until the buffer holds a picture */
-    pic_hidden = 0u;
-    pic_apply();
+    video_blank(0u);
 }
 
 static uint8_t full_scale(uint8_t v, uint8_t k) {
@@ -863,7 +858,7 @@ static uint8_t full_scale(uint8_t v, uint8_t k) {
  * would come out as 16..235) and with nothing for the picture controls and the pattern generator to do */
 static uint8_t rgb_exact(void) {
     return (out_fmt == VID_FMT_RGB24 && vid_dbg_mode == PIPE_DIRECT && in_encoding == IN_RGB && in_rgb_full
-            && !pic_hidden && !video_pattern_code()
+            && !video_pattern_code()
             && !pic_brightness && pic_contrast == 128u && pic_saturation == 128u && !pic_hue) ? 1u : 0u;
 }
 
@@ -1033,10 +1028,6 @@ uint8_t video_check_input(uint16_t out_w, uint16_t out_h, uint32_t frame_interva
     return in_state;
 }
 
-void video_blank(uint8_t on) {
-    pic_hidden = on;
-    if (video_streaming) pic_apply();
-}
 uint8_t  video_is_live(void)         { return video_streaming; }
 uint8_t  video_get_input_state(void) { return hdmirx_is_locked() ? in_state : VID_IN_NO_SIGNAL; }
 uint16_t video_get_mem_w(void)       { return mem_w - h_extra; }

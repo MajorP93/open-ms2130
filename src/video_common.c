@@ -6,14 +6,17 @@
 #include "video.h"
 #include "video_common.h"
 
-/* Neither is saved. A blank goes before a test pattern */
+/* None of them is saved. A blank goes before a test pattern, and both before the black of video_blank() */
 static __xdata uint8_t pattern;             /* 0 = off, else the generator's code + 1 */
 static __xdata uint8_t blank_colour;        /* 0 = off, 1 black, 2 white, 3 red, 4 green, 5 blue */
+static __xdata uint8_t pic_hidden;          /* video_blank() */
 
 uint8_t video_pattern_code(void) {
     /* The generator has black, blue, green, red and white as codes 0 to 4 */
     static const __code uint8_t blank_code[5] = { 0u + 1u, 4u + 1u, 3u + 1u, 2u + 1u, 1u + 1u };
-    return blank_colour ? blank_code[blank_colour - 1u] : pattern;
+    if (blank_colour) return blank_code[blank_colour - 1u];
+    if (!pattern && pic_hidden) return 0u + 1u;
+    return pattern;
 }
 
 void video_set_pattern(uint8_t v) {
@@ -27,6 +30,12 @@ uint8_t video_get_pattern(void) {
 
 void video_set_blank(uint8_t colour) {
     blank_colour = (colour > 5u) ? 1u : colour;
+    video_pattern_update();
+}
+
+/* Black instead of the picture while the input changes (hdmirx_watch) */
+void video_blank(uint8_t on) {
+    pic_hidden = on;
     video_pattern_update();
 }
 

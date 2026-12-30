@@ -12,6 +12,7 @@
 #define video_watchdog_poll watchdog_of_video_c
 #define video_stats_poll    stats_of_video_c
 #include "../src/video.c"
+#include "../src/video_common.c"
 #undef video_watchdog_poll
 #undef video_stats_poll
 uint8_t vid_dbg_pwr_gated;                     /* 0: the pipeline runs */
@@ -20,8 +21,6 @@ void video_stats_poll(void) {}
 
 static void put32(uint16_t a, uint32_t v) { int i; for (i = 0; i < 4; i++) xreg[a + i] = (uint8_t)(v >> (8 * i)); }
 /* The neighbours */
-static uint8_t blank_or_pattern;               /* what the user chose: 0 = nothing, else code + 1 */
-uint8_t video_pattern_code(void) { return blank_or_pattern; }
 static uint16_t uframe;
 uint16_t dwc3_uframe(void) { return uframe; }
 void usb_hid_poll(void) {}
@@ -56,7 +55,7 @@ static void steady(void) {
     hdmi_watch_left = WATCH_TRIES; hdmi_dbg_no_frames = 0u; hdmi_dbg_bad_size = 0u; hdmi_unlock_cnt = 0u;
     xreg[HDMI_SETUP_CTRL + 3u] = 0x0Fu; hdmi_lock_clk = 25344u; hdmi_last_band = hdmirx_clk_band(25344u); hdmi_ilace = 0u;
     xreg[REG_IN_ACTIVE_PX_H] = 7u;
-    video_streaming = 1; blank_or_pattern = 0u; resized = changed = 0;
+    video_streaming = 1; pattern = blank_colour = 0u; resized = changed = 0;
     video_blank(0u);
 }
 /* Every part of the watch, twice: the reason it found, 0 = none */
@@ -126,9 +125,11 @@ static void test_pattern_order(void) {
     steady();
     CHECK(xreg[REG_PAT_EN] == 0u);
     video_blank(1u); CHECK(is_black());
-    blank_or_pattern = 4u; video_pattern_update(); CHECK(xreg[REG_PAT_EN] == 1u && xreg[REG_PAT_SEL] == 3u);
+    video_set_pattern(4u); CHECK(xreg[REG_PAT_EN] == 1u && xreg[REG_PAT_SEL] == 3u);
     video_blank(0u); CHECK(xreg[REG_PAT_EN] == 1u && xreg[REG_PAT_SEL] == 3u);
-    video_blank(1u); blank_or_pattern = 0u; video_pattern_update(); CHECK(is_black());
+    video_set_blank(2u); CHECK(xreg[REG_PAT_EN] == 1u && xreg[REG_PAT_SEL] == 4u);                       /* white */
+    video_blank(1u); CHECK(xreg[REG_PAT_SEL] == 4u); video_set_blank(0u); CHECK(xreg[REG_PAT_SEL] == 3u);
+    video_set_pattern(0u); CHECK(is_black());
     hdmi_locked = 0u; video_pattern_update(); CHECK(xreg[REG_PAT_EN] == 1u && xreg[REG_PAT_SEL] == 1u);  /* no signal */
 }
 
