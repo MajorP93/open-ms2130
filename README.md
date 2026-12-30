@@ -220,17 +220,19 @@ sudo dnf install sdcc python3
 ```
 Fedora installs the SDCC programs with an `sdcc-` prefix, so check with `sdcc-sdcc --version` and name them for every `make` there: `make SDCC=sdcc-sdcc SDAS=sdcc-sdas8051`. (Adding `/usr/libexec/sdcc` to `PATH` instead does not work: the compiler then cannot find its preprocessor.)
 
-**Debian 12 and Ubuntu 24.04** only have SDCC 4.2.0, which is too old. Install the ready-made [SDCC release](https://sourceforge.net/projects/sdcc/files/) into your home directory instead (x86-64 PCs):
+**Debian 12 and Ubuntu 24.04** only have SDCC 4.2.0, which is too old. Let `tools/get_sdcc.sh` fetch the [SDCC release](https://sourceforge.net/projects/sdcc/files/) that our releases are built with (x86-64 PCs, 280 MB unpacked):
 ```bash
 sudo apt install bzip2 curl make python3
-curl -fL -o /tmp/sdcc.tar.bz2 https://downloads.sourceforge.net/project/sdcc/sdcc-linux-amd64/4.6.0/sdcc-4.6.0-amd64-unknown-linux2.5.tar.bz2
-echo 'f6b929c62ed3082a26087885e0f1f9bf41878602ef1f57e40b11b4a01bf4f366  /tmp/sdcc.tar.bz2' | sha256sum -c &&
-  mkdir -p ~/.local/opt && tar -xjf /tmp/sdcc.tar.bz2 -C ~/.local/opt
-echo 'export PATH="$HOME/.local/opt/sdcc-4.6.0/bin:$PATH"' >> ~/.bashrc
-source ~/.bashrc
-sdcc --version   # 4.6.0
+tools/get_sdcc.sh
 ```
-An SDCC from `apt` can stay installed: this one is found first. The same works on other x86-64 Linux systems with an SDCC that is too old.
+It checks the download's SHA-256 and unpacks it into `toolchain/` in this repository, and `make` uses it from there. Your system, your shell's settings and an SDCC from `apt` stay as they are; delete `toolchain/` to undo it. Run `make clean` once if you have already built with another SDCC. This works on other x86-64 Linux systems too.
+
+**Any other Linux system with an SDCC that is too old**, such as Debian 12 on ARM, can build in a Debian 13 container:
+```bash
+printf 'FROM debian:13\nRUN apt-get update && apt-get install -y --no-install-recommends git make python3 sdcc sdcc-libraries\n' | docker build -t open-ms213x-build -
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src open-ms213x-build make
+```
+The first line is only needed once. The container only builds the firmware: build the tools and flash outside of it.
 
 ## Build & Flash
 ```bash

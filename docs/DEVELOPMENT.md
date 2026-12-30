@@ -49,7 +49,7 @@ make BOARD=ms2131s test-boot
 make ctl-win flash-tool-win WIN_CC="x86_64-w64-mingw32-gcc -Werror"     # needs mingw-w64
 ```
 
-CI builds all four boards in two parallel jobs, one per compiler. The compatibility job uses SDCC 4.5.0, the oldest supported version, and the release job 4.6.0. Both are upstream archives, verified by checksum. Run the firmware commands above with each version on `PATH` to reproduce both reports. The **Firmware and host tests** check requires both jobs to pass.
+CI builds all four boards in two parallel jobs, one per compiler. The compatibility job uses SDCC 4.5.0, the oldest supported version, and the release job 4.6.0. Both are upstream archives, which `tools/get_sdcc.sh` downloads and verifies by checksum. To reproduce both reports, run `tools/get_sdcc.sh 4.5.0` and `tools/get_sdcc.sh 4.6.0`, and the firmware commands above with `SDCC_DIR=toolchain/sdcc-4.5.0` and `SDCC_DIR=toolchain/sdcc-4.6.0` added to every `make` (and a `make clean` in between). The **Firmware and host tests** check requires both jobs to pass.
 
 Each passing run keeps its builds for 30 days as downloads on the run's summary page, including runs for pull requests. `open-ms2130-firmware` holds the SDCC 4.6.0 firmware for all four boards, `open_ms2130.bin`, `open_ms2131.bin`, `open_ms2130s.bin` and `open_ms2131s.bin`, with `SHA256SUMS`. `open-ms2130-ctl.exe` and `open-ms2130-flash.exe` are the Windows control and flash tools from the compatibility job. GitHub asks you to sign in before downloading.
 
@@ -136,7 +136,7 @@ make ctl-win flash-tool-win WIN_CC="x86_64-w64-mingw32-gcc -Werror"     # after 
 ```
 CI runs the same commands, the Windows builds included, so without mingw-w64 at hand wait for its result. `make flash-test` runs the Windows flash tool's code against a simulated Windows. The control tool's Windows test, `make ctl-win-test`, needs Wine and is not part of CI: run it after changes to the Windows part of `open-ms2130-ctl` or `tools/host_common.h`, or say in the pull request that it did not run.
 
-1. All four boards build with **both** SDCC 4.6.0 and 4.5.0. 4.5.0 needs more flash, and the two place variables in internal RAM differently, so a change can link with one and not with the other. Without 4.5.0 at hand, let CI check it and wait for the result.
+1. All four boards build with **both** SDCC 4.6.0 and 4.5.0. 4.5.0 needs more flash, and the two place variables in internal RAM differently, so a change can link with one and not with the other. `tools/get_sdcc.sh` gets either version on x86-64 Linux; otherwise let CI check it and wait for the result.
 2. New behaviour has a test in `tests/` (start it with `#include "test_common.h"`), and a fixed bug has one that failed before, where the simulations reach it.
 3. A refactoring changes no behaviour. A bug found on the way gets a commit of its own.
 4. The code size of each board before and after is in the pull request, from the same SDCC version.

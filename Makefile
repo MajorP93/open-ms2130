@@ -2,6 +2,12 @@
 SDCC ?= sdcc
 SDAS ?= sdas8051
 PYTHON ?= python3
+# An SDCC from tools/get_sdcc.sh goes first, with its assembler and simulator. `make SDCC_DIR=` uses the one from PATH.
+SDCC_DIR ?= $(wildcard toolchain/sdcc-4.6.0)
+ifneq ($(SDCC_DIR),)
+$(if $(wildcard $(SDCC_DIR)/bin/sdcc),,$(error No bin/sdcc in SDCC_DIR=$(SDCC_DIR)))
+export PATH := $(abspath $(SDCC_DIR))/bin:$(PATH)
+endif
 # The flasher for `make flash`; add its options here, e.g. FLASH_ARGS='-s SERIAL'
 FLASH_ARGS ?=
 
