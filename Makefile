@@ -49,8 +49,12 @@ ifdef S_TEMPLATE
 ifeq ($(BOARD),ms2131s)
 SRCS += src/hdmitx.c src/codec.c
 endif
-# Its own video driver instead of these. It enters its ROM loader with a reset (src/restart.c), so no reload.c
-SRCS := $(filter-out src/video.c src/video_clock.c src/video_want.c src/video_timing.c src/genlock.c,$(SRCS)) src/video_s.c src/flash_update.c src/restart.c
+# Its own video driver instead of these. It enters its ROM loader with a reset (src/restart_rom.c), so no reload.c
+SRCS := $(filter-out src/video.c src/video_clock.c src/video_want.c src/video_timing.c src/genlock.c,$(SRCS)) src/video_s.c src/flash_update.c src/restart.c src/restart_rom.c
+# That reset must be at an address where it was seen to work (src/restart_rom.c). The image has a fixed size, so this
+# makes it no longer, but the firmware must end below. `make verify` checks the bytes there.
+LDFLAGS += -Wl-bRSTROM=0xF800
+PACK_CHECK = --pin F800=75FA0075FE0180FE
 else
 # Restart through the mask ROM's flash loader (src/reload.h), on both boards: two short pieces of code at
 # fixed addresses, which line up with the ROM's code. The image reaches up to the second one, so it is at least

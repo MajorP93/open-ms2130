@@ -31,6 +31,17 @@ class FirmwareTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pack_fw.pack_ms2130s(bytes(0xfc01))
 
+    def test_fixed_code(self):
+        # The reset into the ROM (src/restart_rom.c): above 0x8000, where the header's length ends
+        reset = bytes.fromhex("75fa0075fe0180fe")
+        code = b"\x02\x00\x30".ljust(0xf800, b"\xff") + reset
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            image = pack_fw.pack_ms2130s(code)
+            self.assertTrue(pack_fw.verify_layout(image, [(0xf800, reset)], ms2130s=True))
+            self.assertFalse(pack_fw.verify_layout(image, [(0xf801, reset)], ms2130s=True))
+            moved = pack_fw.pack_ms2130s(code[:0xcd46] + reset)
+            self.assertFalse(pack_fw.verify_layout(moved, [(0xf800, reset)], ms2130s=True))
+
     def test_own_header(self):
         # Two stock images: apart from the build date, and the length on the other boards, all headers are the same
         for date in "1419080d", "14190b05":
