@@ -78,11 +78,12 @@ typedef struct {
 extern __xdata uvc_state_t uvc_state;
 
 void    uvc_init(void);
-void    uvc_fill_probe(__xdata uint8_t *buf, uint8_t req_code, uint8_t is_commit);
-void    uvc_apply_probe(__xdata uint8_t *buf, uint8_t is_commit);
-uint8_t uvc_pu_get(uint8_t cs, uint8_t req_code, __xdata uint8_t *buf);
+extern __xdata uint8_t uvc_ctrl_buf[UVC_PROBE_LEN];     /* the data of a control request, in and out */
+void    uvc_fill_probe(uint8_t req_code, uint8_t is_commit);
+void    uvc_apply_probe(uint8_t is_commit);
+uint8_t uvc_pu_get(uint8_t cs, uint8_t req_code);   /* returns the number of bytes, 0 = unknown */
 uint8_t uvc_pu_known(uint8_t cs);  /* 1 = a control selector uvc_pu_set() takes */
-void    uvc_pu_set(uint8_t cs, const __xdata uint8_t *buf);
+void    uvc_pu_set(uint8_t cs);
 void    uvc_stream_start(void);
 void uvc_stream_stop(void);
 void uvc_stream_on_xfer_complete(void);

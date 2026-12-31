@@ -709,10 +709,16 @@ static void jpeg_put(uint16_t reg, uint8_t v) {
     for (n = 40u; n; n--) { __asm nop __endasm; }
 }
 
+/* The same for one register after the other, from jpeg_at on */
+static __xdata uint16_t jpeg_at;
+static void jpeg_next(uint8_t v) {
+    jpeg_put(jpeg_at++, v);
+}
+
 /* Once per start, before the pipeline runs: done again on a running bridge, as stock does,
  * the SOF0 marker had a height or width of 0. */
 static void jpeg_configure(uint16_t w, uint16_t h) {
-    uint16_t reg = 0xFE04u, count;
+    uint16_t count;
     uint16_t rows = h >> 3;
     uint16_t cols = w >> 4;                  /* 256 at 4096 */
     uint8_t rem = (uint8_t)cols & 7u, i;
@@ -720,40 +726,44 @@ static void jpeg_configure(uint16_t w, uint16_t h) {
     jpeg_put(0xFE20, 0x02u);
     jpeg_put(0xFE20, 0u);
     jpeg_put(0xFE20, 0x01u);                 /* 7:6 = 0: eight engines */
-    for (i = 0u; i < 4u; i++) jpeg_put(0xFE00u + i, 0u);
+    jpeg_at = 0xFE00u;
+    for (i = 0u; i < 4u; i++) jpeg_next(0u);
     cols >>= 3;
     for (i = 0u; i < JPEG_ENGINES; i++) {
         count = rows * (cols + (i < rem ? 1u : 0u)) - 1u;
-        jpeg_put(reg, (uint8_t)(h >> 8));
-        jpeg_put(reg + 1u, (uint8_t)h);
-        jpeg_put(reg + 2u, 0x01u);
-        jpeg_put(reg + 3u, 0xE6u);           /* the MS2130's 0xE2 + restart markers */
-        jpeg_put(reg + 4u, 0u);
-        jpeg_put(reg + 5u, 0u);
-        jpeg_put(reg + 6u, (uint8_t)(count >> 8));
-        jpeg_put(reg + 7u, (uint8_t)count);
-        reg = i ? reg + 8u : 0xFE30u;
+        jpeg_next((uint8_t)(h >> 8));
+        jpeg_next((uint8_t)h);
+        jpeg_next(0x01u);
+        jpeg_next(0xE6u);           /* the MS2130's 0xE2 + restart markers */
+        jpeg_next(0u);
+        jpeg_next(0u);
+        jpeg_next((uint8_t)(count >> 8));
+        jpeg_next((uint8_t)count);
+        if (!i) jpeg_at = 0xFE30u;
         usb_hid_drain();
     }
-    jpeg_put(0xFE0C, (uint8_t)(w >> 8));
-    jpeg_put(0xFE0D, (uint8_t)w);
+    jpeg_at = 0xFE0Cu;
+    jpeg_next((uint8_t)(w >> 8));
+    jpeg_next((uint8_t)w);
     for (i = 0u; i < 18u; i++) {
         static const __code uint8_t comp[18] = {  /* 4:2:2 */
             0, 0, 0, 0, 0x21, 0x10, 0, 0, 0x11, 0x07, 0, 0, 0x11, 0x07, 0, 0, 0, 1
         };
-        jpeg_put(0xFE0Eu + i, comp[i]);
+        jpeg_next(comp[i]);
     }
     jpeg_put(0xFE26, 0u);
     for (i = 0u; i < 128u; i++) {
         jpeg_put(0xFE27, video_jpeg_quant(i));
         if ((i & 15u) == 0u) usb_hid_drain();
     }
-    jpeg_put(0xFE21u, (uint8_t)w);        /* low byte first here */
-    jpeg_put(0xFE22u, (uint8_t)(w >> 8));
-    jpeg_put(0xFE23u, (uint8_t)h);
-    jpeg_put(0xFE24u, (uint8_t)(h >> 8));
-    for (i = 0u; i < 3u; i++) jpeg_put(0xFE00u + i, 0u);
-    jpeg_put(0xFE03, 0x01u);
+    jpeg_at = 0xFE21u;
+    jpeg_next((uint8_t)w);        /* low byte first here */
+    jpeg_next((uint8_t)(w >> 8));
+    jpeg_next((uint8_t)h);
+    jpeg_next((uint8_t)(h >> 8));
+    jpeg_at = 0xFE00u;
+    for (i = 0u; i < 3u; i++) jpeg_next(0u);
+    jpeg_next(0x01u);
 }
 
 /* PIPE_FIT: the output runs line-locked to the input. Output lines and the delay between the two

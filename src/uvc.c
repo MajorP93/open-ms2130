@@ -551,31 +551,32 @@ static void uvc_resolve(__xdata uvc_state_t *m) {
     m->frame_interval = uvc_snap_interval(m->frame_interval);
 }
 
+/* The data of a UVC or UAC control request. One buffer, which everything here works on directly: through a pointer it took
+ * 150 B more */
+__xdata uint8_t uvc_ctrl_buf[UVC_PROBE_LEN];
 /* bFormatIndex (1 = YUY2, 2 = MJPEG, MS2130S also 3 = NV12, 4 = RGB24), bFrameIndex and dwFrameInterval of a probe / commit block */
-#define PROBE_MODE(buf) ((__xdata uvc_state_t *)((buf) + 2))
+#define PROBE_MODE ((__xdata uvc_state_t *)(uvc_ctrl_buf + 2))
 
-void uvc_fill_probe(__xdata uint8_t *buf, uint8_t req_code, uint8_t is_commit) {
-    __xdata uvc_state_t *m = PROBE_MODE(buf);
+void uvc_fill_probe(uint8_t req_code, uint8_t is_commit) {
+    for (uint8_t i = 0; i < UVC_PROBE_LEN; i++) uvc_ctrl_buf[i] = 0u;
 
-    for (uint8_t i = 0; i < UVC_PROBE_LEN; i++) buf[i] = 0u;
+    if (req_code != UVC_GET_DEF) uvc_copy(PROBE_MODE, is_commit ? &uvc_state : &uvc_probe);     /* else 0: the default */
+    uvc_resolve(PROBE_MODE);
+    if (req_code == UVC_GET_MIN) PROBE_MODE->frame_interval = iv_lo;
+    else if (req_code == UVC_GET_MAX) PROBE_MODE->frame_interval = iv_hi;
 
-    if (req_code != UVC_GET_DEF) uvc_copy(m, is_commit ? &uvc_state : &uvc_probe);     /* else 0: the default */
-    uvc_resolve(m);
-    if (req_code == UVC_GET_MIN) m->frame_interval = iv_lo;
-    else if (req_code == UVC_GET_MAX) m->frame_interval = iv_hi;
-
-    buf[0] = 0x01; /* bmHint = dwFrameInterval */
-    LE32(buf + 18) = fr_bytes(m->format_index);
-    LE32(buf + 22) = uvc_max_payload();
+    uvc_ctrl_buf[0] = 0x01; /* bmHint = dwFrameInterval */
+    LE32(uvc_ctrl_buf + 18) = fr_bytes(PROBE_MODE->format_index);
+    LE32(uvc_ctrl_buf + 22) = uvc_max_payload();
 #ifndef BOARD_MS2130S
-    LE32(buf + 26) = video_header_clock(fr_w, m->frame_interval, m->format_index != 1u); /* UVC 1.1: dwClockFrequency */
+    /* UVC 1.1: dwClockFrequency */
+    LE32(uvc_ctrl_buf + 26) = video_header_clock(fr_w, PROBE_MODE->frame_interval, PROBE_MODE->format_index != 1u);
 #endif
 }
 
-void uvc_apply_probe(__xdata uint8_t *buf, uint8_t is_commit) {
-    __xdata uvc_state_t *m = PROBE_MODE(buf);
-    uvc_resolve(m);
-    uvc_copy(is_commit ? &uvc_state : &uvc_probe, m);
+void uvc_apply_probe(uint8_t is_commit) {
+    uvc_resolve(PROBE_MODE);
+    uvc_copy(is_commit ? &uvc_state : &uvc_probe, PROBE_MODE);
 }
 
 /* --- UVC 1.10 Processing Unit (Unit ID 3: Brightness, Contrast, Hue, Saturation) --- */
@@ -584,14 +585,14 @@ uint8_t uvc_pu_known(uint8_t cs) {
     return pu_find(cs) < PU_NUM;
 }
 
-uint8_t uvc_pu_get(uint8_t cs, uint8_t req_code, __xdata uint8_t *buf) {
+uint8_t uvc_pu_get(uint8_t cs, uint8_t req_code) {
     uint8_t i = pu_find(cs);
     uint8_t v, hi = 0u;
 
     if (i >= PU_NUM) return 0u;
     switch (req_code) {
         case UVC_GET_INFO:
-            buf[0] = 0x03u; /* GET + SET supported */
+            uvc_ctrl_buf[0] = 0x03u; /* GET + SET supported */
             return 1u;
         case UVC_GET_CUR:
             v = pu_val[i];
@@ -615,14 +616,14 @@ uint8_t uvc_pu_get(uint8_t cs, uint8_t req_code, __xdata uint8_t *buf) {
         default:
             return 0u;
     }
-    buf[0] = v;
-    buf[1] = hi;
+    uvc_ctrl_buf[0] = v;
+    uvc_ctrl_buf[1] = hi;
     return 2u;
 }
 
-void uvc_pu_set(uint8_t cs, const __xdata uint8_t *buf) {
+void uvc_pu_set(uint8_t cs) {
     uint8_t i = pu_find(cs);
-    uint8_t v = buf[0], hi = buf[1];
+    uint8_t v = uvc_ctrl_buf[0], hi = uvc_ctrl_buf[1];
 
     if (i == PU_PILLARBOX) {
         uvc_set_pillarbox(v | hi);
