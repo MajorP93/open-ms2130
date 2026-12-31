@@ -5,6 +5,8 @@
 #include "audio.h"
 #include "ms2130_regs.h"
 #include "settings.h"
+#include "handover.h"
+#include "video.h"
 #ifdef BOARD_MS2130S
 #include "restart.h"
 #endif
@@ -169,6 +171,16 @@ static __xdata uint16_t cmd_polls;
 
 /* Send a command to an endpoint. No command here uses its parameter 2 */
 void dwc3_ep_cmd(uint8_t ep, uint32_t cmd, uint32_t p0, uint32_t p1) {
+#ifndef BOARD_MS2130S
+    /* One at a time: handover_isr() sends some too */
+    static __bit handover;
+    handover = ET1;
+    ET1 = 0;
+    if (handover) {
+        for (cmd_polls = 100u; cmd_polls; cmd_polls--)
+            if ((dwc3_reg_read(DWC3_DEPCMD(DWC3_EP_BULK_IN_PHYS)) & DWC3_DEPCMD_CMDACT) == 0uL) break;
+    }
+#endif
     dwc3_reg_write(DWC3_DEPCMDPAR2(ep), 0uL);
     dwc3_reg_write(DWC3_DEPCMDPAR1(ep), p1);
     dwc3_reg_write(DWC3_DEPCMDPAR0(ep), p0);
@@ -179,6 +191,9 @@ void dwc3_ep_cmd(uint8_t ep, uint32_t cmd, uint32_t p0, uint32_t p1) {
          * was observed never to clear, blocking the main loop (USB/EP0/HID) for
          * ~1 s per stop. Callers must not issue another command to this EP until
          * EPCMDCMPLT (or the audio watchdog's ending timeout). */
+#ifndef BOARD_MS2130S
+        ET1 = handover;
+#endif
         return;
     }
 #ifdef BOARD_MS2130S
@@ -201,6 +216,9 @@ void dwc3_ep_cmd(uint8_t ep, uint32_t cmd, uint32_t p0, uint32_t p1) {
         dwc3_dbg_max_ep = ep;
         dwc3_dbg_max_cmd = (uint8_t)(cmd & 0xFFu);
     }
+#ifndef BOARD_MS2130S
+    ET1 = handover;
+#endif
 }
 
 static __xdata uint32_t cfg_p0;
@@ -404,6 +422,7 @@ void dwc3_ep_bulk_in_on_xfer_complete(void) {
 }
 
 void dwc3_ep_bulk_in_stop(void) {
+    handover_stop();
     ep_stop(&bulk, DWC3_EP_BULK_IN_PHYS);
 }
 
@@ -447,6 +466,9 @@ void dwc3_ep_bulk_in_kick_hw_ring(void) {
     /* At BUF0, which the packetizer fills first too */
     ep_start(&bulk, DWC3_EP_BULK_IN_PHYS, 0u, DWC3_DMA_BULK_TRB);
     bulk.active = 1u;
+#ifndef BOARD_MS2130S
+    if (video_is_fast_fill()) handover_start(bulk.rsc);
+#endif
 }
 
 void dwc3_ep_isoch_in_prepare_hw_ring(void) {

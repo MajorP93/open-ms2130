@@ -309,6 +309,7 @@ If a write is interrupted, the card has no header page and starts the ROM loader
 - `src/cpu_clock.c` — The 8051's clock on the MS2130: 48 MHz from the first video stream on
 - `src/spi_flash.c` / `.h` — Hardware SPI NOR flash controller (`SFR 0xC7`–`0xCA`, `P2.2`)
 - `src/dwc3.c` / `.h` — Synopsys DWC3 USB 3.0/2.0 core driver & async `DEPENDXFER` state machine
+- `src/handover.c` / `.h` — Hands the video buffers to the USB core before they are full, at 2560×1440 at 60 fps
 - `src/usb_hid.c` / `.h` — USB 3.0/2.0 enumeration, EP0 control engine, event dispatcher
 - `src/hid_cmd.c` / `.h` — The commands of the HID interface: telemetry, settings, EDID, registers, flash
 - `src/uvc.c` / `.h` — UVC 1.10 / UAC 1.0 descriptors, `VS_PROBE`/`VS_COMMIT`, live ↔ no-signal switching

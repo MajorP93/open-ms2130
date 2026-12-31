@@ -2,6 +2,7 @@
 /* Host test for the video endpoint's event enables, the start of the audio transfer, the end of a control transfer and
  * the USB bus clock in src/dwc3.c: a simulated core that notes every endpoint command with its parameters, in order */
 #define TEST_REG_ARRAY
+#define TEST_SFRS
 #include "test_common.h"
 
 #define DWC3_TEST
@@ -47,6 +48,11 @@ void delay_10us(uint8_t n) {                   /* dwc3_bus_clock() waits after e
 }
 void pll_start(uint16_t base, uint8_t bit, uint8_t gate, const uint8_t *cfg) { (void)base; (void)bit; (void)gate; (void)cfg; }
 uint8_t settings_get(uint8_t field) { (void)field; return 0xFF; }
+static uint8_t fast_fill, handovers, handover_rsc;     /* 2560x1440 at 60 fps?; is the early handover on? */
+uint8_t video_is_fast_fill(void) { return fast_fill; }
+void handover_start(uint8_t rsc) { handovers = 1; handover_rsc = rsc; }
+void handover_stop(void) { handovers = 0; }
+void handover_isr(void) {}
 
 #include "../src/dwc3.c"
 
@@ -201,7 +207,33 @@ static void test_ep0_end(void) {
     ends_ep0(1);
 }
 
+/* The early handover runs only where the packetizer is fast enough, with the resource index of the transfer, and ends before it */
+static void test_handover(void) {
+    dwc3_ep_bulk_in_cfg(1024u, 15u);
+    fast_fill = 0; handovers = 0;
+    dwc3_ep_bulk_in_kick_hw_ring();
+    CHECK(!handovers);
+    dwc3_ep_bulk_in_stop();
+    dwc3_ep_bulk_in_on_cmd_complete();
+    fast_fill = 1;
+    dwc3_ep_bulk_in_kick_hw_ring();
+    CHECK(handovers && handover_rsc == 5u);
+    dwc3_ep_bulk_in_stop();
+    CHECK(!handovers);
+    dwc3_ep_bulk_in_on_cmd_complete();
+    /* its interrupt is off during a command and back on after it */
+    ET1 = 1;
+    dwc3_ep_cmd0(0u, DWC3_DEPCMD_SETSTALL);
+    CHECK(ET1);
+    ET1 = 0;
+    dwc3_ep_cmd0(0u, DWC3_DEPCMD_SETSTALL);
+    CHECK(!ET1);
+    fast_fill = 0;
+}
+
 int main(void) {
+    test_handover();
+    n_cmds = 0;
     test_ep0_end();
     test_video_endpoint_events();
     test_leave();

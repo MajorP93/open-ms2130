@@ -74,6 +74,7 @@ uint8_t video_get_low_latency(void);
 #define VID_LAT_EXTREME  2u
 void    video_set_latency(uint8_t mode);
 uint8_t video_is_full_rate(void);       /* 2560x1440 at 50 or 60 fps, which needs nearly all of USB 3.0 (not on the S boards) */
+uint8_t video_is_fast_fill(void);       /* ... at 60 fps: the packetizer is faster than USB (handover.c) */
 uint8_t video_get_latency(void);
 /* First-copy search with the low-latency setting, for YUY2 at half the input rate (default on) */
 void    video_set_first_copy(uint8_t enabled);
