@@ -79,8 +79,10 @@ __bit hid_reload_now;
  * 19: HID_OP_RELOAD; page 4 d4 b2 = this build can restart through the ROM's flash loader (hosts test the bit)
  * 20: fast USB bus clock (HID_CFG_FAST_USB; page 9 d4), HID_CFG_LOW_LATENCY = 2 (page 4 d3 b1)
  * 21: 2560x1440 at 60 fps: 273 MHz SDRAM clock (page 9 d3 b2..0 = 4), 309 MHz USB bus clock (d4 = 2)
- * 22: HID_CFG_PILLARBOX = 2 native (MS2130/MS2131), page 18 (where the picture is in the UVC frame) */
-#define HID_STATUS_PROTO_VER    22u
+ * 22: HID_CFG_PILLARBOX = 2 native (MS2130/MS2131), page 18 (where the picture is in the UVC frame)
+ * 23: the fast USB bus clock was 336 MHz, for 2560x1440 at 60 fps too (page 9 d4 = 1, no 2)
+ * 24: page 9 d4 as in 20 to 22 again: 1 = 320 MHz, 2 = 309 */
+#define HID_STATUS_PROTO_VER    24u
 #define HID_STATUS_NUM_PAGES    19u
 #define HID_BUILD_RELOAD        0x04u  /* page 4 d4 b2 */
 

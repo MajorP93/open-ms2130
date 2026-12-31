@@ -316,7 +316,7 @@ Both report framings are accepted. libusb clients send and read the 8 data bytes
 
 | `0xA4` | Set+Get | *open-ms213x restart through the ROM's flash loader (protocol ≥ 19; on the MS2130S through a reset, see [MS2130S.md](MS2130S.md#start-a-new-image-without-a-replug)):* `A4 <go> 'L' 'D'` → `[A4, go, result]`. `go` = 0 only checks, `go` = 1 with `result` 0 starts it: the firmware leaves once the host has read this answer, the ROM loads the image in the flash again, and the card re-enumerates with the new firmware about half a second later (or as `534d:2130` when the ROM does not accept the image). Any other SET_REPORT before the answer is read calls it off. `result`: `0` ok, `1` not in this build (reserved: MS2130 and MS2131 builds have the op and never answer it), `2` not `'L' 'D'` or `go` > 1, `3` the flash does not start with `3C C3`, `4` the image in the flash has no hand-over catch (its code is shorter than `0xF6EB`, or CODE `0xF6E3`–`0xF6EA` is not `90 FF FF 74 01 F0 80 FE`): reloading it would hang the card, `5` `0xFF10` is not 2 (MS2130S: the flash header is not written back yet after a start, ask again). Hosts test status page 4 `d4` b2 before they send it. See [DEVELOPMENT.md](DEVELOPMENT.md#restart-through-the-roms-flash-loader) |
 
-`0xA1` status pages (read by `tools/open_ms2130_ctl.c`, protocol version 22):
+`0xA1` status pages (read by `tools/open_ms2130_ctl.c`, protocol version 24):
 
 | Page | Contents |
 | :--- | :--- |
@@ -335,7 +335,7 @@ Both report framings are accepted. libusb clients send and read the 8 data bytes
 | `11` build | `d0..3` first 8 hex digits of the git commit as a LE u32 (`6bff1cea` → `EA 1C FF 6B`), `d4..5` git commit count. `tools/gen_version.py` writes the same values to `build/fw_version.h`, which `ms2130_reg vidstat <build>` compares against — *protocol ≥ 4* |
 | `7` mjpeg | `d0..2` last sampled encoded frame size, `d3..5` mean of the last ~1 s of 10 Hz samples (bytes, 24-bit; `0` unless the live hardware MJPEG path is streaming) — *protocol ≥ 2* |
 | `8` out timing | `d0` live `0xF006` divider, `d1..2` htot, `d3..4` vtot, `d5` b0 = hardware path live; output fps = 480 MHz / (div + 1) / (htot × vtot) — *protocol ≥ 2* |
-| `9` mjpeg peak | `d0..2` largest sampled frame size in the last ~1 s window — *protocol ≥ 2*. `d3` SDRAM clock now (b2..0: `0` 180, `1` 210, `2` 282 MHz, `3` unknown: PLL2 didn't lock, `4` 273 MHz with protocol ≥ 21), b6 = this boot tested the chip for 282 MHz, b7 = it passed — *protocol ≥ 16*. `d4` = 1 while the USB bus clock is at 320 MHz, 0 = 250 — *protocol ≥ 20*, 2 = 309 — *protocol ≥ 21* |
+| `9` mjpeg peak | `d0..2` largest sampled frame size in the last ~1 s window — *protocol ≥ 2*. `d3` SDRAM clock now (b2..0: `0` 180, `1` 210, `2` 282 MHz, `3` unknown: PLL2 didn't lock, `4` 273 MHz with protocol ≥ 21), b6 = this boot tested the chip for 282 MHz, b7 = it passed — *protocol ≥ 16*. `d4` = 1 while the USB bus clock is at 320 MHz (336 with protocol 23), 0 = 250 — *protocol ≥ 20*, 2 = 309 — *protocol ≥ 21, not 23* |
 | `5`/`6`/`10` uid | SPI flash 128-bit Unique ID bytes `0..5` / `6..11` / `12..15` (`d0..3`); also the USB iSerial as 32 hex chars. Before protocol 3 the UID was 64-bit and page 6 carried only bytes `6..7` |
 
 ## MS2130S audio path (`src/audio.c`)

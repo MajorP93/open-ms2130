@@ -80,7 +80,8 @@
 #define SAVED_UNSET 0xFF
 
 static const char *const sdram_mhz[8] = { "180", "210", "282", "?", "273", "?", "?", "?" };   /* ?: PLL2 not locked */
-static const char *const usb_mhz[4] = { "250", "320", "309", "?" };
+static const char *const usb_mhz[2][4] = { { "250", "320", "309", "?" }, { "250", "336", "?", "?" } };   /* [1]: protocol 23 */
+#define USB_MHZ(s) usb_mhz[(s)->proto == 23][(s)->usb_fast & 3u]
 
 /* status_t.flags */
 #define ST_LOCKED     0x01
@@ -128,7 +129,7 @@ typedef struct {
     /* protocol >= 2 */
     uint32_t jpeg_last, jpeg_avg, jpeg_peak;
     uint8_t sdram_clock;      /* protocol >= 16: b2..0 = 180/210/282 MHz/unknown/273 (>= 21), b6 = tested for 282 at boot, b7 = passed */
-    uint8_t usb_fast;         /* protocol >= 20: USB bus clock now: 0 = 250 MHz, 1 = 320, 2 = 309 (>= 21) */
+    uint8_t usb_fast;         /* protocol >= 20: USB bus clock now: 0 = 250 MHz, 1 = 320 (23: 336), 2 = 309 (>= 21, not 23) */
     uint8_t pclk_div, hw_live;
     uint16_t htot, vtot;
     /* protocol >= 4 */
@@ -1478,7 +1479,7 @@ static void print_status(const status_t *s) {
                                           : "not tested for 282 MHz (fast-sdram off at boot)");
     }
     if (s->proto >= 20 && !is_s_pid(dev_pid))
-        printf("USB bus    : %s MHz\n", usb_mhz[s->usb_fast & 3u]);
+        printf("USB bus    : %s MHz\n", USB_MHZ(s));
     if (s->proto >= 6)
         printf("EDID       : %s%s%s\n", edid_src_name(s->edid_flags & 3),
                (s->edid_flags & EDID_SAVED) ? ", custom saved for boot" : "",
@@ -1554,7 +1555,7 @@ static void print_json(const status_t *s) {
                (s->sdram_clock & SDRAM_TESTED) ? "true" : "false",
                (s->sdram_clock & SDRAM_PASSED) ? "true" : "false");
     if (s->proto >= 20 && !is_s_pid(dev_pid))
-        printf("\"usb_bus_mhz\":%s,", s->usb_fast < 3u ? usb_mhz[s->usb_fast] : "null");
+        printf("\"usb_bus_mhz\":%s,", USB_MHZ(s)[0] == '?' ? "null" : USB_MHZ(s));
     if (s->proto >= 6)
         printf("\"edid\":{\"live\":\"%s\",\"saved\":%s,\"hpd_pulse\":%s},",
                (const char *[]){ "builtin", "uploaded", "saved", "monitor" }[s->edid_flags & 3],

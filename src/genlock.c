@@ -834,8 +834,8 @@ static uint32_t gl_out_lines(uint16_t n) {
 
 /* Most lines the next frame can lose. From cur_vtot every time: the latency setting changes it in a
  * running stream, and a vtot below the picture freezes the output (see above). So some lines stay after the picture. At
- * 2560x1440 with 60 fps only 2: the B550 PC (PLL1 in dwc3.c) with USB audio leaves 0.03 ms per frame with 4, and
- * 0.05 with 2. 1 gave 0.01 more, fewer lines nothing */
+ * 2560x1440 with 60 fps only 2: an AMD B550 PC with USB audio (336 MHz, no early handover) left 0.03 ms
+ * per frame with 4, and 0.05 with 2. 1 gave 0.01 more, fewer lines nothing */
 static int16_t gl_room(void) {
     return (int16_t)(cur_vtot - cur_out_h - vid_top - (GL_FAST ? 2u : 4u));
 }
