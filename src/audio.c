@@ -356,7 +356,6 @@ static void audio_clear(void) {
 }
 
 void audio_init(void) {
-
     run_table(audio_init_table);
 #ifdef BOARD_MS2130S
     XREG(0xD2A3) = (uint8_t)~audio_vol_gain[audio_vol_db];

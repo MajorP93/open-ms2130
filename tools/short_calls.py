@@ -11,12 +11,14 @@ a first link with the long ones, on the same .asm files, their listings and the 
 2. Every call and jump whose target is in the same page becomes the short one. That makes the code shorter and moves
    everything again, so the ones that no longer reach their target get the long one back, until all of them fit.
 
-Nothing else changes, and the code only runs in another place: check() compares it. The linker checks the pages ("2K Page
-relocation error"), so a mistake here stops the build.
+Nothing else changes: compare() makes sure that every function still has the same instructions. The linker checks the
+pages, except for a call in the last 2 B of one (see near()). So after the final link this runs once more, to compare
+where every short call and jump really goes with the address of its target. A mistake here stops the build.
 
     tools/short_calls.py --map build/long/open_ms2130.map --out build build/long/a.asm build/long/b.asm ...
+    tools/short_calls.py --check build/a.rst build/b.rst ...
 
-The files have to be in the order of the link.
+The .asm files have to be in the order of the link.
 """
 import argparse
 from collections import Counter, defaultdict
@@ -34,7 +36,7 @@ LONG = re.compile(r'(lcall|ljmp)\t(_\w+|\d+\$)$')
 class Unit:
     """A function, or a run that is shared"""
 
-    def __init__(self, name, module, area, lines):
+    def __init__(self, name, module, area, lines, private):
         self.name, self.module, self.area = name, module, area
         self.lines = lines                  # [line number, instruction, size]
         # What ends in a call or a jump that can be short: (line number, offset behind it, target, how many are before it).
@@ -48,12 +50,13 @@ class Unit:
                 self.labels[op[:-1]] = self.size, len(self.jumps)
             elif jump and i not in frozen:
                 self.jumps.append((i, self.size, jump[2], len(self.jumps)))
-        self.movable = name.startswith(PREFIX) and not any(module.owner(op) for _, op, _ in lines)
+        # Not one that uses a name which is private to any module: in another one it would be another variable, or none
+        self.movable = name.startswith(PREFIX) and private.isdisjoint(
+            name for _, op, _ in lines for name in re.findall(r'\b_\w+', op))
         self.falls_through = not NO_WAY_ON.match(lines[-1][1]) if lines else True
 
 
-def units_of(module):
-    area, name = None, None
+def units_of(module, private):
     names = {i: match[1] for i, (line, _) in enumerate(module.lines) if (match := re.match(r'(_\w+)::?$', op_of(line)))}
     areas = {i: op_of(line).split()[1] for i, (line, _) in enumerate(module.lines) if op_of(line).startswith('.area')}
     for function in functions(module):
@@ -63,25 +66,35 @@ def units_of(module):
         name = names[max(i for i in names if i < first)]
         area = areas[max(i for i in areas if i < first)]
         # .db: an entry of a jump table, 1 B each
-        yield Unit(name, module, area, [(i, op, 1 if op.startswith('.db') else module.lines[i][1]) for i, op in function])
+        yield Unit(name, module, area, [(i, op, 1 if op.startswith('.db') else module.lines[i][1]) for i, op in function],
+                   private)
 
 
 class Layout:
-    def __init__(self, units, base):
-        self.units, self.base = units, base
-        self.fixed = [u for u in units if not u.movable]
-        self.known = {u.name for u in units}
-        self.short = {u.name: set() for u in units}     # line numbers of the calls and jumps that are short
+    """All units, which are also the keys here: two modules can each have a static function of the same name"""
+
+    def __init__(self, modules, base):
+        private = set().union(*(module.local for module in modules))
+        self.units, self.base = [unit for module in modules for unit in units_of(module, private)], base
+        self.fixed = [u for u in self.units if not u.movable]
+        self.known = {(u.module.name if u.name in u.module.local else '', u.name): u for u in self.units}
+        if len(self.known) < len(self.units):
+            raise ValueError('Two functions with the same name in one module, or two global ones')
+        self.short = {u: set() for u in self.units}     # line numbers of the calls and jumps that are short
         # Where a shared run may go: in front of one of these, by number. Not between two that belong together
         self.slots = [n for n, u in enumerate(self.fixed)
                       if u.area == 'CSEG' and n and not self.fixed[n - 1].falls_through]
-        self.slot = {u.name: self.slots[-1] for u in units if u.movable}
+        self.slot = {u: self.slots[-1] for u in self.units if u.movable}
+
+    def find(self, u, target):
+        """The unit that u calls with this name, or None: a library function, which is behind everything else"""
+        return self.known.get((u.module.name, target)) or self.known.get(('', target))
 
     def order(self):
         waiting = defaultdict(list)
         for u in self.units:
             if u.movable:
-                waiting[self.slot[u.name]].append(u)
+                waiting[self.slot[u]].append(u)
         for n, u in enumerate(self.fixed):
             yield from waiting[n]
             yield u
@@ -92,22 +105,22 @@ class Layout:
         for u in self.order():
             count = [0]
             for i, *_ in u.jumps:
-                count.append(count[-1] + (i in self.short[u.name]))
-            self.at[u.name], self.before[u.name] = end[u.area], count
+                count.append(count[-1] + (i in self.short[u]))
+            self.at[u], self.before[u] = end[u.area], count
             end[u.area] += u.size - count[-1]
 
     def near(self, u):
         """The calls and jumps of u that reach their target when they are short"""
         found = set()
         for i, offset, target, n in u.jumps:
-            here = self.at[u.name] + offset - self.before[u.name][n] - (i in self.short[u.name])
+            here = self.at[u] + offset - self.before[u][n] - (i in self.short[u])
             if target in u.labels:
                 offset, n = u.labels[target]
-                there = self.at[u.name] + offset - self.before[u.name][n]
-            elif target in self.known:
-                there = self.at[target]
+                there = self.at[u] + offset - self.before[u][n]
+            elif self.find(u, target):
+                there = self.at[self.find(u, target)]
             else:
-                continue                    # a library function: behind everything else
+                continue
             # The chip takes the page of the next instruction, the linker that of the call itself. Where they differ,
             # the linker would let a wrong one through, so both have to be right
             if here >> PAGE == there >> PAGE == here - 2 >> PAGE:
@@ -118,22 +131,23 @@ class Layout:
         """Move each shared run into the page that most of its calls come from"""
         pages, calls = defaultdict(list), defaultdict(Counter)
         for n in self.slots:
-            pages[self.at[self.fixed[n].name] >> PAGE].append(n)
+            pages[self.at[self.fixed[n]] >> PAGE].append(n)
         for u in self.units:
             for _, offset, target, n in u.jumps:
-                if target in self.slot:
-                    calls[target][(self.at[u.name] + offset - self.before[u.name][n]) >> PAGE] += 1
-        for name in self.slot:
-            for page, _ in sorted(calls[name].items(), key=lambda item: (-item[1], item[0])):
+                called = self.find(u, target)
+                if called in self.slot:
+                    calls[called][(self.at[u] + offset - self.before[u][n]) >> PAGE] += 1
+        for u in self.slot:
+            for page, _ in sorted(calls[u].items(), key=lambda item: (-item[1], item[0])):
                 if page in pages:
-                    self.slot[name] = pages[page][len(pages[page]) // 2]
+                    self.slot[u] = pages[page][len(pages[page]) // 2]
                     break
 
     def solve(self):
         best = -1
         for _ in range(ROUNDS):
             self.place()
-            self.short = {u.name: self.near(u) for u in self.units}
+            self.short = {u: self.near(u) for u in self.units}
             count = sum(map(len, self.short.values()))
             if count > best:
                 best, keep = count, (dict(self.slot), self.short)
@@ -141,7 +155,7 @@ class Layout:
         self.slot, self.short = keep
         while True:                         # only ever takes some away, so it ends
             self.place()
-            fits = {u.name: self.short[u.name] & self.near(u) for u in self.units}
+            fits = {u: self.short[u] & self.near(u) for u in self.units}
             if fits == self.short:
                 return sum(map(len, fits.values()))
             self.short = fits
@@ -164,7 +178,7 @@ def write(layout, modules):
     gone = defaultdict(set)
     for u in layout.units:
         text = u.module.lines
-        for i in layout.short[u.name]:
+        for i in layout.short[u]:
             name, _, target = op_of(text[i][0]).partition('\t')
             text[i][0] = f'\t{SHORT[name]}\t{target}'
     for u in layout.units:
@@ -172,7 +186,7 @@ def write(layout, modules):
             continue
         # .globl name, name:, the instructions (as tools/outline.py wrote it)
         lines = range(u.lines[0][0] - 2, u.lines[-1][0] + 1)
-        front = layout.fixed[layout.slot[u.name]]
+        front = layout.fixed[layout.slot[u]]
         moved[front.module.name, front.name] += [u.module.lines[i][0] for i in lines]
         gone[u.module.name].update(lines)
     for module in modules:
@@ -188,7 +202,7 @@ def write(layout, modules):
         raise ValueError('Shared runs without a place: ' + ' '.join(name for _, name in moved))
 
 
-def check(before, after):
+def compare(before, after):
     """The same functions with the same instructions, wherever they are"""
     def functions_in(texts):
         found = {}
@@ -210,20 +224,55 @@ def check(before, after):
         raise ValueError('Shorter calls changed the code')
 
 
+def check_link(listings):
+    """The linked code, from the .rst files: does every short call and jump go where it should? Returns how many there are"""
+    label = re.compile(r'\s+([0-9A-F]{6})\s+\d+ (_\w+|\d+\$)::?(?:\s|$)')
+    short = re.compile(r'\s+([0-9A-F]{6}) ([0-9A-F]{2}) ([0-9A-F]{2})\s+\[ *\d+\]\s*\d+\s+(acall|ajmp)\s+(_\w+|\d+\$)')
+    names, own, found = {}, [], []          # global names; those of each module; (module, function, address, target, label)
+    for path in listings:
+        text, function = path.read_text(errors='replace'), ''
+        public = set(re.findall(r'\.globl\s+(_\w+)', text))
+        own.append({})
+        for line in text.splitlines():
+            if match := label.match(line):
+                address, name = int(match[1], 16), match[2]
+                if name[0] == '_':
+                    function = name
+                    (names if name in public else own[-1])[name] = address
+                else:
+                    own[-1][function, name] = address
+            elif match := short.match(line):
+                address, first, second = (int(part, 16) for part in match.groups()[:3])
+                goes_to = (address + 2 & -1 << PAGE) | first >> 5 << 8 | second     # from the page of the next instruction
+                found.append((own[-1], function, address, goes_to, match[5]))
+    for module, function, address, goes_to, target in found:
+        wanted = module.get((function, target) if target[0] != '_' else target, names.get(target))
+        if goes_to != wanted:
+            raise ValueError(f'The short call or jump at 0x{address:04X} in {function} goes to 0x{goes_to:04X}, '
+                             f'but {target} is at {wanted if wanted is None else f"0x{wanted:04X}"}')
+    return len(found)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('asm', nargs='+', type=Path)
-    parser.add_argument('--map', required=True, type=Path, help='of the link with the long calls')
-    parser.add_argument('--out', required=True, type=Path)
+    parser.add_argument('files', nargs='+', type=Path, help='.asm files, or .rst files for --check')
+    parser.add_argument('--map', type=Path, help='of the link with the long calls')
+    parser.add_argument('--out', type=Path)
+    parser.add_argument('--check', action='store_true', help='only check the final link')
     args = parser.parse_args()
-    modules = [Module(path) for path in args.asm]
+    if args.check:
+        print(f'short_calls.py: {check_link(args.files):,} short calls and jumps go to their targets')
+        return
+    if not args.map or not args.out:
+        parser.error('--map and --out, or --check')
+    modules = [Module(path) for path in args.files]
     before = [[line for line, _ in module.lines] for module in modules]
     areas = re.findall(r'^(\w+) +([0-9A-F]{8}) +[0-9A-F]{8} =', args.map.read_text(), re.M)
     base = {name: int(address, 16) for name, address in areas if name in CODE_AREAS}
-    layout = Layout([unit for module in modules for unit in units_of(module)], base)
+    layout = Layout(modules, base)
     count = layout.solve()
     texts = list(write(layout, modules))
-    check(before, [lines for _, lines in texts])
+    compare(before, [lines for _, lines in texts])
     for module, lines in texts:
         (args.out / f'{module.name}.asm').write_text('\n'.join(lines) + '\n')
     print(f'short_calls.py: {count:,} calls and jumps are short')

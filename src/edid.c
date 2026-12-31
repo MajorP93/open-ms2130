@@ -79,7 +79,6 @@ static void fix_checksums(void) {
 }
 
 const __xdata uint8_t *edid_init(void) {
-
     if (!store_ok() || !hdr_valid()) return NULL;
     spi_flash_read(EDID_FLASH_ADDR, edid_buf, EDID_LEN);
     if (edid_crc(0u) != LE16(&hdr[6]) || !buf_valid()) return NULL;

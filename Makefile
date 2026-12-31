@@ -167,6 +167,7 @@ $(B)/%.rel: $(B)/short.stamp
 
 $(B)/open_ms2130.ihx: $(RELS)
 	$(SDCC) $(LDFLAGS) $(RELS) -o $@
+	$(PYTHON) tools/short_calls.py --check $(RELS:.rel=.rst)
 
 $(B)/open_ms2130.bin: $(B)/open_ms2130.ihx tools/pack_fw.py
 ifdef S_TEMPLATE

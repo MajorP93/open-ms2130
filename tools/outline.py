@@ -34,7 +34,7 @@ streaming keep SDCC's inline code (--keep, from OUTLINE_KEEP in the Makefile): t
 (250 us) as late, and with those functions shortened, 2-4x as many events were late and
 the output tore 3 frames in a row about once per 2,000 frames.
 
-    tools/outline.py --out build --keep "func func ..." build/raw/a.asm build/raw/b.asm ...
+    tools/outline.py --out build/long --keep "func func ..." build/raw/a.asm build/raw/b.asm ...
 """
 import argparse
 from collections import Counter, defaultdict

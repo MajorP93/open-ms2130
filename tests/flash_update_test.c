@@ -306,7 +306,6 @@ static void test_faults(void) {
     }
 }
 
-/* Saved settings: kept over a restart, never outside their sector, also during the header rewrite */
 /* A replug: the start-up code clears the RAM, then settings_init() reads the flash */
 static void replug(void) {
     settings_dbg_state = SETTINGS_ST_DISABLED;
@@ -315,6 +314,7 @@ static void replug(void) {
     settings_init();
 }
 
+/* Saved settings: kept over a restart, never outside their sector, also during the header rewrite */
 static void test_settings(void) {
     boot(); memset(flash + IMAGE_LEN, 0xFF, FLASH_SIZE - IMAGE_LEN);
     replug(); settings_apply();
