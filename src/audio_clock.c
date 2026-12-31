@@ -208,99 +208,42 @@ static void aclk_count(uint32_t t) {
     aclk_adv += d;
 }
 
-/* A pair for aclk_write() */
-static __xdata uint8_t aclk_wr_ml, aclk_wr_n;
+/*
+ * The divider's registers, back to back. The time between two writes counts: M and N don't belong together then, and
+ * aclk_cost[] holds what that does to the clock. As volatile __data the values stay in internal RAM, and SDCC makes the
+ * same instructions of the writes whatever its version and flags. With the values in XDATA they came at half the speed, the
+ * phase was corrected 8 or 9 times in 50 s instead of 5 or 6, and the sound was disturbed for twice as long (MS2130).
+ *
+ * MS2131S: 0xF025 / 0xF026 are the clock of the I2S output (codec.c). The sound for it comes at the rate of the one
+ * above: with the two apart, samples are lost or repeated and the 3.5 mm output is distorted. In turns, so
+ * that both go through the same. 0xF086 and 0xF027 (M bits 9:8) keep what audio_init() wrote.
+ */
+static void aclk_write(uint8_t i) {
+    volatile __data uint8_t n = aclk_n[i], ml = (uint8_t)aclk_m[i];
 #ifndef BOARD_MS2131S
-static __xdata uint8_t aclk_wr_mh;          /* bits 9:8, the register's other bits are unused */
+    volatile __data uint8_t mh = (uint8_t)(aclk_m[i] >> 8);
 #endif
-static void aclk_write(void);
+    uint8_t ea = EA;
+
+    EA = 0;
+    XREG(0xF085) = ml;
+#ifdef BOARD_MS2131S
+    XREG(0xF026) = ml;
+    XREG(0xF084) = n;
+    XREG(0xF025) = n;
+#else
+    XREG(0xF086) = mh;                      /* M bits 9:8, bits 7:2 are unused */
+    XREG(0xF084) = n;
+#endif
+    EA = ea;
+}
 
 static void aclk_set(uint8_t i) {
     if (i == aclk_cur) return;
     aclk_count(aclk_now());
     if (i == aclk_cur + 1u) aclk_adv += aclk_cost[aclk_cur];
     aclk_cur = i;
-    aclk_wr_n = aclk_n[i];
-    aclk_wr_ml = (uint8_t)aclk_m[i];
-#ifndef BOARD_MS2131S
-    aclk_wr_mh = (uint8_t)(aclk_m[i] >> 8);
-#endif
-    aclk_write();
-}
-
-/*
- * The divider's registers, back to back. In assembly, because the time between two writes counts: M and N don't belong
- * together then, and aclk_cost[] holds what that does to the clock. In C it depended on where the compiler kept the
- * values: with them in XDATA, the writes came at half the speed, the phase was corrected 8 or 9 times in 50 s
- * instead of 5 or 6, and the sound was disturbed for twice as long (MS2130).
- * Below its caller, because SDCC doesn't know which registers a __naked function uses.
- * No comments between the instructions: SDCC 4.5.0's optimizer overlooked an "inc dptr" with one behind it, and N went to
- * the wrong register.
- *
- * MS2131S: 0xF025 / 0xF026 are the clock of the I2S output (codec.c). The sound for it comes at the rate of the one
- * above: with the two apart, samples are lost or repeated and the 3.5 mm output is distorted. In turns, so
- * that both go through the same. 0xF086 and 0xF027 (M bits 9:8) keep what audio_init() wrote.
- */
-static void aclk_write(void) __naked {
-#ifdef __SDCC
-    __asm
-        mov     dptr,#_aclk_wr_ml
-        movx    a,@dptr
-        mov     r5,a
-#ifndef BOARD_MS2131S
-        mov     dptr,#_aclk_wr_mh
-        movx    a,@dptr
-        mov     r6,a
-#endif
-        mov     dptr,#_aclk_wr_n
-        movx    a,@dptr
-        mov     r7,a
-        mov     c,_EA
-        clr     a
-        rlc     a
-        mov     r4,a
-        clr     _EA
-#ifdef BOARD_MS2131S
-        mov     a,r5
-        mov     dptr,#0xF085
-        movx    @dptr,a
-        mov     dptr,#0xF026
-        nop
-        movx    @dptr,a
-        mov     dptr,#0xF084
-        mov     a,r7
-        movx    @dptr,a
-        mov     dptr,#0xF025
-        nop
-        movx    @dptr,a
-#else
-        mov     dptr,#0xF085
-        mov     a,ar5
-        movx    @dptr,a
-        mov     dptr,#0xF086
-        mov     a,ar6
-        movx    @dptr,a
-        mov     dptr,#0xF084
-        mov     a,ar7
-        movx    @dptr,a
-#endif
-        mov     a,r4
-        jz      00001$
-        setb    _EA
-00001$:
-        ret
-    __endasm;
-#else
-    XREG(0xF085) = aclk_wr_ml;
-#ifdef BOARD_MS2131S
-    XREG(0xF026) = aclk_wr_ml;
-    XREG(0xF084) = aclk_wr_n;
-    XREG(0xF025) = aclk_wr_n;
-#else
-    XREG(0xF086) = aclk_wr_mh;
-    XREG(0xF084) = aclk_wr_n;
-#endif
-#endif
+    aclk_write(i);
 }
 
 /* Timer tick (0xF051..0xF054, raises the Timer0 interrupt) as the audio clock servo's crystal time base; set up like
