@@ -686,10 +686,14 @@ static void uvc_end_cut_frame(void) {
     dwc3_ep_bulk_in_start(DWC3_DMA_VID_BUF0, 0u);   /* ends a payload that was cut, or the header is taken for its last bytes */
 }
 
+void uvc_put_header(uint16_t buf, uint8_t flags) {
+    dwc3_mem_write32(buf, ((uint16_t)flags << 8) | UVC_HDR_LEN);
+    dwc3_mem_write32(buf + 4u, 0uL);
+    dwc3_mem_write32(buf + 8u, 0uL);
+}
+
 static void uvc_send_cut_header(void) {
-    dwc3_mem_write32(DWC3_DMA_VID_BUF0, (cut_frame_fid ? 0xC300u : 0xC200u) | UVC_HDR_LEN);
-    dwc3_mem_write32(DWC3_DMA_VID_BUF0 + 4u, 0uL);
-    dwc3_mem_write32(DWC3_DMA_VID_BUF0 + 8u, 0uL);
+    uvc_put_header(DWC3_DMA_VID_BUF0, UVC_HDR_EOH | UVC_HDR_ERR | UVC_HDR_EOF | (cut_frame_fid ? UVC_HDR_FID : 0u));
     cut_frame_sent = 1u;
     dwc3_ep_bulk_in_start(DWC3_DMA_VID_BUF0, UVC_HDR_LEN);
 }
@@ -702,7 +706,7 @@ static void uvc_switch_path(uint8_t audio) {
     cut_frame_sent = 0u;
     cut_frame_zlp = 0u;
     cut_frame_skip = audio ? 1u : 0u;
-    cut_frame_fid = ((uint8_t)((uint16_t)dwc3_mem_read32(DWC3_DMA_VID_BUF0) >> 8) & 1u) ? 1u : 0u;
+    cut_frame_fid = ((uint8_t)((uint16_t)dwc3_mem_read32(DWC3_DMA_VID_BUF0) >> 8) & UVC_HDR_FID) ? 1u : 0u;
     video_stream_stop();
     if (audio) audio_stream_stop();
     if (!dwc3_ep_bulk_in_is_ending()) uvc_end_cut_frame();
@@ -763,11 +767,7 @@ void uvc_stream_on_xfer_complete(void) {
 
 /* Re-check the input (size, rate, fit setting) against the committed mode and switch between
  * live video, OUT OF RANGE and NO SIGNAL at a clean boundary when the answer changed. */
-#ifdef BOARD_MS2130S
-static __xdata uint8_t aspect_recheck;
-#else
 static __xdata uint8_t input_recheck;
-#endif
 
 static void uvc_input_recheck(void) {
     uint8_t live;
@@ -782,14 +782,12 @@ static void uvc_input_recheck(void) {
     }
 }
 
-#ifndef BOARD_MS2130S
 /* Deferred to the main loop (uvc_poll): callers include HID/UVC control requests, and
  * switching paths there would render the CPU screen, which polls USB, from inside the HID
  * handler (non-reentrant; the request's GET_REPORT then timed out). */
 void uvc_on_input_changed(void) {
     input_recheck = 1u;
 }
-#endif
 
 #ifdef BOARD_MS2130S
 /*
@@ -870,8 +868,8 @@ void uvc_stall_poll(void) {
 void uvc_poll(void) {
 #ifdef BOARD_MS2130S
     stall_watch();
-    if (aspect_recheck && !switch_to_nosig) {
-        aspect_recheck = 0u;
+    if (input_recheck && !switch_to_nosig) {
+        input_recheck = 0u;
         if (video_aspect_changed()) uvc_switch_path(0u);     /* starts the picture again; the sound goes on */
     }
 #else
@@ -918,6 +916,6 @@ void uvc_set_pillarbox(uint8_t mode) {
     pu_val[PU_PILLARBOX] = mode;
     video_set_pillarbox(mode);
 #ifdef BOARD_MS2130S
-    aspect_recheck = 1u;        /* not here: this runs in a control request */
+    uvc_on_input_changed();     /* the other video driver does it itself */
 #endif
 }

@@ -136,13 +136,22 @@ static void source(uint16_t clk, uint16_t w, uint16_t h, uint16_t htot, uint8_t 
     src.clk = clk; src.w = w; src.h = h; src.htot = htot; src.cd = cd;
 }
 
+/* The start-up code clears the RAM, then the receiver is set up */
+static void power_up(void) {
+    hdmi_locked = 0;
+    hdmi_dbg_hpd_hold = hdmi_dbg_edid_loads = hdmi_stable_cnt = hdmi_unlock_cnt = 0;
+    hdmi_poll_div = 0;
+    hdmi_last_cs = hdmi_last_full = hdmi_dbg_avi_q = hdmi_dbg_avi_vic = hdmi_dbg_hpd_idle = hdmi_dbg_hpd_raises = 0;
+    hdmirx_init(NULL);
+}
+
 static void boot(void) {
     memset(regs, 0, sizeof(regs)); memset(phy, 0, sizeof(phy));
     memset(&src, 0, sizeof(src));
     regs[0xD1D6] = 7; phy[3] = 0x100; phy[0x32] = phy[0x52] = phy[0x72] = 0x4440;
     phy_dead = bad_eq_mask = always_errors = no_timing = hcount = 0;
     hdmi_dbg_rx_state = 0; hdmi_dbg_acquires = 0; hdmi_dbg_eq = 0; hdmi_unlock_cnt = 0; hdmi_s_tries = 0;
-    hdmirx_init(NULL);
+    power_up();
     hardware();
 }
 
@@ -359,7 +368,7 @@ static void test_no_timing(void) {
 static void test_dead_phy(void) {
     int ops;
     boot(); phy_dead = 1; usb_polls = 0;
-    hdmirx_init(NULL);
+    power_up();
     CHECK(hdmi_dbg_phy_err == 1 && (regs[0xF063] & 8) && usb_polls > 0);
     ops = phy_ops; source(11093, 1024, 768, 1344, 0); run(100);
     CHECK(!hdmirx_is_locked() && phy_ops - ops <= 9); /* one bounded wait per attempt */

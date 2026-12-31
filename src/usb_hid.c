@@ -157,9 +157,9 @@ enum {
 };
 
 static __xdata uint8_t evt_pos;
-static __xdata uint8_t ep0_state = EP0_SETUP;
+static __xdata uint8_t ep0_state;
 static __xdata uint8_t ep0_setup_armed;
-static __xdata uint8_t ep0_pending_out = OUT_NONE;
+static __xdata uint8_t ep0_pending_out;
 static __xdata uint8_t ep0_pu_cs;
 static __bit usb_is_ss;
 

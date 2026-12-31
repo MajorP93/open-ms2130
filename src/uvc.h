@@ -47,8 +47,13 @@
  * min(dwMaxPayloadTransferSize / wMaxPacketSize, 32) packets: 30720 B at 512 B packets
  * gave 16 KB URBs, and a payload that spans two URBs swallows the next payload's header. */
 #define UVC_MAX_PAYLOAD_SIZE_HS 15360uL
-#define UVC_HDR_LEN           12u           /* of a payload */
-#define UVC_HDR_DEFAULT       0x00008C0CuL /* its first 4 bytes */
+/* The header of a payload: its length, flags, time stamps */
+#define UVC_HDR_LEN           12u
+#define UVC_HDR_FID           0x01u         /* changes with every frame */
+#define UVC_HDR_EOF           0x02u         /* last payload of a frame */
+#define UVC_HDR_STAMPS        0x0Cu         /* the time stamps are valid */
+#define UVC_HDR_ERR           0x40u         /* the host drops the frame */
+#define UVC_HDR_EOH           0x80u         /* always set */
 
 /* USB 3.0 & USB 2.0 Config Descriptor total lengths (UVC IF 0..1 + UAC IF 2..3 + HID IF 4).
  * Both exceed the 1 KB EP0 buffer: usb_hid.c sends them with a chained second TRB. */
@@ -83,8 +88,9 @@ void uvc_stream_stop(void);
 void uvc_stream_on_xfer_complete(void);
 void uvc_on_hdmi_locked(void);
 void uvc_on_hdmi_unlocked(void);
-/* Input size / rate / fit setting changed: switch live <-> OUT OF RANGE if needed */
+/* Input size, rate, fit or layout setting changed: show the picture anew, switch live <-> OUT OF RANGE if needed */
 void uvc_on_input_changed(void);
+void uvc_put_header(uint16_t buf, uint8_t flags);   /* a payload header in the USB SRAM, with time stamps of 0 */
 void uvc_poll(void);   /* main loop: applies uvc_on_input_changed() */
 void uvc_on_ep7_cmd_complete(void);
 void uvc_on_video_stall(void);

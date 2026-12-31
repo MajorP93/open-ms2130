@@ -333,22 +333,7 @@ static void drm_tick(void) {
 }
 
 void hdmitx_init(void) {
-    tx_monitor = 0u;
-    tx_hpd_cnt = 0u;
-    tx_reading = 0u;
-    tx_tries = 0u;
-    tx_stale = 0u;
-    tx_held = 0u;
-    hdmitx_dbg_reads = 0u;
-    hdmitx_dbg_errors = 0u;
-#ifdef BOARD_MS2131
-    hdmitx_dbg_led_low = 0u;
-#endif
-
-    hdmitx_dbg_out = OUT_OFF;
-    hdmitx_dbg_starts = 0u;
-    hdmitx_dbg_resyncs = 0u;
-    tx_clk_wait = 0u;
+    tx_stale = 0u;                          /* settings_apply() may have set it, but nothing was passed on yet */
     run_table(init_table);
 }
 

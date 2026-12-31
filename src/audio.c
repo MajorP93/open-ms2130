@@ -356,8 +356,6 @@ static void audio_clear(void) {
 }
 
 void audio_init(void) {
-    audio_muted = 0u;
-    audio_streaming = 0u;
 
     run_table(audio_init_table);
 #ifdef BOARD_MS2130S
@@ -397,11 +395,15 @@ static void audio_s_rate_clock(void) {
 }
 #endif
 
+static void audio_rx_mute(uint8_t on) {
+    dwc_hdmi_mod32(HDMI_AUD_MUTE_CTRL, HDMI_AUD_MUTE_MASK, on ? HDMI_AUD_MUTE_MASK : 0uL);
+}
+
 void audio_on_hdmi_lock(void) {
     /* Mute HDMI RX audio during FIFO reset pulse to prevent clicks/pops on mode switches.
      * Keep the MS2130 ASRC (0xF841), I2S bridge (0xF0B1), and 0xF100 packetizer running
      * continuously so DWC3 Isoch IN EP 5 never starves or loses TRB ring phase. */
-    dwc_hdmi_mod32(HDMI_AUD_MUTE_CTRL, HDMI_AUD_MUTE_MASK, HDMI_AUD_MUTE_MASK);
+    audio_rx_mute(1u);
 
     /* Pulse HDMI RX audio FIFO reset & enable audio wrapper clock. Within the pulse: detect the
      * HDMI ACR sample rate and set the PLL for it if it needs another setting. After it: update
@@ -421,7 +423,7 @@ void audio_on_hdmi_lock(void) {
     }
 
     /* Release the RX mute bits again (UAC mute is the 0xF0A3 gain, see audio_set_mute) */
-    dwc_hdmi_mod32(HDMI_AUD_MUTE_CTRL, HDMI_AUD_MUTE_MASK, 0x00000000uL);
+    audio_rx_mute(0u);
 }
 
 void audio_on_hdmi_unlock(void) {
@@ -429,7 +431,7 @@ void audio_on_hdmi_unlock(void) {
     src_reset();
 #endif
     /* Mute HDMI RX audio output while no signal so there is no static/noise */
-    dwc_hdmi_mod32(HDMI_AUD_MUTE_CTRL, HDMI_AUD_MUTE_MASK, HDMI_AUD_MUTE_MASK);
+    audio_rx_mute(1u);
 }
 
 #ifdef BOARD_MS2130S

@@ -197,7 +197,6 @@ void codec_init(void) {
     codec_dbg_inputs = 0u;
     mic_wait = MIC_TICKS;
 #endif
-    mic_level = 0u;
     out_written = CODEC_OUT_MAX;        /* from the table */
     codec_dbg_present = 1u;
     run_table(audio_table);

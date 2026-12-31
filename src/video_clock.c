@@ -47,7 +47,7 @@ __xdata uint8_t sdram_turbo;         /* setting: 1 = 282 MHz allowed, 0 (default
 __xdata sdram_cal_t sdram_dbg_cal[5];
 __xdata uint8_t frc_low_latency;   /* see video_frc_apply_buffers */
 /* SDRAM clock of the stream (SDRAM_*). Fixed while it runs, also when the latency setting changes */
-__xdata uint8_t sd_level = SDRAM_180;
+__xdata uint8_t sd_level;
 __xdata uint8_t lat_extreme;         /* latency setting: 1 = as if first-copy, fast-sdram and fast-usb were on */
 __xdata uint8_t usb_turbo;           /* setting: 1 = 336 MHz USB bus clock allowed */
 __xdata uint8_t usb_level;
