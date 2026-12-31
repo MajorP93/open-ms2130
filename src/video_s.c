@@ -53,7 +53,6 @@ static __xdata uint8_t  in_rgb_full = 1u;
 static __xdata uint16_t cur_htot, cur_vtot;
 static __xdata uint16_t src_w, src_h, mem_w, mem_h;
 static __xdata uint8_t  aspect_on = 1u;
-static __xdata uint8_t  cur_mode;         /* index into vmodes */
 static __xdata uint16_t in_full_w, in_full_h;  /* input size of the last start */
 static __xdata uint16_t disp_w, disp_h;        /* size of the picture in the output frame, black beside and below it */
 static __xdata uint16_t want_w, want_h;        /* the same as aspect_size() found it, before the path is known */
@@ -85,6 +84,13 @@ static const __code vmode_t vmodes[] = {
     { 384u,  216u,  800u,  525u,  64u, 20u,  96u, 2u}, { 320u,  240u,  800u,  525u,  64u, 20u,  96u, 2u}
 };
 #define VMODES ((uint8_t)(sizeof(vmodes) / sizeof(vmodes[0])))
+/* The one of the stream. In RAM it takes 290 B less code to use */
+static __xdata vmode_t mode;
+
+static void mode_load(uint8_t i) {
+    const __code uint8_t *from = (const __code uint8_t *)&vmodes[i];
+    for (uint8_t n = 0u; n < sizeof(mode); n++) ((__xdata uint8_t *)&mode)[n] = from[n];
+}
 
 static void set8(uint16_t a, uint8_t m) { XREG(a) |= m; }
 static void clr8(uint16_t a, uint8_t m) { XREG(a) &= (uint8_t)~m; }
@@ -349,8 +355,8 @@ static void aspect_div(uint16_t full) {
  * one below the frame's (0xF64C) no frame comes out (docs/MS2130S.md).
  * Not NV12: the last bar of a frame was never sent, so every frame was too short. */
 static void aspect_size(void) {
-    want_w = vmodes[cur_mode].w;
-    want_h = vmodes[cur_mode].h;
+    want_w = mode.w;
+    want_h = mode.h;
     if (!aspect_on || !in_full_h || out_fmt == VID_FMT_NV12) return;
     as_n = in_full_w;
     as_m = want_h;
@@ -768,33 +774,33 @@ static void jpeg_configure(uint16_t w, uint16_t h) {
 
 /* PIPE_FIT: the output runs line-locked to the input. Output lines and the delay between the two
  * pictures (0xF664), stock 0xA7F1 */
-static uint8_t fit_timing(const __code vmode_t *m) {
+static uint8_t fit_timing(void) {
     static __xdata uint32_t a, b;
-    uint8_t vm = m->vm;
+    uint8_t vm = mode.vm;
     uint16_t blank, off;
-    cur_vtot = (uint16_t)((uint32_t)hdmirx_get_input_vtot() * m->h / src_h);
-    if (cur_vtot <= m->h) cur_vtot = m->vt;     /* no usable reading (0): it is a divisor below */
-    blank = cur_vtot - m->h;
+    cur_vtot = (uint16_t)((uint32_t)hdmirx_get_input_vtot() * mode.h / src_h);
+    if (cur_vtot <= mode.h) cur_vtot = mode.vt;     /* no usable reading (0): it is a divisor below */
+    blank = cur_vtot - mode.h;
     if (blank <= vm + 2u) vm = (uint8_t)(blank >> 1);
-    a = 1000000uL / m->h * vm;
+    a = 1000000uL / mode.h * vm;
     b = 1000000uL / src_h * ((uint16_t)dwc_hdmi_read32(0xE194u) + (uint16_t)(dwc_hdmi_read32(0xE190u) >> 16));
     a = (b > a) ? b - a : a - b;
-    off = (uint16_t)((cur_vtot + a / (1000000uL / cur_vtot)) % cur_vtot) + m->h / src_h;
-    if (m->h >= src_h) off += 6u;
-    else off += 0xAAAAu / min16(m->w >> out_half, src_w) - 3u;
+    off = (uint16_t)((cur_vtot + a / (1000000uL / cur_vtot)) % cur_vtot) + mode.h / src_h;
+    if (mode.h >= src_h) off += 6u;
+    else off += 0xAAAAu / min16(mode.w >> out_half, src_w) - 3u;
     XREG16(0xF664u) = off;
     return vm;
 }
 
-static void timing_configure(const __code vmode_t *m, uint8_t fps) {
+static void timing_configure(uint8_t fps) {
     static __xdata uint16_t t[8];
     static __xdata uint32_t rate;
-    uint8_t i, vm = m->vm;
-    uint16_t w = m->w >> out_half, h = m->h;
-    cur_htot = m->ht;
-    cur_vtot = m->vt;
+    uint8_t i, vm = mode.vm;
+    uint16_t w = mode.w >> out_half, h = mode.h;
+    cur_htot = mode.ht;
+    cur_vtot = mode.vt;
     if (vid_dbg_mode & PIPE_FIT) {
-        vm = fit_timing(m);
+        vm = fit_timing();
         fps = (uint8_t)((vid_dbg_src_rate + 50u) / 100u);
     } else if (vid_dbg_mode == PIPE_NV12) {
         cur_vtot += h >> 1;             /* the chroma lines follow the luma's */
@@ -821,10 +827,10 @@ static void timing_configure(const __code vmode_t *m, uint8_t fps) {
         && (rate >= 300000uL || (vid_dbg_mode == PIPE_DIRECT && in_encoding == IN_YUV420))) XREG(0xF008) |= 0x04u;
     t[0] = cur_htot >> out_half;
     t[1] = cur_vtot;
-    t[2] = m->hs;
-    t[3] = m->vs;
-    t[4] = m->hm;
-    t[5] = m->hm + w;
+    t[2] = mode.hs;
+    t[3] = mode.vs;
+    t[4] = mode.hm;
+    t[5] = mode.hm + w;
     t[6] = vm;
     t[7] = vm + h;
     for (i = 0u; i < 8u; i++) XREG16(0xF638u + ((uint16_t)i << 1)) = t[i];
@@ -838,7 +844,7 @@ static void timing_configure(const __code vmode_t *m, uint8_t fps) {
         XREG16(0xF640u) = t[0];
         XREG16(0xF642u) = t[0] + disp_w;
     }
-    if (disp_h != m->h) XREG16(0xF646u) = t[6] + disp_h;
+    if (disp_h != mode.h) XREG16(0xF646u) = t[6] + disp_h;
     XREG16(0xF65Au) = t[7];
     XREG16(0xF65Cu) = t[1] - t[7];
     mod8(0xF04Cu, 0x02u, (out_fmt == VID_FMT_MJPEG) ? 0x02u : 0u);
@@ -851,7 +857,7 @@ static void timing_configure(const __code vmode_t *m, uint8_t fps) {
 }
 
 /* Stock 0xAB86 */
-static void pipeline_start(const __code vmode_t *m, uint8_t fps) {
+static void pipeline_start(uint8_t fps) {
     static const __code uint8_t yuv420[31] = {
         0x10, 0x56, 0xD0, 0x20, 0x10, 0x01, 0x31, 0x00, 0x40, 0x00, 0x00, 0x0E, 0x00, 0xFF, 0x03, 0x00,
         0x00, 0x21, 0x00, 0x02, 0x00, 0x04, 0x07, 0x00, 0x00, 0x00, 0x00, 0x08, 0x01, 0x11, 0x00
@@ -859,7 +865,7 @@ static void pipeline_start(const __code vmode_t *m, uint8_t fps) {
     uint16_t base = (vid_dbg_mode & PIPE_JBUF) ? 0xF860u : 0xF580u;
     uint8_t buffered = (vid_dbg_mode != PIPE_DIRECT) ? 1u : 0u;
     run_table(clocks_on_table);
-    if (out_fmt == VID_FMT_MJPEG) jpeg_configure(m->w, m->h);
+    if (out_fmt == VID_FMT_MJPEG) jpeg_configure(mode.w, mode.h);
     if (vid_dbg_mode == PIPE_TWO) XREG(0xF007) |= 0x83u;
     else if (vid_dbg_mode == PIPE_ONE || vid_dbg_mode == PIPE_NV12) XREG(0xF007) |= 0x03u;
     if (in_encoding == IN_YUV420) {                /* 4:2:0 input: line buffer for its chroma (stock's values) */
@@ -980,6 +986,7 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
     for (i = 0u; i < VMODES - 1u; i++) {
         if (vmodes[i].w == width && vmodes[i].h == height) break;
     }
+    mode_load(i);
     fps = frame_interval_100ns ? (uint8_t)((10000000uL + (frame_interval_100ns >> 1)) / frame_interval_100ns) : 60u;
     /* As stock: YUY2 at 3840x2160 and 30 fps is 498 MB/s, more than USB 3.0 carries (395 measured) */
     if (fmt == VID_FMT_YUY2 && width == 3840u && fps == 30u) fps = 25u;
@@ -994,8 +1001,8 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
     dwc3_ep_bulk_in_kick_hw_ring();
     if (vid_dbg_opts & 0x04u) return 1u;
     if (!hdmirx_get_input_size(&width, &height)) {
-        width = vmodes[i].w;
-        height = vmodes[i].h;
+        width = mode.w;
+        height = mode.h;
     }
     src_w = in_full_w = width;
     src_h = in_full_h = height;
@@ -1005,7 +1012,6 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
         in_full_h <<= 1;
         if (in_full_w >= 1440u && in_full_h <= 576u) in_full_w = 720u;
     }
-    cur_mode = i;
     aspect_size();
     disp_w = want_w;
     disp_h = want_h;
@@ -1016,12 +1022,12 @@ uint8_t video_stream_start(uint16_t width, uint16_t height, uint32_t frame_inter
         width = input_rate();
         if (width && fps > width / 40u) fps = (uint8_t)((width + 25u) / 50u);
     }
-    pipeline_configure(vmodes[i].w, vmodes[i].h, fps);
+    pipeline_configure(mode.w, mode.h, fps);
     input_format();                         /* depends on the path */
     usb_hid_drain();
-    timing_configure(&vmodes[i], fps);
+    timing_configure(fps);
     usb_hid_drain();
-    pipeline_start(&vmodes[i], fps);
+    pipeline_start(fps);
     return 1u;
 }
 

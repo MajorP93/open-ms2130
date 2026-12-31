@@ -230,7 +230,7 @@ int main(void) {
     start(1920, 1080, 333333); CHECK(r16(0xF628) == 1012 && r16(0xF646) == 1032); video_stream_stop();
     ticks = 400000;
     in_full_w = 1024; in_full_h = 768; out_fmt = VID_FMT_NV12;        /* no bars: they made the frame too short */
-    cur_mode = 0; aspect_size(); CHECK(want_w == 1920 && want_h == 1080);
+    mode_load(0); aspect_size(); CHECK(want_w == 1920 && want_h == 1080);
     out_fmt = VID_FMT_YUY2; aspect_size(); CHECK(want_w == 1440 && want_h == 1080);
     in_w = 1366; in_h = 768;
     start(1920, 1080, 166666); CHECK(r16(0xF624) == 1920); video_stream_stop();
