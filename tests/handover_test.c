@@ -10,7 +10,7 @@ static double now;                             /* us */
 static double fill_t;                          /* when the packetizer started on the half it fills */
 #define CLK 154.67                             /* header clocks per us */
 static uint8_t *reg_at(uint16_t a) {
-    uint32_t c = (uint32_t)((now - fill_t) * CLK);
+    uint32_t c = (uint32_t)(uint64_t)((now - fill_t) * CLK);
     regs[0xF138] = (uint8_t)c; regs[0xF139] = (uint8_t)(c >> 8); regs[0xF13A] = (uint8_t)(c >> 16);
     return &regs[a];
 }
@@ -29,7 +29,7 @@ static uint32_t rnd_s = 1;
 static double rnd(void) { rnd_s = rnd_s * 1103515245u + 12345u; return ((rnd_s >> 8) & 0xFFFF) / 65536.0; }
 
 static void stamp(int h, int fid) {
-    uint32_t c = (uint32_t)(now * CLK);
+    uint32_t c = (uint32_t)(uint64_t)(now * CLK);          /* wraps after 28 s, as the real one does */
     sram[h * 0x7800 + 7] = (uint8_t)(c >> 8);
     sram[h * 0x7800 + 1] = (uint8_t)(0x8C | fid);
 }
