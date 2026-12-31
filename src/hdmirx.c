@@ -4,6 +4,7 @@
 #include "hw.h"
 #include "video.h"
 #include "audio.h"
+#include "audio_clock.h"
 #include "uvc.h"
 #include "usb_hid.h"
 #include "dwc3.h"

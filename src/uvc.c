@@ -7,6 +7,7 @@
 #include "hdmirx.h"
 #include "nosig.h"
 #include "audio.h"
+#include "audio_clock.h"
 #include "usb_hid.h"
 #include "ms2130_regs.h"
 

@@ -10,6 +10,7 @@
 #include "usb_hid.h"
 #include "video.h"
 #include "audio.h"
+#include "audio_clock.h"
 #include "hdmirx.h"
 #include "nosig.h"
 #include "uvc.h"
