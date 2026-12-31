@@ -111,10 +111,13 @@ NOOPT_video_timing = --noinvariant --noinduction --nogcse
 # leaves their code inline, so the passes stay short (the 2560x1440 genlock needs passes under 250 us; see the
 # script). Not listed: gl_on_output and the other parts of the genlock that only run once per output frame, and the
 # statistics and frame rate parts of the 10 Hz poll.
+# audio_poll to edge_far: every pass with sound. With shared code edge_poll took 4,520 cycles (3,200 without), and with
+# status reads next to a sound recording tearfree took the host for too slow and tore now and then.
 # The line with spi_xfer: the loops that run for every byte of a firmware update.
 OUTLINE_KEEP = main led_poll reg_wait aclk_write aclk_t0_isr evt_waiting evt_next video_genlock_poll gl_time gl_avi_event gl_arm par_poll par_sample par_wait rd_poll rd_hold rd_base_clock rd_long_line rd_restore \
             video_watchdog_poll \
             hdmirx_poll hdmirx_watch hdmirx_input_wrong hdmirx_timing_ready hdmirx_read_avi hdmirx_is_dvi hdmirx_muted audio_watchdog_poll audio_poll_rate \
+            audio_poll pkt_start edge_poll edge_step edge_far \
             usb_hid_poll handle_dwc3_event uvc_poll nosig_poll uvc_stream_on_xfer_complete \
             dwc3_uframe dwc3_reg_read dwc3_reg_write dwc3_mem_read32 dwc3_mem_write32 \
             spi_xfer spi_read_end spi_flash_write_page dwc3_mem_read_bytes ep0_put ep0_flush \

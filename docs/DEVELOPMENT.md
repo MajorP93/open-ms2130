@@ -9,7 +9,7 @@ This guide documents the complete workflow, tools, live-register debugging techn
 ## 1. Prerequisites & Tools
 
 ### Required Toolchain
-- **SDCC 4.5.0 or newer** — 8051 C compiler (`--model-large`); the build also runs its `sdas8051` assembler directly (`SDAS=` to override). Code size of the MS2130 / MS2131 / MS2130S / MS2131S build: 55,234 / 59,103 / 48,942 / 53,685 B with 4.6.0 and 55,493 / 59,389 / 49,399 / 54,156 B with 4.5.0, of the 64,512-byte limit; releases are built with 4.6.0.
+- **SDCC 4.5.0 or newer** — 8051 C compiler (`--model-large`); the build also runs its `sdas8051` assembler directly (`SDAS=` to override). Code size of the MS2130 / MS2131 / MS2130S / MS2131S build: 53,475 / 57,251 / 46,445 / 50,972 B with 4.6.0 and 53,728 / 57,516 / 46,886 / 51,454 B with 4.5.0, of the 64,512-byte limit; releases are built with 4.6.0.
 - **Python 3** — used by `tools/pack_fw.py` and test scripts
 - **libusb-1.0** development files, for our flasher (`make flash-tool`) and `open-ms2130-ctl` (not for their Windows builds, `make flash-tool-win` and `make ctl-win`, which need mingw-w64)
 - **[`ms213x_flash`](https://github.com/steve-m/ms213x_flash)** — USB HID SPI NOR flasher (`ms213x_flash -r` / `-w`), an alternative without a board check
