@@ -9,13 +9,15 @@ the listing (.lst) of a first assembly of each (Makefile):
 1. Addresses. SDCC loads DPTR with the full address of each variable or register (3 B), also when it is
    the one after the last. That is an `inc dptr` (1 B). The variables of a module are put in the order that
    gives the most of these.
-2. Sharing. A run of plain instructions and calls that occurs often enough moves into a
+2. Reloads. A value that A holds already, because it was just written to that register or variable or read from
+   there, is not read again.
+3. Sharing. A run of plain instructions and calls that occurs often enough moves into a
    helper that ends in `ret`, and each copy becomes an `lcall` to it, or an `ljmp` if the run
    ends with the function. The copies can be in different modules, so splitting a C file costs
    nothing. Three passes, so helpers can call earlier ones: up to 6 B of stack for a chain of
    helpers. A path can go through several chains, because helpers also call ordinary functions.
    tools/stack_depth.py counts them all.
-3. Jumps. SDCC picks `ljmp` or a branch around one by its own estimate of the distance. With the
+4. Jumps. SDCC picks `ljmp` or a branch around one by its own estimate of the distance. With the
    real one most of them fit a short jump.
 
 Each step checks its result before anything is written: DPTR has to have the value SDCC gave it
@@ -204,6 +206,21 @@ def track(function, place):
     return found
 
 
+def places(module):
+    """name -> (segment, offset in it) of the module's XDATA variables. Registers have their address in the source."""
+    at = {}
+    for segment in ('XSEG', 'XISEG'):
+        offset = 0
+        for names, size, *_ in variables(module, segment):
+            at.update(dict.fromkeys(names, (segment, offset)))
+            offset += size
+
+    def place(name, offset):
+        segment, start = at.get(name, (name, 0))
+        return segment, start + offset
+    return place
+
+
 def variables(module, segment):
     """[(names, size, first line, line after it)] of the XDATA variables in XSEG or XISEG"""
     found, names, area = [], [], None
@@ -253,17 +270,7 @@ def sort_variables(module):
 
 def step_addresses(module):
     """An address that is the one after the last becomes `inc dptr`, one that is already there goes away."""
-    at = {}
-    for segment in ('XSEG', 'XISEG'):
-        offset = 0
-        for names, size, *_ in variables(module, segment):
-            at.update(dict.fromkeys(names, (segment, offset)))
-            offset += size
-
-    def place(name, offset):
-        segment, start = at.get(name, (name, 0))
-        return segment, start + offset
-
+    place = places(module)
     for function in functions(module):
         before = track(function, place)
         for i, (old, new) in before.items():
@@ -275,6 +282,35 @@ def step_addresses(module):
         after = track([(i, op_of(module.lines[i][0])) for i, _ in function if module.lines[i][0]], place)
         if any(after[i] != before[i] for i in after) or any(module.lines[i][0] for i in before.keys() - after.keys()):
             raise ValueError('Shorter addresses changed DPTR in ' + module.name)
+
+
+def drop_reloads(module):
+    """Remove instructions that load A, r0..r7 or a variable with what is there already. In straight code only."""
+    place = places(module)
+    for function in functions(module):
+        dptr = track(function, place)
+        same = set()                            # what has the same value as A: r0..r7, #n, (segment, offset)
+        for i, op in function:
+            name, _, args = op.partition('\t')
+            to, _, value = args.partition(',')
+            at = dptr.get(i, (UNKNOWN,))[0]
+            variable = at if at and at[0] in ('XSEG', 'XISEG') else None        # not a register of the chip
+            source = {'movx\ta,@dptr': variable, 'clr\ta': '#0x00'}.get(
+                op, value if re.match(r'mov\ta,(r[0-7]|#\S+)$', op) else None)
+            written = re.match(r'(?:mov|inc|dec)\ta?(r[0-7])\b', op)
+            if source and source in same or op == f'mov\t{to},a' and to in same:
+                module.lines[i] = ['', 0]
+            elif source:
+                same = {source}
+            elif op == f'mov\t{to},a' and written:
+                same.add(to)
+            elif op == 'movx\t@dptr,a':
+                same = {s for s in same if isinstance(s, str)} | ({variable} if variable else set())
+            elif written:
+                same.discard(written[1])
+            elif not (LOAD.match(op) or op in (NEXT, 'clr\tc', 'setb\tc', 'cpl\tc')
+                      or name in ('jz', 'jnz', 'jc', 'jnc', 'jb', 'jnb')):
+                same = set()                    # also a label, a call and everything else
 
 
 def share(modules, helpers, keep):
@@ -548,6 +584,7 @@ def main():
 
     before = code_size()
     for module in modules:
+        drop_reloads(module)
         sort_variables(module)
         step_addresses(module)
     original = [instructions(module.lines) for module in modules]

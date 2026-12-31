@@ -192,6 +192,37 @@ class AddressTest(unittest.TestCase):
         with patch.object(outline, 'track', track), self.assertRaises(ValueError):
             outline.step_addresses(m)
 
+    def test_reloads(self):
+        def left(code):
+            m = module(code, (('_a', 1), ('_b', 2)))
+            outline.drop_reloads(m)
+            return code_of(m)
+
+        def gone(code):                         # its last instruction but one is not needed
+            ops = [op.strip() for op in code.split(';')]
+            self.assertEqual(left('\n'.join(ops + ['ret'])), ops[:-1] + ['ret'], code)
+
+        def stays(code):
+            ops = [op.strip() for op in code.split(';')]
+            self.assertEqual(left('\n'.join(ops + ['ret'])), ops + ['ret'], code)
+
+        gone('mov dptr,#_a; movx @dptr,a; movx a,@dptr')
+        gone('mov dptr,#_a; movx a,@dptr; movx a,@dptr')
+        gone('mov r7,a; mov dptr,#_a; mov a,r7')
+        gone('mov a,r7; mov r7,a')
+        gone('clr a; mov dptr,#_a; movx @dptr,a; clr a')
+        gone('mov a,#0x01; jnz 00101$; mov a,#0x01')
+        # The chip's registers, also those with a name, can change or do something when read
+        stays('mov dptr,#0xf600; movx @dptr,a; movx a,@dptr')
+        stays('mov dptr,#_REG_X; movx @dptr,a; movx a,@dptr')
+        stays('lcall _g; movx @dptr,a; movx a,@dptr')
+        # Something else is there now
+        stays('mov dptr,#_a; movx @dptr,a; mov dptr,#_b; movx a,@dptr')
+        stays('mov r7,a; mov ar7,r6; mov a,r7')
+        for op in ('inc r7', 'pop ar7', 'mov r7,#0x01', 'anl ar7,#0x01', 'lcall _g', 'inc a', 'mov @r0,a', '00101$:',
+                   'xch a,r7', 'add a,r7', 'movx a,@dptr'):
+            stays(f'mov r7,a; {op}; mov a,r7')
+
     def test_order_of_variables(self):
         use = 'mov dptr,#_c\nmov dptr,#_a\nmov dptr,#(_b + 1)\nmov dptr,#_c\nmov dptr,#_a\nret'
         m = module(use, (('_a', 1), ('_b', 2), ('_c', 1), ('_d', 5)), (('_e', 1), ('_f1', 1)))
