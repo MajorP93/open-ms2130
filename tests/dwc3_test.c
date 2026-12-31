@@ -50,7 +50,7 @@ void pll_start(uint16_t base, uint8_t bit, uint8_t gate, const uint8_t *cfg) { (
 uint8_t settings_get(uint8_t field) { (void)field; return 0xFF; }
 static uint8_t fast_fill, handovers, handover_rsc;     /* 2560x1440 at 60 fps?; is the early handover on? */
 uint8_t video_is_fast_fill(void) { return fast_fill; }
-void handover_start(uint8_t rsc) { handovers = 1; handover_rsc = rsc; }
+void handover_start(uint8_t rsc, uint8_t fast) { handovers = 1u + fast; handover_rsc = rsc; }
 void handover_stop(void) { handovers = 0; }
 void handover_isr(void) {}
 
@@ -212,12 +212,13 @@ static void test_handover(void) {
     dwc3_ep_bulk_in_cfg(1024u, 15u);
     fast_fill = 0; handovers = 0;
     dwc3_ep_bulk_in_kick_hw_ring();
-    CHECK(!handovers);
+    CHECK(handovers == 1);                     /* known to it, but not on */
     dwc3_ep_bulk_in_stop();
+    CHECK(!handovers);
     dwc3_ep_bulk_in_on_cmd_complete();
     fast_fill = 1;
     dwc3_ep_bulk_in_kick_hw_ring();
-    CHECK(handovers && handover_rsc == 5u);
+    CHECK(handovers == 2 && handover_rsc == 5u);
     dwc3_ep_bulk_in_stop();
     CHECK(!handovers);
     dwc3_ep_bulk_in_on_cmd_complete();

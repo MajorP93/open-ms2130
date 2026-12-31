@@ -15,7 +15,9 @@
  * other one is still being filled. Handed over then, USB overtook the packetizer and sent the old contents.
  * What must not happen is a handover of a half that will not be filled: the core would send the old contents, and the two
  * would be out of step. So not the first payload of a frame, which waits for the end of the blanking, not the short
- * ones at its end, and nothing at all after a watchdog action or a change to another rate, until the next stream start.
+ * ones at its end, nothing while the output runs at a lower rate, and nothing at all after a watchdog action or the switch
+ * to 30 fps, until the next stream start.
+ * After an interrupt that came so late that the place in the frame is not certain, it waits for the next frame.
  */
 #include "handover.h"
 #include "dwc3.h"
@@ -50,7 +52,10 @@ static __data uint8_t ho_wait;       /* times in a row that the packetizer hadn'
 static __data uint8_t ho_same;       /* 0xF138 now, if it has not begun again since the last look */
 static __bit ho_half;                /* the half that is filled next */
 static __bit ho_new;                 /* half 0 has the first payload of a new frame */
+static __data uint8_t ho_uframe;     /* USB time of the last interrupt, 125 us */
 static __xdata uint8_t ho_fid, ho_rsc;
+static __xdata uint8_t ho_skip;      /* frames to leave out */
+static __bit ho_ready;               /* a transfer runs, and nothing has stopped the handover since its start */
 
 #define MEM_AT(lo, hi) do { DWC3_MEM_ADDR_L = (lo); DWC3_MEM_ADDR_H = (hi); } while (0)
 
@@ -77,6 +82,18 @@ void handover_isr(void) __interrupt(3) {
     age = XREG(REG_VID_PKT_AGE + 1u);
     if (XREG(REG_VID_PKT_AGE + 2u)) age = 255u;
 
+    /* The interrupts are 100 us apart at most. After more than 250 the count in ho_left can be wrong by more than the
+     * payloads that HO_FULL leaves out: start again, at a change of the frame ID that is really the start of a frame */
+    DWC3_REG_ADDR_L = (uint8_t)DWC3_DSTS;
+    DWC3_REG_ADDR_H = (uint8_t)(DWC3_DSTS >> 8);
+    trb = (uint8_t)(DWC3_REG_D0 >> 3) | (uint8_t)(DWC3_REG_D1 << 5);         /* SOFFN, bits 7:0 */
+    if ((uint8_t)(trb - ho_uframe) > 2u) {
+        ho_left = 0u;
+        ho_new = 0;
+        ho_fid = 0x80u;
+    }
+    ho_uframe = trb;
+
     if (!ho_left) {                          /* wait for a frame: its first payload is always in half 0, and is left out */
         ho_seen0 = s0;
         ho_seen1 = s1;
@@ -89,7 +106,8 @@ void handover_isr(void) __interrupt(3) {
             MEM_AT(0u, BUF0_HI);
             s0 = DWC3_MEM_D1 & 1u;
             if (s0 != ho_fid) {
-                if (ho_fid <= 1u) ho_new = 1;
+                if (ho_skip) ho_skip--;
+                else if (ho_fid <= 1u) ho_new = 1;
                 ho_fid = s0;
             }
         }
@@ -166,12 +184,12 @@ out:
     TR1 = 1;
 }
 
-void handover_start(uint8_t rsc) {
-    if (!ho_dbg_on) return;
-    ho_rsc = rsc;
+/* Anew, from the start of a frame. The first ones are left out: a new timing only counts from an output VSYNC on */
+static void handover_begin(void) {
     ho_left = 0u;
     ho_new = 0;
     ho_fid = 0x80u;                          /* not known yet */
+    ho_skip = 4u;
     TR1 = 0;
     TIMER_LOAD(US(40u));
     T1_CNT2 = 0xFFu;
@@ -181,7 +199,25 @@ void handover_start(uint8_t rsc) {
     ET1 = 1;
 }
 
-void handover_stop(void) {
+static void handover_off(void) {
     ET1 = 0;
     TR1 = 0;
+}
+
+void handover_stop(void) {
+    ho_ready = 0;
+    handover_off();
+}
+
+void handover_rate(uint8_t fast) {
+    if (!fast) handover_off();
+    else if (ho_ready && !ET1) handover_begin();
+}
+
+/* Also with a slow output: a stream can start while the input still changes to 60 Hz */
+void handover_start(uint8_t rsc, uint8_t fast) {
+    if (!ho_dbg_on) return;
+    ho_rsc = rsc;
+    ho_ready = 1;
+    handover_rate(fast);
 }

@@ -21,6 +21,19 @@ static uint8_t *mem_at(uint8_t n) { return &sram[((uint16_t)DWC3_MEM_ADDR_H << 8
 #define DWC3_MEM_D1 (*mem_at(1))
 #define DWC3_MEM_D2 (*mem_at(2))
 #define DWC3_MEM_D3 (*mem_at(3))
+/* the USB core's register window: DSTS has the USB time in bits 16:3, everything else keeps what was written */
+static uint8_t win[4];
+static uint8_t *win_at(uint8_t n) {
+    if (DWC3_REG_ADDR_H == 0xC7 && DWC3_REG_ADDR_L == 0x0C) {
+        uint32_t t = ((uint32_t)(now / 125) & 0x3FFFu) << 3;
+        win[0] = (uint8_t)t; win[1] = (uint8_t)(t >> 8); win[2] = (uint8_t)(t >> 16);
+    }
+    return &win[n];
+}
+#define DWC3_REG_D0 (*win_at(0))
+#define DWC3_REG_D1 (*win_at(1))
+#define DWC3_REG_D2 (*win_at(2))
+#define DWC3_REG_D3 (*win_at(3))
 #include "../src/handover.c"
 
 #define FULL  240                              /* full payloads of a frame, then a short one and one that is only a header */
@@ -35,6 +48,7 @@ static void stamp(int h, int fid) {
 }
 
 /* Returns the share of the full payloads that were handed over early. send_us = what the host needs for a half */
+static double late_us = 250;                   /* longest delay of an interrupt */
 static double stream(int frames, double send_us, double pause_chance, double late_chance, double wait_chance) {
     int fh = 0, fi = 0, fid = 0, filling = 1;  /* packetizer: half, payload of the frame, frame ID */
     int sh = 0, sending = 0;                   /* core: the half that is or will be sent */
@@ -48,7 +62,7 @@ static double stream(int frames, double send_us, double pause_chance, double lat
     stamp(0, 0);
     start_t[0] = now + 530; dur[0] = 65; full_t[0] = start_t[0] + 65;
     ET1 = 0;
-    handover_start(5);
+    handover_start(5, 1);
     CHECK(ET1 && TR1);
     isr_t = now + 40;
     while (f < frames) {
@@ -84,11 +98,11 @@ static double stream(int frames, double send_us, double pause_chance, double lat
         /* the interrupt */
         if (ET1 && TR1 && now >= isr_t) {
             uint8_t own0 = *ctrl[0] & 1, own1 = *ctrl[1] & 1;
-            DWC3_REG_D0 = 0;
+            DWC3_REG_ADDR_H = 0;
             handover_isr();
             CHECK(TR1 && !TF1 && T1_CNT2 == 0xFF && T1_CNT3 == 0xFF);
-            isr_t = now + (65536 - (T1_CNT1 << 8 | T1_CNT0)) / (24.0 * CPU_X) + (rnd() < late_chance ? 250 * rnd() : 3 * rnd());
-            if (DWC3_REG_D0) {                 /* handed one over: the one being filled, and only a full one */
+            isr_t = now + (65536 - (T1_CNT1 << 8 | T1_CNT0)) / (24.0 * CPU_X) + (rnd() < late_chance ? late_us * rnd() : 3 * rnd());
+            if (DWC3_REG_ADDR_H == 0xC8) {                 /* handed one over: the one being filled, and only a full one */
                 int h = (*ctrl[1] & 1) && !own1;
                 CHECK((*ctrl[0] & 1) - own0 + (*ctrl[1] & 1) - own1 == 1);
                 CHECK(filling && h == fh && fi >= 1 && fi < FULL && *len[h] == 0x78);
@@ -109,8 +123,21 @@ int main(void) {
     e = stream(300, 72, 0, 0, 0);            printf(", slow host %.1f %%", 100 * e);                            CHECK(e > 0.93);
     e = stream(2000, 67, 0.01, 0.01, 0.01);  printf(", with pauses and late interrupts %.1f %%", 100 * e);      CHECK(e > 0.5);
     e = stream(2000, 66, 0.1, 0.1, 0.1);     printf(", with many of them %.1f %%", 100 * e);
+    /* delays of any length, also over more than one frame (a slow command to the USB core) */
+    for (late_us = 300; late_us < 30000; late_us *= 1.7) stream(300, 67, 0.01, 0.003, 0.01);
+    /* A slower output pauses it, the old one brings it back, but not after a stop */
+    handover_start(5, 1);
+    handover_rate(1);  CHECK(ET1 && TR1);
+    handover_rate(0);  CHECK(!ET1 && !TR1);
+    handover_rate(1);  CHECK(ET1 && TR1 && !ho_left && ho_skip);
+    handover_stop();
+    handover_rate(1);  CHECK(!ET1 && !TR1);
+    /* a stream that started before the input was at 60 Hz */
+    handover_start(5, 0);  CHECK(!ET1 && !TR1);
+    handover_rate(1);      CHECK(ET1 && TR1);
+    handover_stop();
     ho_dbg_on = 0;
-    handover_start(5);
+    handover_start(5, 1);
     CHECK(!ET1);
     puts(": OK");
     return 0;

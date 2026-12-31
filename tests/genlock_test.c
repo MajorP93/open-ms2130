@@ -59,7 +59,7 @@ static void par_sample(void);                  /* the firmware's is assembly */
 uint8_t usb_level;
 static unsigned handover_stops;
 void handover_stop(void) { handover_stops++; }
-void handover_start(uint8_t rsc) { (void)rsc; }
+void handover_start(uint8_t rsc, uint8_t fast) { (void)rsc; (void)fast; }
 void handover_isr(void) {}
 #include "../src/genlock.c"
 static uint16_t sampled_at;

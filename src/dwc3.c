@@ -217,7 +217,9 @@ void dwc3_ep_cmd(uint8_t ep, uint32_t cmd, uint32_t p0, uint32_t p1) {
         dwc3_dbg_max_cmd = (uint8_t)(cmd & 0xFFu);
     }
 #ifndef BOARD_MS2130S
-    ET1 = handover;
+    /* After a slow command handover_isr() can't know any more where the frame is: off until the next stream start or
+     * output timing */
+    ET1 = (cmd_polls > 255u) ? 0 : handover;
 #endif
 }
 
@@ -467,7 +469,7 @@ void dwc3_ep_bulk_in_kick_hw_ring(void) {
     ep_start(&bulk, DWC3_EP_BULK_IN_PHYS, 0u, DWC3_DMA_BULK_TRB);
     bulk.active = 1u;
 #ifndef BOARD_MS2130S
-    if (video_is_fast_fill()) handover_start(bulk.rsc);
+    handover_start(bulk.rsc, video_is_fast_fill());
 #endif
 }
 
