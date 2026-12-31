@@ -733,8 +733,8 @@ static void rd_go_back(void) {
         else XREG16(REG_TG_HTOT) = cur_htot;
         vt = rd_vt + (uint16_t)(((uint32_t)(uint16_t)(gl_now - rd_t1) * rd_k) >> 16);
         if (long_line) vt -= rd_dbg_long;
-        /* A very long main loop pass: a vtot below the current line would freeze the output for 180 ms */
-        if (PASSED(rd_t3 + MS(1u))) vt += 150u;
+        /* A very long main loop pass: a vtot below the current line would freeze the output, so the one of the fast part stays */
+        if (PASSED(rd_t3 + MS(1u))) vt = XREG16(REG_TG_VTOT);
         gl_arm(vt);
     }
     REG_FRC_MODE &= (uint8_t)~FRC_MODE_FREEZE;
@@ -823,6 +823,27 @@ static void rd_start_late(void) {
     rd_start();
     rd_vt = cur_vtot;
     rd_fast = 0u;
+}
+
+/*
+ * A late output VSYNC, seen after a pass of `gap` uframes: the nominal frame, less the step of a slide, and no correction.
+ * After GL_LOST the output can be anywhere, also past the end of a frame that is shorter than the running one, and it would
+ * never meet that: the picture stood still for 0.25 to 0.7 s, until the watchdog came. (A source that changes its mode: long
+ * frames, then ~150 ms for the PHY.) So the longer length stays, and this frame isn't read in two speeds, which needs the
+ * time of the VSYNC. gl_setup() allows that again
+ */
+#define GL_LOST 64u                      /* 8 ms, less than any frame takes */
+static void gl_arm_late(int16_t step, uint16_t gap) {
+    uint16_t vtot = cur_vtot - step;
+    gl_dbg_corr = 0;
+    if (gap > GL_LOST) {
+        uint16_t old = XREG16(REG_TG_VTOT);
+        if (old > vtot) vtot = old;
+        rd_dbg_ok = 0u;
+        gl_due = 1;
+    }
+    if (!step) rd_start_late();
+    gl_arm(vtot);
 }
 
 /* P: 24 MHz ticks / 3000 = uframes, x 64. Line: htot x (div + 1) / 480 MHz, same units */
@@ -1252,6 +1273,7 @@ void video_genlock_poll(void) {
     if (gl_due && !rd_state) {
         gl_due = 0u;
         gl_setup();
+        return;                              /* that took ms: an output VSYNC in it is late, which the next pass sees */
     }
     if (par_due) par_wait();
     if (par_dbg_ok) par_poll();
@@ -1267,9 +1289,7 @@ void video_genlock_poll(void) {
             par_skip();
             gl_t_out = gl_now;
             video_low_apply(low_next & 1u);
-            gl_dbg_corr = 0;
-            rd_start_late();
-            gl_arm(cur_vtot);
+            gl_arm_late(0u, gap);
             return;
         }
         gl_watch_host();
@@ -1280,10 +1300,7 @@ void video_genlock_poll(void) {
         par_next_frame(late);
         if (late && !(match_n == 1u && (vid_dbg_frc_big || match_cad) && gap <= GL_LATE_60)) {
             gl_dbg_late_out++;
-            gl_dbg_corr = 0;
-            rd_start_late();
-            /* nominal frame, no correction from this one */
-            gl_arm((uint16_t)((int16_t)cur_vtot - (par_slide ? par_step(0u) : 0)));
+            gl_arm_late(par_slide ? par_step(0u) : 0, gap);
         } else {
             gl_on_output();
         }
