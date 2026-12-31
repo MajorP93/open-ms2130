@@ -89,15 +89,16 @@ static uint32_t audio_read_acr(uint16_t reg) {
 }
 
 static uint32_t audio_detect_hdmi_rate(void) {
+    static __xdata uint32_t n;               /* fixed: it would spill into internal RAM */
     uint32_t cts = audio_read_acr(HDMI_PDEC_ACR_CTS);
-    uint32_t n   = audio_read_acr(HDMI_PDEC_ACR_N);
-    uint32_t ckm = dwc_hdmi_read32(HDMI_CKM_RESULT);
-    uint32_t clk_rate = ckm & 0xFFFFuL;
+    uint32_t clk_rate;
     uint32_t tmds_khz;
     uint32_t cts_div16;
     uint32_t fs_hz;
     uint8_t  i = 0u;
 
+    n = audio_read_acr(HDMI_PDEC_ACR_N);
+    clk_rate = dwc_hdmi_read32(HDMI_CKM_RESULT) & 0xFFFFuL;
 #ifndef BOARD_MS2130S
     acr_cts = 0uL;
 #endif

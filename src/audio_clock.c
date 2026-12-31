@@ -447,14 +447,14 @@ void src_reset(void) {
     src_dbg_lock = 0u;
 }
 
-/* a x b / c without 64-bit library code: long division, one bit of b at a time (c < 2^30) */
-static uint32_t src_muldiv(uint32_t a, uint32_t b, uint32_t c) {
+/* a x b / src_cts without 64-bit library code: long division, one bit of b at a time (src_cts < 2^20) */
+static uint32_t src_muldiv(uint32_t a, uint32_t b) {
     static __xdata uint32_t aq, ar, q, r;
     static __xdata uint8_t i;
-    aq = a / c;
-    q = aq * c;
+
+    aq = a / src_cts;
     ar = a;
-    ar -= q;                         /* a % c: the library's 32-bit modulo would be 319 B for this one use */
+    if (aq) ar -= aq * src_cts;      /* a % src_cts: the library's 32-bit modulo would be 319 B for this one use */
     q = 0uL;
     r = 0uL;
     for (i = 32u; i; i--) {
@@ -464,14 +464,15 @@ static uint32_t src_muldiv(uint32_t a, uint32_t b, uint32_t c) {
             q += aq;
             r += ar;
         }
-        while (r >= c) { r -= c; q++; }
+        while (r >= src_cts) { r -= src_cts; q++; }
         b <<= 1;
     }
     return q;
 }
 
 static void src_setup(uint32_t per) {
-    static __xdata uint32_t v;
+    static __xdata uint32_t v, n;
+
     src_cts = acr_cts;
     src_n_acr = acr_n;
     src_dbg_n = 0u;
@@ -487,12 +488,11 @@ static void src_setup(uint32_t per) {
     video_genlock_poll();
     v /= src_pix;
     src_dbg_k4 = (v > 255uL) ? 0u : (uint8_t)v;
+    n = acr_n * 250uL;
     video_genlock_poll();
     if (src_dbg_k4 < 2u || src_dbg_k4 > 8u) return;
     v = src_pix * src_dbg_k4;
-    per = acr_n;
-    per *= 250uL;
-    src_per = src_muldiv(v, per, src_cts);
+    src_per = src_muldiv(v, n);
     video_genlock_poll();
     v = src_per >> 8;
     if (v < HDMI_FRAME_TICKS_MIN || v > HDMI_FRAME_TICKS_MAX) return;
@@ -759,6 +759,7 @@ void aclk_poll(void) {
     /* The interval is measured, only math is left (~0.5 ms): don't keep the genlock waiting */
     video_genlock_poll();
     if (aclk_duf == 0u || !aclk_integrate()) { aclk_dbg_skips++; return; }
+    video_genlock_poll();
     if (aclk_dbg_per) aclk_filter();
     video_genlock_poll();
 

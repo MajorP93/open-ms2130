@@ -148,8 +148,9 @@ static void fill_solid_words(uint16_t addr, uint16_t word_cnt, uint32_t yuyv) {
 #ifdef BOARD_MS2130S
     if (ns_bpp != 2u) yuyv = (yuyv & 0xFFuL) * 0x01010101uL;    /* its luma as grey */
 #endif
-    for (uint16_t i = 0; i < word_cnt; i++) {
-        dwc3_mem_write32((uint16_t)(addr + (i << 2)), yuyv);
+    while (word_cnt--) {
+        dwc3_mem_write32(addr, yuyv);
+        addr += 4u;
     }
 }
 
