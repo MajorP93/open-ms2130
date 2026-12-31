@@ -334,7 +334,7 @@ If a write is interrupted, the card has no header page and starts the ROM loader
 - `tools/open_ms2130_flash.c` — Flash tool (`make flash-tool`)
 - `tools/host_common.h` — What the control tool and the flash tool share
 - `tools/pack_fw.py` — Packs Intel HEX into a `3C C3` flash image and verifies checksums
-- `tools/outline.py`, `tools/stack_depth.py`, `tools/gen_version.py` — Build steps: shares equal code between all files, checks the stack, writes the git build ID
+- `tools/outline.py`, `tools/stack_depth.py`, `tools/gen_version.py` — Build steps: makes the assembly smaller (shorter addresses, shared code), checks the stack, writes the git build ID
 - `tools/pi_kms_pattern.py`, `tools/pi_ycbcr.py`, `tools/check_*.py`, `tools/geom_check.py`, `tools/uvc_mode_matrix.py`, `tests/tearfree.py` — Hardware tests with a Raspberry Pi as the source
 - `tests/` — Host simulations of the firmware and the tools (`make test flash-test ctl-test`)
 - `AGENTS.md` — Entry point for coding agents, points to the coding guidelines (`CLAUDE.md` loads it in Claude Code)

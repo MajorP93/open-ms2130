@@ -639,7 +639,7 @@ void dwc3_bus_clock(uint8_t level) {
 #ifdef BOARD_MS2130S
 __xdata uint32_t usb_dbg_pipectl;   /* GUSB3PIPECTL after the core reset, before our change */
 #endif
-__xdata uint8_t usb_dbg_halted;
+__xdata uint8_t usb_dbg_halted;  /* after a restart: 1 = the controller stopped by itself, 0 = reset */
 
 void dwc3_stop(void) {
     dwc3_reg_write(DWC3_DCTL, dwc3_reg_read(DWC3_DCTL) & ~DWC3_DCTL_RUN_STOP);

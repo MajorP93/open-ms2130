@@ -413,7 +413,7 @@ __xdata uint8_t hdmi_dbg_bad_size;        /* consecutive locked polls with an un
 #define HDMI_AVI_POLLS 10u                    /* ~1 s without an AVI InfoFrame */
 #define HDMI_AVI_TRIES 3u
 __xdata uint8_t hdmi_avi_seen;
-__xdata uint8_t hdmi_dbg_stalls;
+__xdata uint8_t hdmi_dbg_stalls;          /* relocks because the InfoFrames stopped */
 static __xdata uint8_t  hdmi_avi_ok;      /* the source has sent AVI InfoFrames since the lock */
 static __xdata uint8_t  hdmi_avi_polls;   /* polls without one */
 static __xdata uint8_t  hdmi_avi_tries;   /* relocks since the last one */
