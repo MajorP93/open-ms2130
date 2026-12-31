@@ -578,41 +578,7 @@ static void hdmirx_phy_setup(void) {
  * (0xD1C0) instead of the 0xFC00 PLL, 0xE240 bit 17 has to be set, and the core needs a
  * soft reset (bit 4) after the PHY setup.
  */
-#define S_RX_CLK(reg) XREG(0xD1C0u + (reg))
-
 __xdata uint8_t hdmi_dbg_rx_clk;   /* 0xD1D6 after setup: 7 = locked */
-
-static void hdmirx_s_clock_init(void) {
-    uint8_t polls;
-
-    REG_CLK_USB0 |= 0x20;
-    REG_PLL_GATE |= 0x3F;
-    S_RX_CLK(1u) &= (uint8_t)~0x40;
-    S_RX_CLK(0u) |= 0x07;
-    REG_PLL_GATE &= (uint8_t)~0x08;
-    S_RX_CLK(1u) &= (uint8_t)~0x02;
-    S_RX_CLK(8u) = 0x35;
-    S_RX_CLK(9u) = 0x55;
-    S_RX_CLK(10u) = 0x55;
-    S_RX_CLK(11u) = 0x05;
-    S_RX_CLK(7u) |= 0x01;
-    S_RX_CLK(0u) = (S_RX_CLK(0u) & 0x0F) | 0x10;
-    S_RX_CLK(3u) = 0x20;
-    S_RX_CLK(5u) = 0x02;
-    S_RX_CLK(7u) &= (uint8_t)~0x20;
-    S_RX_CLK(15u) = 0x00;
-    S_RX_CLK(0u) &= (uint8_t)~0x07;
-    delay_ms_approx(2u);
-    REG_PLL_GATE |= 0x08;
-    S_RX_CLK(1u) |= 0x02;
-    S_RX_CLK(16u) = 0x01;
-    /* Stock carries on after 100 polls without a lock as well */
-    for (polls = 0u; polls < 100u; polls++) {
-        hdmi_dbg_rx_clk = S_RX_CLK(22u);
-        if ((hdmi_dbg_rx_clk & 0x07u) == 0x07u) break;
-        delay_ms_approx(1u);
-    }
-}
 
 #define S_EQ_DEFAULT 0x111Fu     /* equalizer setting, as stock: no errors from 640x480p60 to 2160p30 */
 
@@ -624,8 +590,7 @@ static void hdmirx_s_set_channels(uint16_t v) {
 
 static void hdmirx_s_core_init(void) {
     hdmi_dbg_phy_err = 0u;
-    hdmirx_s_clock_init();
-
+    hdmi_dbg_rx_clk = video_receiver_clock();
     dwc_hdmi_write32(HDMI_CORE_SW_RST, 1uL);
     run_table(phy_init_table);
     hdmirx_core_setup();
@@ -766,12 +731,9 @@ static uint16_t hdmirx_dc_to_px(uint16_t v) {
 }
 
 uint8_t hdmirx_get_bpc(void) {
-    switch (hdmi_dc) {
-        case 1u: return 10u;
-        case 2u: return 12u;
-        case 3u: return 16u;
-        default: return 8u;
-    }
+    static const __code uint8_t bpc[4] = { 8u, 10u, 12u, 16u };
+
+    return (hdmi_dc < sizeof(bpc)) ? bpc[hdmi_dc] : 8u;
 }
 
 #ifndef BOARD_MS2130S

@@ -275,7 +275,7 @@ test: $(wildcard tests/*_test.c tests/test_*.h) tests/nosig_check.py tests/pack_
 	$(TEST_CC) $(AS_MS2130S) tests/flash_update_test.c -o $(B)/flash_update_test
 	$(TEST_CC) $(AS_MS2130S) tests/restart_test.c -o $(B)/restart_test
 	$(TEST_CC) $(AS_MS2130S) -Wno-int-to-pointer-cast -Wno-unknown-pragmas -fno-sanitize=alignment tests/hdmirx_s_test.c -o $(B)/hdmirx_s_test
-	$(TEST_CC) $(AS_MS2130S) -Wno-int-to-pointer-cast -Wno-unknown-pragmas tests/video_s_test.c -o $(B)/video_s_test
+	$(TEST_CC) $(AS_MS2130S) -Wno-int-to-pointer-cast -Wno-unknown-pragmas -fno-sanitize=alignment tests/video_s_test.c -o $(B)/video_s_test
 	$(TEST_CC) $(AS_MS2130S) -Wno-int-to-pointer-cast -Wno-unknown-pragmas -fno-sanitize=alignment,shift tests/audio_s_test.c -o $(B)/audio_s_test
 	$(TEST_CC) $(AS_MS2131S) -Wno-int-to-pointer-cast -Wno-unknown-pragmas -fno-sanitize=alignment,shift tests/audio_s_test.c -o $(B)/audio_s31_test
 	$(TEST_CC) -Wno-unknown-pragmas -fno-sanitize=alignment tests/nosig_test.c -o $(B)/nosig_test

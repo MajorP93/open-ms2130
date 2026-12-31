@@ -9,6 +9,8 @@
 static uint8_t regs[0x10000];
 static uint8_t *simreg(unsigned addr);
 #define XREG(addr) (*simreg(addr))
+#define XREG16(addr) (*(uint16_t *)(void *)simreg(addr))
+#define XREG32(addr) (*(uint32_t *)(void *)simreg(addr))
 static unsigned pace;
 #include "../src/hw.c"
 #include "../src/video_common.c"
@@ -101,8 +103,12 @@ int main(void) {
     phase_mask = 0xFFF00FFFu; ticks = 400000;
     regs[0xF007] = 0x08;                                    /* as on the card, before and after every stream */
     video_init();
-    CHECK(sdram_dbg_win == 24 && sdram_dbg_tap == 0);       /* 20..11, across 31 -> 0 */
+    CHECK(sdram_dbg_cal.win == 24 && sdram_dbg_cal.tap == 0);       /* 20..11, across 31 -> 0 */
     CHECK((regs[0xF5C1] & 31) == 0);
+    /* 160 MHz for the receiver, with the bits that the stock firmware sets */
+    static const uint8_t clk[] = { 0x10, 0x02, 0, 0x20, 0, 0x02, 0, 0x01, 0x35, 0x55, 0x55, 0x05, 0, 0, 0, 0, 1 };
+    CHECK(!memcmp(&regs[0xD1C0], clk, sizeof(clk)) && video_receiver_clock() == 7 && !memcmp(&regs[0xD1C0], clk, sizeof(clk)));
+    CHECK((regs[0xF005] & 0x20) && regs[0xF00E] == 0x3F);
     CHECK(regs[0xD188] == 66 && regs[0xD189] == 0xAA && regs[0xD18A] == 0xAA && regs[0xD18B] == 0xA);
 
     /* 1024x768p60 -> 640x480p60, as programmed live */

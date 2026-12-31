@@ -38,6 +38,7 @@ void uvc_on_hdmi_locked(void) {
 }
 static int blanked;
 uint8_t video_is_live(void) { return (uint8_t)told_locked; }
+uint8_t video_receiver_clock(void) { return 7; }        /* locked; the clock itself is in video_s_test.c */
 void video_blank(uint8_t on) { CHECK(told_locked); blanked = on; }
 uint8_t audio_is_streaming(void) { return 0; }
 static int audio_locked, audio_polls, audio_wedged;
@@ -154,9 +155,7 @@ static void expect_size(uint16_t w, uint16_t h) {
 static void test_init(void) {
     uint8_t sum = 0;
     boot();
-    static const uint8_t clk[] = { 0x10, 0x02, 0, 0x20, 0, 0x02, 0, 0x01, 0x35, 0x55, 0x55, 0x05, 0, 0, 0, 0, 1 };
-    CHECK(!memcmp(&regs[0xD1C0], clk, sizeof(clk)));
-    CHECK((regs[0xF005] & 0x20) && regs[0xF00E] == 0x3F && regs[0xF014] == 0x33 && regs[0xF061] == 0x0D);
+    CHECK(hdmi_dbg_rx_clk == 7 && regs[0xF014] == 0x33 && regs[0xF061] == 0x0D);
     CHECK(get32(0xE094) == 0x0112FFF0 && get32(0xE098) == 0xFFFF0800 && get32(0xE080) == 0x30150020);
     CHECK(get32(0xE084) == 0x3F18 && get32(0xE144) == 0x223A && get32(0xE16C) == 0xA92 && get32(0xE174) == 0x11000000);
     CHECK(get32(0xE240) == 0x20000 && get32(0xE800) == 0x4F10 && get32(0xE2C0) == 0x50 && get32(0xE090) == 0x20000000);

@@ -447,7 +447,7 @@ void src_reset(void) {
     src_dbg_lock = 0u;
 }
 
-/* a x b / c without 64-bit library code: long division, one bit of b at a time (c < 2^31) */
+/* a x b / c without 64-bit library code: long division, one bit of b at a time (c < 2^30) */
 static uint32_t src_muldiv(uint32_t a, uint32_t b, uint32_t c) {
     static __xdata uint32_t aq, ar, q, r;
     static __xdata uint8_t i;
@@ -460,12 +460,11 @@ static uint32_t src_muldiv(uint32_t a, uint32_t b, uint32_t c) {
     for (i = 32u; i; i--) {
         q <<= 1;
         r <<= 1;
-        if (r >= c) { r -= c; q++; }
         if (b & 0x80000000uL) {
             q += aq;
             r += ar;
-            if (r >= c) { r -= c; q++; }
         }
+        while (r >= c) { r -= c; q++; }
         b <<= 1;
     }
     return q;
