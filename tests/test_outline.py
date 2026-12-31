@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""tools/outline.py: calls of functions with parameters on the stack stay at their place."""
+"""tools/outline.py: calls of functions with parameters on the stack stay at their place, and shorter addresses keep DPTR."""
 import contextlib
 import io
 from pathlib import Path
@@ -102,6 +102,107 @@ class OutlineTest(unittest.TestCase):
         out = outlined(plain)
         self.assertTrue([label for label, ops in out.items()
                          if label.startswith(outline.PREFIX) and 'lcall\t_two' in ops])
+
+
+def module(code, xseg=(), xiseg=()):
+    """A module with these variables (name, size) and this code, one instruction or label per line."""
+    m = outline.Module.__new__(outline.Module)
+    m.name, m.lines = 'demo', []
+    for area, names in (('XSEG', xseg), ('XISEG', xiseg)):
+        m.lines.append([f'\t.area {area}    (XDATA)', 0])
+        for name, size in names:
+            m.lines += [[name + ':', 0], [f'\t.ds {size}', 0]]
+    m.lines += [['\t.area CSEG    (CODE)', 0], ['_f:', 0]]
+    for op in code.strip().splitlines():
+        op = op.strip()
+        size = 0 if op.endswith(':') else 3 if op.startswith(('mov dptr', 'lcall', 'ljmp')) else 1
+        m.lines.append([op if not size else '\t' + op.replace(' ', '\t', 1), size])
+    return m
+
+
+def code_of(m):
+    ops = [outline.op_of(line).replace('\t', ' ') for line, _ in m.lines]
+    return [op for op in ops[ops.index('_f:') + 1:] if op]
+
+
+class AddressTest(unittest.TestCase):
+    def shorter(self, code, xseg=(('_a', 1), ('_b', 2), ('_c', 1)), xiseg=()):
+        m = module(code, xseg, xiseg)
+        outline.step_addresses(m)
+        return code_of(m)
+
+    def test_next_variable(self):
+        self.assertEqual(self.shorter("""
+            mov dptr,#_a
+            movx a,@dptr
+            mov dptr,#_b
+            movx a,@dptr
+            mov dptr,#(_b + 0x0001)
+            movx a,@dptr
+            mov dptr,#_c
+            movx a,@dptr
+            mov dptr,#_c
+            movx @dptr,a
+            mov dptr,#_a
+            ret"""), ['mov dptr,#_a', 'movx a,@dptr', 'inc dptr', 'movx a,@dptr', 'inc dptr', 'movx a,@dptr',
+                      'inc dptr', 'movx a,@dptr', 'movx @dptr,a', 'mov dptr,#_a', 'ret'])
+
+    def test_registers_and_the_other_segment(self):
+        self.assertEqual(self.shorter("""
+            mov dptr,#0xf084
+            mov dptr,#0xf085
+            mov dptr,#_c
+            mov dptr,#_d
+            mov dptr,#_e
+            ret""", xiseg=(('_d', 1), ('_e', 1))),
+            ['mov dptr,#0xf084', 'inc dptr', 'mov dptr,#_c', 'mov dptr,#_d', 'inc dptr', 'ret'])
+
+    def test_unknown_after(self):
+        for op in ('lcall _g', 'mov dpl,a', 'mov dph,r7', 'pop dpl', 'dec dpl', 'xch a,dph', 'mov dptr,#(0x1FC0 + 2)',
+                   'mov _DPL,a'):
+            code = ['mov dptr,#_a', op, 'mov dptr,#_b', 'ret']
+            self.assertEqual(self.shorter('\n'.join(code)), code, op)
+        for op in ('mov a,dpl', 'push dpl', 'movc a,@a+dptr', 'mov _x,dph'):
+            self.assertEqual(self.shorter(f'mov dptr,#_a\n{op}\nmov dptr,#_b\nret')[2], 'inc dptr', op)
+
+    def test_label(self):
+        # From both ways with the same address, and with another one
+        code = 'mov dptr,#_a\njz 00101$\n{}\n00101$:\nmov dptr,#_b\nret'
+        self.assertIn('inc dptr', self.shorter(code.format('movx a,@dptr')))
+        self.assertNotIn('inc dptr', self.shorter(code.format('mov dptr,#_c')))
+        # A jump from below, seen only after the label
+        loop = 'mov dptr,#_a\n00101$:\nmov dptr,#_b\n{}\ndjnz r7,00101$\nret'
+        self.assertNotIn('inc dptr', self.shorter(loop.format('movx a,@dptr')))
+        self.assertIn('inc dptr', self.shorter(loop.format('mov dptr,#_a')))
+        # Only the jump gets there, not the line above
+        self.assertIn('inc dptr', self.shorter(
+            'mov dptr,#_a\njz 00101$\nmov dptr,#_c\nret\n00101$:\nmov dptr,#_b\nret'))
+        # A jump table
+        self.assertNotIn('inc dptr', self.shorter(
+            'mov dptr,#_a\njmp @a+dptr\n00102$:\nljmp 00101$\n00101$:\nmov dptr,#_b\nret'))
+
+    def test_check(self):
+        # The result has to give every instruction the DPTR it had. Here the check gets to see another one
+        m = module('mov dptr,#_a\nmov dptr,#_b\nret', (('_a', 1), ('_b', 1)))
+        real = outline.track
+
+        def track(function, place):
+            stepped = any(op == outline.NEXT for _, op in function)
+            return real(function, (lambda name, offset: ('elsewhere', offset)) if stepped else place)
+        with patch.object(outline, 'track', track), self.assertRaises(ValueError):
+            outline.step_addresses(m)
+
+    def test_order_of_variables(self):
+        use = 'mov dptr,#_c\nmov dptr,#_a\nmov dptr,#(_b + 1)\nmov dptr,#_c\nmov dptr,#_a\nret'
+        m = module(use, (('_a', 1), ('_b', 2), ('_c', 1), ('_d', 5)), (('_e', 1), ('_f1', 1)))
+        before = sorted(line for line, _ in m.lines)
+        outline.sort_variables(m)
+        self.assertEqual([names for names, *_ in outline.variables(m, 'XSEG')], [['_b'], ['_c'], ['_a'], ['_d']])
+        self.assertEqual([size for _, size, *_ in outline.variables(m, 'XSEG')], [2, 1, 1, 5])
+        self.assertEqual([names for names, *_ in outline.variables(m, 'XISEG')], [['_e'], ['_f1']])
+        self.assertEqual(sorted(line for line, _ in m.lines), before)
+        outline.step_addresses(m)
+        self.assertEqual(code_of(m), ['mov dptr,#_c', 'inc dptr', 'mov dptr,#(_b + 1)', 'inc dptr', 'inc dptr', 'ret'])
 
 
 if __name__ == '__main__':
