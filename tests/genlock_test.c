@@ -147,7 +147,7 @@ static const stream_t M_1440P60 = { 2560, 1440, 1, 2703, 1481, 400331uL };      
 static void defaults(const stream_t *m) {
     vid_dbg_layout = 0;
     cur_out_w = m->w; cur_out_h = g_disp_h = m->h;
-    cur_f006 = m->div; cur_htot = m->htot; cur_vtot = m->vtot;
+    cur_f006 = m->div; cur_htot = m->htot; cur_vtot = match_vtot = m->vtot;
     match_in.tin = m->tin; match_in.low = 0; match_n = 2; match_gl = 1; match_cad = 0; vid_dbg_frc_big = 0;
     vid_top = 20;
     cur_is_mjpeg = 0; frc_low_latency = 1; lat_extreme = 0; par_dbg_on = 1; superspeed = 1;
@@ -477,6 +477,79 @@ static void test_slips(void) {
     CHECK(vsync_late(300) < 1519u && !gl_dbg_slips && !gl_dbg_jumps);
 }
 
+/* While the source changes its rate, the match for the new one, and with it gl_p and GL_BIG, is there before the new timing.
+ * The output is late or early in every frame then, which says nothing about the host */
+static void test_late_between_rates(void) {
+    unsigned i;
+    /* 60 -> 30 Hz: no genlock timing any more, but the output still runs at 60 fps */
+    defaults(&M_1440P60); match_n = 1; match_gl = 0; vid_dbg_frc_big = 1; vid_top = 6; rd_htot = 2750; match_vtot = 1518;
+    locked(&IN_1440P60);
+    rd_dbg_slow = 0;
+    for (i = 0; i < 11; i++) (void)vsync_late(340);
+    CHECK(rd_dbg_slow <= 2u && rd_htot == 2750u);
+    match_vtot = cur_vtot; rd_dbg_slow = 0;                 /* the timing is the one of the match: there it is the host */
+    for (i = 0; i < 11; i++) (void)vsync_late(340);
+    CHECK(rd_dbg_slow == 22u && rd_htot == 2750u);
+    rd_dbg_slow = 0;
+    /* 60 -> 50 Hz: each frame ends 3 ms early */
+    defaults(&M_1440P60); match_n = 1; match_in.low = MATCH_60; vid_dbg_frc_big = 1; vid_top = 6; match_vtot = 1486 + 1338;
+    locked(&IN_1440P60);
+    for (i = 0; i < 40; i++) CHECK(vsync_late(-280) == 1481u + 280u);
+    CHECK(gl_dbg_slips <= 1u && !gl_leave_60);
+    /* the timing of the match again. By rounding they can be one line apart for good */
+    for (match_vtot = cur_vtot - 1u; match_vtot <= cur_vtot + 1u; match_vtot++) {
+        gl_dbg_slips = 0;
+        for (i = 0; i < 11; i++) (void)vsync_late(-280);
+        CHECK(gl_dbg_slips == 11u && !gl_leave_60);
+    }
+}
+
+/* The source changes its rate, and gl_p follows 0.2 to 0.3 s later. Until then every input event is off, and the output
+ * with it, but that is not the host's fault: the stream has to keep its rate. Here both run on a common time axis */
+typedef struct { double in_ms, out_ms; } rate_t;
+static void run_rates(rate_t *r, double period_ms, unsigned ms, double jitter_ms) {
+    static unsigned n;
+    double t, end;
+    for (t = r->in_ms < r->out_ms ? r->in_ms : r->out_ms, end = t + ms; t < end && !gl_leave_60; t += 0.125) {
+        usb_uframe = (uint16_t)(t * 8.0) & 0x3FFFu;
+        if (t >= r->in_ms) {
+            xreg[HDMI_PDEC_ISTS + 2u] = 0x04u;
+            r->in_ms += period_ms + ((n++ & 1u) ? jitter_ms : -jitter_ms);
+        } else {
+            xreg[HDMI_PDEC_ISTS + 2u] = 0u;
+        }
+        if (t >= r->out_ms) xreg[REG_TG_LATCH_ADDR] = 0u;
+        video_genlock_poll();
+        if (t >= r->out_ms) r->out_ms += VTOT * out_line() / 512.0;
+    }
+}
+static void test_input_rate_change(void) {
+    static const double rates[] = { 1000.0 / 50.0, 1000.0 / 57.0, 1000.0 / 30.0, 1000.0 / 24.0, 1000.0 / 75.0 };
+    unsigned i;
+    rate_t r;
+    for (i = 0; i < 4u * sizeof(rates) / sizeof(rates[0]); i++) {
+        defaults(&M_1440P60); match_n = 1; match_gl = 1; match_in.low = MATCH_60; vid_dbg_frc_big = 1; vid_top = 6;
+        locked(&IN_1440P60);
+        video_streaming = 1; gl_dbg_state = 0;
+        r.in_ms = 1000.0; r.out_ms = 1005.0 + (i & 3u) * 4.0;
+        run_rates(&r, gl_p / 512.0, 500, 0.1);
+        CHECK(gl_dbg_state == 2u && !gl_dbg_slips);
+        run_rates(&r, rates[i >> 2], 400, 0.1);             /* gl_p stays */
+        CHECK(!gl_leave_60);
+        run_rates(&r, gl_p / 512.0, 400, 0.1);              /* back again */
+        CHECK(!gl_leave_60 && gl_dbg_state == 2u);
+        /* a steady input leaves the counts alone, also after 0.24 ms of jitter; one event that is 0.7 ms off doesn't */
+        gl_dbg_slips = 9; rd_dbg_slow = 9; gl_dbg_behind = 9; gl_cnt = 1;
+        run_rates(&r, gl_p / 512.0, 150, 0.12);
+        CHECK(gl_dbg_slips == 9u && rd_dbg_slow == 9u);
+        r.in_ms += 0.7;
+        run_rates(&r, gl_p / 512.0, 40, 0.0);
+        CHECK(gl_dbg_slips <= 1u && !rd_dbg_slow);
+        video_streaming = 0;
+        video_genlock_poll();
+    }
+}
+
 /* --- gl_cadence(): m output frames in m + 1 input periods --- */
 
 /* 60 Hz -> 50 fps: five output frames in six input periods, so the phase grows by a fifth of an input period per
@@ -619,7 +692,10 @@ static void test_leave_60(void) {
     xreg[0xF1AC] = 9;                                       /* it has ended, 16.8 ms after the VSYNC */
     gl_now = t + 8600u; usb_uframe = (uint16_t)((t + 8600u + 64u) >> 6);    /* and the new timing took 125 us */
     gl_first = 0; xreg[REG_TG_LATCH_ADDR] = 0;
+    xreg[HDMI_PDEC_ISTS + 2u] = 0x04u; xreg[HDMI_PDEC_ICLR + 2u] = 0;
     video_leave_60();
+    CHECK(xreg[HDMI_PDEC_ICLR + 2u] == 0x04u);              /* an input VSYNC in between: nobody knows when */
+    xreg[HDMI_PDEC_ISTS + 2u] = 0;
     CHECK(gl_leave_60 == 0u && big_60_off == 1u && new_framerate == 1u);
     CHECK(FROZEN && rd_state == 7u && rd_left == 0u && rd_t1 == t + 8600u + 2u * 8540u);
     CHECK(gl_first);                                        /* the next frame's phase is whatever it is */
@@ -1239,6 +1315,19 @@ static void test_poll_host_behind(void) {
     output_frames(20, 163);
     CHECK(!gl_behind);
     stream_stops();
+    /* the lag of a source that changes its mode (one long pass) goes with the first input VSYNC of the new phase */
+    tearfree_60();
+    output_frames(3, 133);
+    (void)poll_pass(400, OUT_VSYNC);
+    CHECK(gl_behind);
+    (void)poll_pass(60, IN_VSYNC);                          /* late: says nothing */
+    for (k = 0; k < 40; k++) (void)poll_pass(1, 0);
+    (void)poll_pass(1, IN_VSYNC);
+    CHECK(gl_dbg_behind == 0u);
+    behind_t = usb_uframe + 20u;
+    (void)poll_to(behind_t, 1, OUT_VSYNC);
+    CHECK(!gl_behind);
+    stream_stops();
     /* a restart of the genlock in a running stream: the time since the last output VSYNC says nothing */
     tearfree_60();
     gl_dbg_state = 0; gl_dbg_behind = 5000; usb_uframe += 400; behind_t = usb_uframe;
@@ -1465,6 +1554,8 @@ int main(void) {
     test_steps();
     test_first_correction();
     test_slips();
+    test_late_between_rates();
+    test_input_rate_change();
     test_cadence();
     test_hold();
     test_leave_60();

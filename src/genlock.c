@@ -14,6 +14,7 @@
 
 static void video_big_calc(void);
 static void video_low_apply(uint8_t enabled);
+static void gl_input_moved(void);
 
 /* Over 1080p at a part of the input's rate, or without genlock timing: the latency setting changes the read clock */
 #define GL_BIG  (vid_dbg_frc_big && !match_gl)
@@ -1052,6 +1053,9 @@ static void gl_on_output(void) {
         gl_first = 1u;
     }
     if (gl_dbg_state == 2u) {
+        /* The source changes its rate: gl_p and GL_BIG can come from the match for the new one (video_check_input) while the
+         * output still runs with the old timing. One line is only rounding (video_big_vtot) */
+        if ((uint16_t)(match_vtot - cur_vtot + 1u) > 2u) gl_input_moved();
         gl_e = (int16_t)(gl_now - gl_t_in);
         if (GL_BIG && !par_slide) rd_start();
         /* gl_slot is 0 while match_cad is new and gl_setup() hasn't run for it: an input re-check can come in between */
@@ -1138,11 +1142,26 @@ void video_leave_60(void) {
     gl_first = 1u;
     big_60_off = 1u;                         /* 30 fps, until the host opens the next stream */
     video_update_framerate();
+    (void)gl_avi_event();                    /* that took ~5 ms: an input VSYNC in it has no time */
     /* End this frame now: never below the current line (see above), and it can't have counted more than this */
     gl_time();
     t_out = ((uint16_t)(gl_now - t_out) << 1) / (line >> 1) + 8u;
     gl_arm((gl_leave_60 == 2u || t_out > VTOT_MAX) ? VTOT_MAX : t_out);
     gl_leave_60 = 0u;
+}
+
+/*
+ * An input event is not where gl_p puts it: the source changes its rate, or its signal has just come back. The output is off
+ * by as much, in every frame until gl_p follows (0.2 to 0.3 s, hdmirx_poll_framerate), or until the steps have made up for
+ * it. The host has no part in that, but all three counts of what it was late took it for slow, and the stream went on at a
+ * lower rate or with a slower read until the next start (60 -> 50 Hz: 25 fps in 12 of 24 streams). So they start again. The
+ * same when gl_p is new and the output timing isn't, see gl_on_output()
+ */
+#define GL_MOVED_MIN 256u                /* 0.5 ms. A steady input stays below 0.25, also with nonstop status reads */
+static void gl_input_moved(void) {
+    gl_dbg_slips = 0u;
+    rd_dbg_slow = 0u;
+    gl_dbg_behind = 0u;
 }
 
 /* Main loop, every pass */
@@ -1212,6 +1231,8 @@ void video_genlock_poll(void) {
         if (late) {
             gl_dbg_late_in++;                /* keep the older event: the phase is mod P */
         } else {
+            /* The time since the last one is about 0 or a period */
+            if ((uint16_t)(gl_now - gl_t_in - GL_MOVED_MIN) < (uint16_t)(gl_p - 2u * GL_MOVED_MIN)) gl_input_moved();
             gl_t_in = gl_now;
             gl_age = 0u;
             gl_dbg_state = 2u;
