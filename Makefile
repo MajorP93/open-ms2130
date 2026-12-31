@@ -114,7 +114,7 @@ NOOPT_video_timing = --noinvariant --noinduction --nogcse
 # The line with spi_xfer: the loops that run for every byte of a firmware update.
 OUTLINE_KEEP = main led_poll reg_wait aclk_write aclk_t0_isr evt_waiting evt_next video_genlock_poll gl_time gl_avi_event gl_arm par_poll par_sample par_wait rd_poll rd_hold rd_base_clock rd_long_line rd_restore \
             video_watchdog_poll \
-            hdmirx_poll hdmirx_watch hdmirx_input_wrong hdmirx_read_avi hdmirx_is_dvi hdmirx_muted audio_watchdog_poll audio_poll_rate \
+            hdmirx_poll hdmirx_watch hdmirx_input_wrong hdmirx_timing_ready hdmirx_read_avi hdmirx_is_dvi hdmirx_muted audio_watchdog_poll audio_poll_rate \
             usb_hid_poll handle_dwc3_event uvc_poll nosig_poll uvc_stream_on_xfer_complete \
             dwc3_uframe dwc3_reg_read dwc3_reg_write dwc3_mem_read32 dwc3_mem_write32 \
             spi_xfer spi_read_end spi_flash_write_page dwc3_mem_read_bytes ep0_put ep0_flush \
@@ -130,7 +130,7 @@ RELS = $(patsubst src/%.c,$(B)/%.rel,$(SRCS))
 
 all: $(B)/open_ms2130.bin
 
-$(B) $(B)/raw:
+$(B) $(B)/raw $(B)/long:
 	mkdir -p $@
 
 # Git build ID (HID status page 11); only rewritten when it changes
@@ -140,17 +140,29 @@ $(B)/fw_version.h: FORCE | $(B)
 $(B)/raw/hid_cmd.rel: $(B)/fw_version.h
 
 .DELETE_ON_ERROR:
-# C -> $(B)/raw/*.asm, then tools/outline.py makes all of them smaller together -> $(B)/*.asm
+# C -> $(B)/raw/*.asm, then tools/outline.py makes all of them smaller together -> $(B)/long/*.asm. The link of these tells
+# tools/short_calls.py the addresses, with which it makes the calls shorter -> $(B)/*.asm
 RAW = $(patsubst src/%.c,$(B)/raw/%.rel,$(SRCS))
+LONG = $(patsubst src/%.c,$(B)/long/%.rel,$(SRCS))
 $(B)/raw/%.rel: src/%.c Makefile $(wildcard src/*.h) | $(B)/raw
 	$(SDCC) $(CFLAGS) $(NOOPT_$*) $(SEG_$*) -S $< -o $(B)/raw/$*.asm
 	$(SDAS) -plosgffw $@ $(B)/raw/$*.asm
 
-$(B)/outline.stamp: $(RAW) tools/outline.py
-	$(PYTHON) tools/outline.py --out $(B) --keep "$(OUTLINE_KEEP)" $(RAW:.rel=.asm)
+$(B)/outline.stamp: $(RAW) tools/outline.py | $(B)/long
+	$(PYTHON) tools/outline.py --out $(B)/long --keep "$(OUTLINE_KEEP)" $(RAW:.rel=.asm)
 	touch $@
 
-$(B)/%.rel: $(B)/outline.stamp
+$(B)/long/%.rel: $(B)/outline.stamp
+	$(SDAS) -plosgffw $@ $(B)/long/$*.asm
+
+$(B)/long/open_ms2130.ihx: $(LONG)
+	$(SDCC) $(LDFLAGS) $(LONG) -o $@
+
+$(B)/short.stamp: $(B)/long/open_ms2130.ihx tools/short_calls.py tools/outline.py
+	$(PYTHON) tools/short_calls.py --out $(B) --map $(B)/long/open_ms2130.map $(LONG:.rel=.asm)
+	touch $@
+
+$(B)/%.rel: $(B)/short.stamp
 	$(SDAS) -plosgffw $@ $(B)/$*.asm
 
 $(B)/open_ms2130.ihx: $(RELS)
@@ -333,7 +345,7 @@ test: $(wildcard tests/*_test.c tests/test_*.h) tests/nosig_check.py tests/pack_
 test: $(B)/fw_version.h
 
 # Leave local research, backups and release artifacts alone.
-GENERATED = raw/* outline.stamp *.rel *.asm *.lst *.rst *.sym open_ms2130.ihx open_ms2130.lk open_ms2130.map \
+GENERATED = raw/* long/* outline.stamp short.stamp *.rel *.asm *.lst *.rst *.sym open_ms2130.ihx open_ms2130.lk open_ms2130.map \
             open_ms2130.mem open_ms2130.bin fw_version.h open-ms2130-ctl open-ms2130-ctl.exe \
             ctl_win_test.exe hdmitx_test hdmitx_s_test codec_test codec_s_test audio_clock_test flash_tool_test spi_flash_test flash_update_test restart_test hdmirx_s_test hdmirx_test hdmirx_test_ms2130 video_s_test audio_s_test audio_s31_test nosig_test nosig_s_test nosig_frames/* \
             open-ms2130-flash open-ms2130-flash.exe settings_test audio_clock_test_ms2130 usb_hid_test usb_hid_test_ms2130 usb_hid_s_test uvc_test uvc_s_test \

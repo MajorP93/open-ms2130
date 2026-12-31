@@ -38,6 +38,7 @@ the output tore 3 frames in a row about once per 2,000 frames.
 """
 import argparse
 from collections import Counter, defaultdict
+from functools import lru_cache
 import heapq
 from pathlib import Path
 import re
@@ -54,9 +55,12 @@ SAFE = set("mov movx inc dec clr setb cpl add addc subb anl orl xrl swap "
            "rl rlc rr rrc mul div xch".split())
 CALL = re.compile(r'lcall\t_\w+$')          # a function by name; it returns into the helper
 END = re.compile(r'(ret|ljmp\t_\w+)$')      # the end of a function; a run can only end with it
+FUNCTION = re.compile(r'(_\w+):')
+FIXED = re.compile(r'[.$]|\b_?sp\b|@r[01]', re.I)     # depends on the place, or on the stack
 PREFIX = '__outline_'
 PASSES = 3
 MIN_RUN, MAX_RUN = 4, 64                    # bytes, instructions (bounds the search)
+CALL_SIZE = 2.7                             # B: 3, and 2 for the third or so that tools/short_calls.py makes shorter
 # Segments with ordinary code. The others hold code that has to stay exactly as it is (src/reload.h, src/restart_rom.c)
 CODE_AREAS = {'CSEG', 'RLDGAP', 'RLDEND'}
 
@@ -73,7 +77,7 @@ class Module:
                       - set(re.findall(r'\.globl\s+(\w+)', text)))
 
     def owner(self, op):
-        return self.name if any(s in self.local for s in re.findall(r'\b_\w+', op)) else ''
+        return self.name if '_' in op and any(s in self.local for s in re.findall(r'\b_\w+', op)) else ''
 
 
 def instruction_sizes(listing):
@@ -99,6 +103,7 @@ def normalize(line, size):
     return [line, size]
 
 
+@lru_cache(maxsize=None)                    # the same lines come up again and again
 def op_of(line):
     return line.partition(';')[0].strip()
 
@@ -109,7 +114,7 @@ def framed(modules):
     for module in modules:
         func = None
         for line, size in module.lines:
-            label = re.match(r'^(_\w+):', line)
+            label = FUNCTION.match(line)
             if label:
                 func = label[1]
             elif size and re.search(r'\b_bp\b', op_of(line)):
@@ -121,7 +126,7 @@ def blocks(module, keep, no_call=()):
     """Runs of (line number, (instruction, owner), size) that can move into a helper."""
     code, func, block = False, None, []
     for i, (line, size) in enumerate(module.lines):
-        label = re.match(r'^(_\w+):', line)
+        label = FUNCTION.match(line)
         if label:
             func = label[1]
         op = op_of(line)
@@ -132,7 +137,7 @@ def blocks(module, keep, no_call=()):
         shareable = code and size and func not in keep
         end = shareable and END.match(op)
         if end or (shareable and (op.split()[0] in SAFE or CALL.match(op) and op.split()[1] not in no_call)
-                   and not re.search(r'[.$]|\b_?sp\b|@r[01]', op, re.I)):
+                   and not FIXED.search(op)):
             block.append((i, (op, module.owner(op)), size))
             if not end:
                 continue
@@ -168,6 +173,20 @@ def functions(module):
     yield function
 
 
+def table_lines(function):
+    """The lines of the jump tables: a label and .db, ljmp or sjmp lines after `jmp @a+dptr`, up to the next label. They
+    have to stay as they are, because the index is computed from their size"""
+    found, labels = set(), 0
+    for i, op in function:
+        if op.startswith('jmp\t'):
+            labels = 2
+        elif LABEL.match(op):
+            labels = max(labels - 1, 0)
+        elif labels:
+            found.add(i)
+    return found
+
+
 def track(function, place):
     """line number -> (DPTR before the instruction, DPTR after it), where the code can get to. place(name, offset) says
     where a variable is, as (segment, number). At a label DPTR is known if it is the same on every way there."""
@@ -177,15 +196,10 @@ def track(function, place):
         old = at_label.get(label, dptr)
         at_label[label] = dptr if old == dptr else UNKNOWN
 
-    # A jump table is a label and .db, ljmp or sjmp lines, up to the next label. The code gets to each of its targets
-    # with DPTR somewhere in the table
-    table = 0
-    for _, op in function:
-        if op.startswith('jmp\t'):
-            table = 2
-        elif LABEL.match(op):
-            table = max(table - 1, 0)
-        elif table or not BRANCH.match(op):
+    # The code gets to each target of a jump table with DPTR somewhere in the table
+    tables = table_lines(function)
+    for i, op in function:
+        if i in tables or not (LABEL.match(op) or BRANCH.match(op)):
             at_label.update(dict.fromkeys(re.findall(r'\d+\$', op), UNKNOWN))
     before = None
     while at_label != before:                   # until nothing new comes in from a jump back
@@ -325,20 +339,14 @@ def drop_reloads(module):
 def share(modules, helpers, keep):
     """One pass. Returns the size of the new helpers."""
     total = 0
-    copies = defaultdict(list)
     no_call = framed(modules)
+    code = []                               # (module, line number, instruction, size, instructions left in the block)
     for m, module in enumerate(modules):
         for block in blocks(module, keep, no_call):
-            for start in range(len(block)):
-                size, key = 0, ()
-                for i, op, length in block[start:start + MAX_RUN]:
-                    size += length
-                    key += (op,)
-                    if size >= MIN_RUN:
-                        copies[key, size].append((m, block[start][0], i))
+            code += [(m, i, op, size, len(block) - n) for n, (i, op, size) in enumerate(block)]
 
-    def saved(count, ops, size):            # each copy becomes 3 B; the helper needs a ret
-        return count * (size - 3) - size - (not END.match(ops[-1][0]))
+    def saved(count, ops, size):            # each copy becomes a call; the helper needs a ret
+        return count * (size - CALL_SIZE) - size - (not END.match(ops[-1][0]))
 
     def free(sites):
         """The copies that don't overlap each other or a run that has already moved."""
@@ -350,20 +358,35 @@ def share(modules, helpers, keep):
                 selected.append((m, start, end))
         return selected
 
+    # All runs that occur more than once, one instruction longer each time: only what follows a repeated run can be one
+    runs, found = {(): range(len(code))}, []
+    for length in range(1, MAX_RUN + 1):
+        longer = defaultdict(list)
+        for run, starts in runs.items():
+            for n in starts:
+                if code[n][4] >= length:
+                    longer[run, code[n + length - 1][2]].append(n)
+        runs = {}
+        for number, starts in enumerate(starts for starts in longer.values() if len(starts) > 1):
+            runs[number] = starts
+            first = starts[0]
+            size = sum(part[3] for part in code[first:first + length])
+            ops = tuple(part[2] for part in code[first:first + length])
+            if size >= MIN_RUN and saved(len(starts), ops, size) > 0:
+                found.append((first, length, ops, size, [(code[n][0], code[n][1], code[n + length - 1][1]) for n in starts]))
     used = [set() for _ in modules]
-    # The run that saves most first. A run loses copies to the ones before it, so count again when it is
-    # its turn, and put it back if it isn't the best any more
-    heap = [(-saved(len(sites), *run), n, run, sites) for n, (run, sites) in enumerate(copies.items())
-            if saved(len(sites), *run) > 0]
+    # The run that saves most first, of equal ones the one that comes first. A run loses copies to the ones before it, so
+    # count again when it is its turn, and put it back if it isn't the best any more
+    heap = [(-saved(len(sites), ops, size), first, length, (ops, size), sites) for first, length, ops, size, sites in found]
     heapq.heapify(heap)
     while heap:
-        _, n, (ops, size), sites = heapq.heappop(heap)
+        _, first, length, (ops, size), sites = heapq.heappop(heap)
         selected = free(sites)
         gain = saved(len(selected), ops, size)
         if gain <= 0:
             continue
         if heap and gain < -heap[0][0]:
-            heapq.heappush(heap, (-gain, n, (ops, size), sites))
+            heapq.heappush(heap, (-gain, first, length, (ops, size), sites))
             continue
         label = f'{PREFIX}{len(helpers)}'
         # Where the module's own symbols are visible, or in the first module that uses it
