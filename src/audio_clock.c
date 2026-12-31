@@ -197,11 +197,11 @@ static uint32_t aclk_now(void) {
     return t;
 }
 
-/* __reentrant here and below: spilled registers go to the stack, internal RAM has no room */
-static void aclk_count(uint32_t t) __reentrant {
-    static __xdata int32_t d, q;             /* one operation at a time: no temporaries in internal RAM */
-    d = (int32_t)t;
-    d -= (int32_t)aclk_adv_t;
+/* Here and below one operation at a time, on XDATA variables: internal RAM has no room for temporaries */
+static void aclk_count(uint32_t t) {
+    static __xdata int32_t d, q;
+
+    d = (int32_t)(t - aclk_adv_t);
     aclk_adv_t = t;
     q = aclk_q[aclk_cur];
     d *= q;
@@ -281,14 +281,21 @@ static __xdata int32_t  aclk_dev;    /* aclk_adv of the interval */
 
 /* Check one interval (aclk_duf uframes, aclk_dt ticks) and take crystal minus host time from it. In two parts, because
  * every main loop pass has to be short: aclk_filter() follows */
-static uint8_t aclk_integrate(void) __reentrant {
-    uint32_t c, h;
+static uint8_t aclk_integrate(void) {
+    static __xdata uint32_t c, h;
+
     if (aclk_dbg_per) {
         c = aclk_dt * aclk_dbg_per;                       /* CPU clocks */
-        aclk_dbg_d = (int32_t)(c - (uint32_t)aclk_duf * ACLK_UF);
+        h = aclk_duf;
+        h *= ACLK_UF;
+        h = c - h;
+        aclk_dbg_d = (int32_t)h;
+        if (aclk_dbg_d < 0) h = 0uL - h;
         /* > 2 ticks (readout) + 0.4 % off: SOFFN wrapped (> 2 s gap) or stopped (U1/U2) */
-        h = 2uL * aclk_dbg_per + (c >> 8);
-        if (aclk_dbg_d > (int32_t)h || aclk_dbg_d < -(int32_t)h) return 0u;
+        c >>= 8;
+        c += aclk_dbg_per;
+        c += aclk_dbg_per;
+        if (h > c) return 0u;
     }
     if (aclk_duf <= 4000u) {             /* calibration sums (no wrap check without per) */
         aclk_dbg_uf += aclk_duf;
@@ -441,11 +448,13 @@ void src_reset(void) {
 }
 
 /* a x b / c without 64-bit library code: long division, one bit of b at a time (c < 2^31) */
-static uint32_t src_muldiv(uint32_t a, uint32_t b, uint32_t c) __reentrant {
+static uint32_t src_muldiv(uint32_t a, uint32_t b, uint32_t c) {
     static __xdata uint32_t aq, ar, q, r;
     static __xdata uint8_t i;
     aq = a / c;
-    ar = a - aq * c;                 /* a % c: the library's 32-bit modulo would be 319 B for this one use */
+    q = aq * c;
+    ar = a;
+    ar -= q;                         /* a % c: the library's 32-bit modulo would be 319 B for this one use */
     q = 0uL;
     r = 0uL;
     for (i = 32u; i; i--) {
@@ -462,7 +471,7 @@ static uint32_t src_muldiv(uint32_t a, uint32_t b, uint32_t c) __reentrant {
     return q;
 }
 
-static void src_setup(uint32_t per) __reentrant {
+static void src_setup(uint32_t per) {
     static __xdata uint32_t v;
     src_cts = acr_cts;
     src_n_acr = acr_n;
@@ -481,7 +490,10 @@ static void src_setup(uint32_t per) __reentrant {
     src_dbg_k4 = (v > 255uL) ? 0u : (uint8_t)v;
     video_genlock_poll();
     if (src_dbg_k4 < 2u || src_dbg_k4 > 8u) return;
-    src_per = src_muldiv(src_pix * src_dbg_k4, acr_n * 250uL, src_cts);
+    v = src_pix * src_dbg_k4;
+    per = acr_n;
+    per *= 250uL;
+    src_per = src_muldiv(v, per, src_cts);
     video_genlock_poll();
     v = src_per >> 8;
     if (v < HDMI_FRAME_TICKS_MIN || v > HDMI_FRAME_TICKS_MAX) return;
@@ -496,16 +508,17 @@ static void src_setup(uint32_t per) __reentrant {
 }
 
 /* 10 Hz, after the rate was read */
-void src_measure(uint32_t rate) __reentrant {
+void src_measure(uint32_t rate) {
     static __xdata uint32_t per, pix;
     static __xdata int32_t  x, dc;
+    uint8_t i;
+
     per = hdmirx_get_frame_ticks_now();
     if (rate != 48000uL || !acr_cts || !per) { src_reset(); return; }
     pix = hdmirx_get_input_htot();
     x = hdmirx_get_input_vtot();
     pix *= (uint32_t)x;
-    dc = (int32_t)acr_cts;
-    dc -= (int32_t)src_cts;
+    dc = (int32_t)(acr_cts - src_cts);
     if (!src_cts || pix != src_pix || acr_n != src_n_acr || dc > SRC_CTS_STEP || dc < -SRC_CTS_STEP) {
         src_dbg_lock = 0u;
         src_pix = pix;
@@ -533,7 +546,7 @@ void src_measure(uint32_t rate) __reentrant {
     src_bad = 0u;
     x <<= 5;
     x -= src_avg;
-    x >>= src_shift;
+    for (i = src_shift; i; i--) x >>= 1;
     src_avg += x;                                     /* plain mean at first, then over 128 readings */
     if (src_shift < 7u && src_dbg_n >= (uint8_t)(1u << src_shift)) src_shift++;
     if (src_dbg_n != 255u) src_dbg_n++;
