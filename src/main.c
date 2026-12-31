@@ -117,6 +117,7 @@ void main(void) {
     LED_IN = 1;      /* LEDs off until led_poll() */
     LED_IN_D = 0;
 #endif
+
 #if CPU_X > 1u
     cpu_clock_init();
 #endif

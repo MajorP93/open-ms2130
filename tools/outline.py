@@ -20,9 +20,10 @@ the listing (.lst) of a first assembly of each (Makefile):
 4. Jumps. SDCC picks `ljmp` or a branch around one by its own estimate of the distance. With the
    real one most of them fit a short jump.
 
-Each step checks its result before anything is written: DPTR has to have the value SDCC gave it
-wherever an address was replaced, the calls are expanded again and compared, and after the jumps every
-instruction has to have the same successors.
+Before anything is written, the calls are expanded again and compared, and after the jumps every instruction has to
+have the same successors. After the first step DPTR has to have the value SDCC gave it, but track() says so in both
+cases: what it doesn't know about the code (a new kind of jump, another way to write DPTR) isn't found there, and
+nothing checks the second step. So a change there needs a test in tests/test_outline.py.
 
 (An SDCC --peep-file rule can't share code: SDCC's peephole liveness assumes a call reads no
 r0-r7 and drops the register moves that feed the shared code.)
@@ -176,8 +177,15 @@ def track(function, place):
         old = at_label.get(label, dptr)
         at_label[label] = dptr if old == dptr else UNKNOWN
 
-    for _, op in function:                      # labels in a jump table
-        if not BRANCH.match(op) and not LABEL.match(op):
+    # A jump table is a label and .db, ljmp or sjmp lines, up to the next label. The code gets to each of its targets
+    # with DPTR somewhere in the table
+    table = 0
+    for _, op in function:
+        if op.startswith('jmp\t'):
+            table = 2
+        elif LABEL.match(op):
+            table = max(table - 1, 0)
+        elif table or not BRANCH.match(op):
             at_label.update(dict.fromkeys(re.findall(r'\d+\$', op), UNKNOWN))
     before = None
     while at_label != before:                   # until nothing new comes in from a jump back
@@ -293,16 +301,17 @@ def drop_reloads(module):
         for i, op in function:
             name, _, args = op.partition('\t')
             to, _, value = args.partition(',')
+            to = re.sub(r'^ar(?=[0-7]$)', 'r', to)      # the same register
             at = dptr.get(i, (UNKNOWN,))[0]
             variable = at if at and at[0] in ('XSEG', 'XISEG') else None        # not a register of the chip
             source = {'movx\ta,@dptr': variable, 'clr\ta': '#0x00'}.get(
                 op, value if re.match(r'mov\ta,(r[0-7]|#\S+)$', op) else None)
             written = re.match(r'(?:mov|inc|dec)\ta?(r[0-7])\b', op)
-            if source and source in same or op == f'mov\t{to},a' and to in same:
+            if source and source in same or name == 'mov' and value == 'a' and to in same:
                 module.lines[i] = ['', 0]
             elif source:
                 same = {source}
-            elif op == f'mov\t{to},a' and written:
+            elif name == 'mov' and value == 'a' and written:
                 same.add(to)
             elif op == 'movx\t@dptr,a':
                 same = {s for s in same if isinstance(s, str)} | ({variable} if variable else set())

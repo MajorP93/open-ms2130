@@ -33,6 +33,7 @@ __xdata uint8_t  vid_dbg_starts;
 __xdata uint16_t vid_dbg_latch;       /* ms until 0xF620 cleared at the last start, 0xFFFF = never */
 __xdata uint16_t vid_dbg_src_rate;    /* input frame rate x 100 */
 __xdata sdram_cal_t sdram_dbg_cal;    /* read phase of the SDRAM */
+
 static __bit video_streaming;
 static __xdata uint8_t  in_state = VID_IN_NO_SIGNAL;
 /* Input encoding as 0xF130 wants it (HDMI_CS_* counts differently) */
@@ -88,6 +89,7 @@ static const __code vmode_t vmodes[] = {
 static void set8(uint16_t a, uint8_t m) { XREG(a) |= m; }
 static void clr8(uint16_t a, uint8_t m) { XREG(a) &= (uint8_t)~m; }
 static void mod8(uint16_t a, uint8_t m, uint8_t v) { XREG(a) = (uint8_t)((XREG(a) & (uint8_t)~m) | v); }
+
 /* Not delay_ms(): the length of these waits was tried on a card, and they serve USB */
 static void wait_ms(uint8_t ms) {
     while (ms--) {
@@ -132,7 +134,7 @@ static uint8_t clock_set(uint8_t ch, uint32_t rate) {
     set8(0xF00Eu, gate);
     set8(base + 1u, 0x02u);
     XREG(base + 16u) = 1u;
-    for (n = 0u; n < 100u; n++) {        /* like stock, on without a lock after that */
+    for (n = 0u; n < 10u; n++) {
         st = XREG(base + 22u) & 0x07u;
         if (st == 7u) break;
         wait_ms(1u);
@@ -141,7 +143,14 @@ static uint8_t clock_set(uint8_t ch, uint32_t rate) {
 }
 
 uint8_t video_receiver_clock(void) {
-    return clock_set(CLK_PIXEL, 160000uL);
+    uint8_t n, st = clock_set(CLK_PIXEL, 160000uL);
+
+    /* Stock gives this one 100 polls, and carries on without a lock as well */
+    for (n = 90u; n && st != 7u; n--) {
+        wait_ms(1u);
+        st = XREG(0xD1D6) & 0x07u;
+    }
+    return st;
 }
 
 /* --- SDRAM --- */
@@ -368,6 +377,7 @@ static uint8_t is_standard(uint16_t w, uint16_t h) {
     }
     return 0u;
 }
+
 
 /* The buffers' registers start at 0xF580 (picture), 0xF860 (encoded frames) and 0xFE80 (chroma of NV12) */
 static void buffer_run(uint16_t base, uint8_t on) {

@@ -591,6 +591,7 @@ static void hdmirx_s_set_channels(uint16_t v) {
 static void hdmirx_s_core_init(void) {
     hdmi_dbg_phy_err = 0u;
     hdmi_dbg_rx_clk = video_receiver_clock();
+
     dwc_hdmi_write32(HDMI_CORE_SW_RST, 1uL);
     run_table(phy_init_table);
     hdmirx_core_setup();

@@ -371,6 +371,7 @@ __sbit __at(0xB6) LED_OUT_D; /* P3.6: 0 = P2.6 is an output */
 #define LED_LINE()    LED_OUT
 #endif
 #define LED_LOW_POLLS 250u          /* main loop passes in a row: the LED takes a while to pull the pin up */
+
 void hdmitx_led_poll(void) {
     if (hdmitx_dbg_led_low == LED_LOW_POLLS) return;
     if (tx_monitor) {

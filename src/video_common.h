@@ -15,4 +15,5 @@ typedef struct {
     uint8_t pass[4];                    /* tap n passed = bit (n & 7) of [n >> 3] */
 } sdram_cal_t;
 void    video_tap_choose(__xdata sdram_cal_t *cal);     /* pass[] -> tap and win */
+
 #endif /* VIDEO_COMMON_H */

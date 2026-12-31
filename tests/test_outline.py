@@ -177,9 +177,19 @@ class AddressTest(unittest.TestCase):
         # Only the jump gets there, not the line above
         self.assertIn('inc dptr', self.shorter(
             'mov dptr,#_a\njz 00101$\nmov dptr,#_c\nret\n00101$:\nmov dptr,#_b\nret'))
-        # A jump table
-        self.assertNotIn('inc dptr', self.shorter(
-            'mov dptr,#_a\njmp @a+dptr\n00102$:\nljmp 00101$\n00101$:\nmov dptr,#_b\nret'))
+
+    def test_jump_table(self):
+        # switch (v) { case 0: a = ..; /* fall through */ case 1: a = ..; } as SDCC writes it. The way through the second
+        # entry comes with the address of the table, so the load at its target has to stay
+        for table in ('sjmp 00101$\nsjmp 00102$', 'ljmp 00101$\nljmp 00102$', '.db 00101$\n.db 00102$'):
+            for second in ('mov dptr,#_a', 'mov dptr,#_b'):
+                code = ['mov dptr,#00117$', 'jmp @a+dptr', '00117$:', *table.split('\n'), '00101$:', 'mov dptr,#_a',
+                        'movx @dptr,a', '00102$:', second, 'movx a,@dptr', 'ret']
+                self.assertEqual(self.shorter('\n'.join(code)), code)
+        # Behind the table everything is as usual
+        self.assertIn('inc dptr', self.shorter('mov dptr,#00117$\njmp @a+dptr\n00117$:\nsjmp 00101$\nsjmp 00102$\n'
+                                               '00101$:\nmov dptr,#_a\nsjmp 00103$\n00102$:\nmov dptr,#_a\n00103$:\n'
+                                               'mov dptr,#_b\nret'))
 
     def test_check(self):
         # The result has to give every instruction the DPTR it had. Here the check gets to see another one
@@ -219,6 +229,8 @@ class AddressTest(unittest.TestCase):
         # Something else is there now
         stays('mov dptr,#_a; movx @dptr,a; mov dptr,#_b; movx a,@dptr')
         stays('mov r7,a; mov ar7,r6; mov a,r7')
+        stays('mov ar7,a; mov r7,#0x05; mov ar7,a')
+        gone('mov ar7,a; mov r6,#0x05; mov a,r7')
         for op in ('inc r7', 'pop ar7', 'mov r7,#0x01', 'anl ar7,#0x01', 'lcall _g', 'inc a', 'mov @r0,a', '00101$:',
                    'xch a,r7', 'add a,r7', 'movx a,@dptr'):
             stays(f'mov r7,a; {op}; mov a,r7')

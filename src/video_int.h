@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 #include "video_common.h"
+
 /*
  * What the parts of the video pipeline share: video.c, video_clock.c, video_timing.c, genlock.c.
  * The rest of the firmware uses video.h, which also declares the variables behind its video_get_*() macros.
